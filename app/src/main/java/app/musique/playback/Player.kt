@@ -141,6 +141,12 @@ class Player @Inject constructor(
                 override fun onPlayingStatus(playing: Boolean) {
                     val generation = stateHolder.captureLocalEvent()
                     if (!stateHolder.localPlaybackAllowed) { engine.pause(); return }
+                    if (!playing && isForeignPauseAfterPlay()) {
+                        // Keep the output running from its buffer; librespot resumes a moment later.
+                        Log.i("Player", "ignoring a pause from another device right after Play")
+                        scope.launch { spirc.resumeAfterForeignPause() }
+                        return
+                    }
                     if (!playing || !stateHolder.playbackIntent.canPlay) engine.pause()
                     scope.launch {
                         if (!stateHolder.acceptsLocalEvent(generation)) return@launch
@@ -186,6 +192,24 @@ class Player @Inject constructor(
                 }
             }, stateHolder
         )
+
+    /** Play time already defended, so each Play overrides at most one foreign pause. */
+    @Volatile
+    private var defendedPlayAt = 0L
+
+    /**
+     * A pause the user did not ask for (their intent still says play), arriving within a few
+     * seconds of their Play: another Connect device reacting to losing audio focus to us.
+     */
+    private fun isForeignPauseAfterPlay(): Boolean {
+        val intent = stateHolder.playbackIntent
+        if (!intent.canPlay) return false
+        val playAt = intent.lastPlayByUserAt
+        if (playAt == 0L || playAt == defendedPlayAt) return false
+        if (android.os.SystemClock.uptimeMillis() - playAt > FOREIGN_PAUSE_WINDOW_MS) return false
+        defendedPlayAt = playAt
+        return true
+    }
 
     private val audioFocusManager = AudioFocusManager(
         application.applicationContext,
@@ -485,3 +509,6 @@ class Player @Inject constructor(
         return builder.build()
     }
 }
+
+/** How long after a Play a pause from another device is treated as a focus reaction, not intent. */
+private const val FOREIGN_PAUSE_WINDOW_MS = 3_000L

@@ -139,6 +139,19 @@ class SpircWrapper @Inject constructor(
         return isUsable && Spirc.playerPlay()
     }
 
+    /**
+     * Undoes a pause another Connect device sent right after the user pressed Play. The official
+     * Spotify app on the same phone does this: Musique takes audio focus, Spotify loses it and
+     * answers by pausing the active Connect device, which is us. Plays without touching the user's
+     * intent, so it cannot loop.
+     */
+    @Synchronized
+    fun resumeAfterForeignPause(): Boolean {
+        if (!playbackStateHolder.localPlaybackAllowed || !playbackStateHolder.playbackIntent.canPlay) return false
+        Spirc.setPlaybackPaused(false)
+        return isUsable && Spirc.playerPlay()
+    }
+
     @Synchronized
     fun enforcePause() {
         if (!playbackStateHolder.localPlaybackAllowed) return

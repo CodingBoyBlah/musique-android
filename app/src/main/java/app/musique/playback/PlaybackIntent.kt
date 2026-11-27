@@ -18,8 +18,14 @@ class PlaybackIntent {
     val state = _state.asStateFlow()
     val canPlay: Boolean get() = _state.value.canPlay
 
+    /** Uptime of the last explicit Play, so a pause another device sends right after it can be told apart. */
+    @Volatile
+    var lastPlayByUserAt: Long = 0L
+        private set
+
     @Synchronized
     fun playByUser() {
+        lastPlayByUserAt = android.os.SystemClock.uptimeMillis()
         _state.value = PauseState(generation = _state.value.generation + 1)
     }
 
