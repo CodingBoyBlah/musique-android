@@ -100,7 +100,8 @@ fun MusiqueTabBar(
         Row(
             modifier = Modifier
                 .fillMaxHeight()
-                .padding(horizontal = 6.dp, vertical = 6.dp),
+                // 5dp keeps the selected pill at a 48dp touch height inside the 58dp capsule
+                .padding(horizontal = 6.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
