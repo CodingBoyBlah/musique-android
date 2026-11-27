@@ -480,7 +480,7 @@ private fun LikedByYouRow(
             modifier = Modifier
                 .size(MusiqueDimens.rowArtworkSize)
                 .clip(MusiqueShapes.artworkSmall)
-                .background(MusiqueColors.accent),
+                .background(Color.White.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(

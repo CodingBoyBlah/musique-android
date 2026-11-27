@@ -135,7 +135,7 @@ class SettingsRepository @Inject constructor(
         val flipQueueGestures = prefs[Keys.Gesture.FLIP_QUEUE] ?: true
 
         val monochrome = prefs[Keys.Interface.MONOCHROME_IMAGES] ?: false
-        val accentColor = prefs[Keys.Interface.ACCENT_COLOR] ?: MusiqueColors.accent.toArgb().toLong()
+        val accentColor = prefs[Keys.Interface.ACCENT_COLOR] ?: MusiqueColors.defaultAccent.toArgb().toLong()
 
         InterfaceSettings(
             swipeGesturesEnabled = enabled,
@@ -596,7 +596,7 @@ data class InterfaceSettings(
     val dynamicSystem: Boolean = false,
     val pureBlack: Boolean = false,
     val highContrastCompat: Boolean = false,
-    val accentColor: Color = MusiqueColors.accent,
+    val accentColor: Color = MusiqueColors.defaultAccent,
 
     // Font scaling (1.0 = uniform/no system scaling)
     val fontScale: Float = 1.0f,

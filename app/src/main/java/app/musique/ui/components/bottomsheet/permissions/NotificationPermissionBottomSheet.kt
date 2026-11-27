@@ -63,7 +63,7 @@ private fun NotificationPermissionSheetContent(
 ) {
     SheetExplainer(
         icon = Icons.Rounded.NotificationsActive,
-        iconTint = app.musique.ui.theme.MusiqueColors.accent,
+        iconTint = app.musique.ui.theme.MusiqueColors.textPrimary,
         title = stringResource(R.string.notif_permission_title),
         body = stringResource(R.string.notif_permission_desc),
         primaryText = stringResource(R.string.notif_permission_action),

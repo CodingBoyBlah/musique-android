@@ -120,7 +120,7 @@ fun UpdatePrompt(updater: AppUpdater) {
                         Text(
                             text = s.message ?: stringResource(R.string.update_failed),
                             style = MusiqueType.caption,
-                            color = MusiqueColors.accent,
+                            color = MusiqueColors.textPrimary,
                             textAlign = TextAlign.Center,
                         )
                     }

@@ -333,9 +333,9 @@ private fun WelcomeFeature(icon: ImageVector, text: String) {
             modifier = Modifier
                 .size(36.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(MusiqueColors.accent.copy(alpha = 0.16f))
+                .background(Color.White.copy(alpha = 0.12f))
         ) {
-            Icon(icon, contentDescription = null, tint = MusiqueColors.accent, modifier = Modifier.size(20.dp))
+            Icon(icon, contentDescription = null, tint = MusiqueColors.textPrimary, modifier = Modifier.size(20.dp))
         }
         Spacer(Modifier.width(14.dp))
         Text(

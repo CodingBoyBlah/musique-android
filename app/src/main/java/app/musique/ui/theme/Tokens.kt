@@ -39,6 +39,12 @@ object MusiqueColors {
     val avatarPlaceholder = Color(0xFF4A4A4C)
     val avatarPlaceholderIcon = Color(0xFF8E8E93)
 
+    /**
+     * Default interface accent: Apple style near-white, so controls sit with Cider's artwork tinted
+     * neutrals. The desktop blue ([accent]) stays available as a choice in Appearance.
+     */
+    val defaultAccent = Color(0xFFF5F5F7)
+
     /** The Musique accent, the same blue as the desktop app. */
     val accent = Color(0xFF5873D8)
     /** Lighter accent for text and icons on black (desktop `--color-accent-hover`). */

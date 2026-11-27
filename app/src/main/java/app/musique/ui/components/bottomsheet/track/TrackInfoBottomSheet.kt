@@ -146,7 +146,7 @@ fun TrackInfoBottomSheet(
                     SheetRoundButton(
                         icon = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                         contentDescription = stringResource(R.string.like),
-                        tint = if (isLiked) MusiqueColors.accent else MusiqueColors.textPrimary,
+                        tint = MusiqueColors.textPrimary,
                         onClick = {
                             onToggleLike?.invoke()
                             onDismiss()

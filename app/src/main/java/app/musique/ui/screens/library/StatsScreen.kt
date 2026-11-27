@@ -284,7 +284,7 @@ private fun RangePicker(selected: StatsRange, onSelect: (StatsRange) -> Unit, mo
         StatsRange.entries.forEach { range ->
             val active = range == selected
             val bg by animateColorAsState(
-                if (active) MusiqueColors.accent else Color.Transparent,
+                if (active) MusiqueColors.pillSelected else Color.Transparent,
                 MusiqueMotion.press(),
                 label = "rangeBg",
             )
@@ -300,7 +300,7 @@ private fun RangePicker(selected: StatsRange, onSelect: (StatsRange) -> Unit, mo
                 Text(
                     text = range.label,
                     style = MusiqueType.navLabel,
-                    color = if (active) Color.White else MusiqueColors.textSecondary,
+                    color = if (active) MusiqueColors.onPillSelected else MusiqueColors.textSecondary,
                 )
             }
         }
