@@ -241,6 +241,16 @@ fun MeshBackdrop(
 ) {
     val room = remember { Room() }
     val target = remember(mesh) { poolsOf(mesh) }
+    // "Remove animations" holds the room still (WCAG 2.3.3), like reduced motion on desktop.
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val animationsOn = remember(context) {
+        runCatching {
+            android.provider.Settings.Global.getFloat(
+                context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f,
+            ) != 0f
+        }.getOrDefault(true)
+    }
+    @Suppress("NAME_SHADOWING") val moving = moving && animationsOn
     val currentTarget by rememberUpdatedState(target)
     var frame by remember { mutableIntStateOf(0) }
 

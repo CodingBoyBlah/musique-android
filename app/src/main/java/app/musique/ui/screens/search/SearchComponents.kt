@@ -104,7 +104,12 @@ fun BrowseCategoryTile(
             .pressScale(interaction, pressedScale = 0.97f)
             .clip(shape)
             .background(color ?: TileFallback)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = androidx.compose.ui.semantics.Role.Button,
+                onClick = onClick,
+            ),
     ) {
         if (!imageUrl.isNullOrBlank()) {
             // The category's top playlist cover, tilted into the corner like a record sleeve.
