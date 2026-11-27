@@ -106,7 +106,15 @@ import app.musique.ui.PopupSpec
 import app.musique.ui.ThemeMode
 import app.musique.ui.components.GlobalPopupHost
 import app.musique.ui.components.navigation.MusiqueTabBar
+import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.fillMaxWidth
 import app.musique.ui.components.navigation.BottomChromeBlur
+import app.musique.ui.components.navigation.pageBackdropSource
+import app.musique.ui.components.navigation.rememberPageBackdrop
 import app.musique.ui.components.navigation.NavDestination
 import app.musique.ui.components.navigation.NavigationRoot
 import app.musique.ui.components.navigation.currentOr
@@ -432,12 +440,14 @@ class MainActivity : ComponentActivity() {
                                             label = "notificationPaddingBottom"
                                         )
 
+                                        val pageBackdrop = rememberPageBackdrop()
                                         if (!isLandscapeLayout) {
                                             NavigationRoot(
                                                 backStack,
                                                 entryViewModelStoreProvider = entryViewModelStoreProvider,
                                                 modifier = Modifier
                                                     .matchParentSize()
+                                                    .pageBackdropSource(pageBackdrop)
                                                     .behindPlayerSheet(
                                                         playerSheetState,
                                                         enabled = currentAudio != null
@@ -451,9 +461,28 @@ class MainActivity : ComponentActivity() {
                                                 animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                                                 label = "chromeBlurHeight"
                                             )
+                                            val chromeVisible by remember(playerSheetState) {
+                                                derivedStateOf { playerSheetState.progress < 0.99f }
+                                            }
                                             BottomChromeBlur(
+                                                backdrop = pageBackdrop,
                                                 height = chromeBlurHeight,
+                                                active = chromeVisible,
                                                 modifier = Modifier.align(Alignment.BottomCenter),
+                                            )
+                                            // Keeps page content from running into the clock and status icons.
+                                            Box(
+                                                Modifier
+                                                    .align(Alignment.TopCenter)
+                                                    .fillMaxWidth()
+                                                    .windowInsetsTopHeight(WindowInsets.statusBars)
+                                                    .padding(bottom = 0.dp)
+                                                    .background(
+                                                        Brush.verticalGradient(
+                                                            0f to Color.Black.copy(alpha = 0.92f),
+                                                            1f to Color.Black.copy(alpha = 0.55f),
+                                                        )
+                                                    )
                                             )
                                         }
 
