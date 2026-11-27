@@ -46,6 +46,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
@@ -118,6 +119,35 @@ class SearchViewModel @Inject constructor(
             started = SharingStarted.WhileSubscribed(5_000),
             initialValue = emptyList()
         )
+
+    /*
+     * Browse tiles: each category shows the cover of Spotify's top playlist for it, found through
+     * ordinary search, so the landing page has real artwork rather than bare colour blocks.
+     */
+    private val _browseArtwork = MutableStateFlow<Map<String, String>>(emptyMap())
+    val browseArtwork: StateFlow<Map<String, String>> = _browseArtwork
+    private var browseJob: kotlinx.coroutines.Job? = null
+
+    fun loadBrowseArtwork(categories: List<String>) {
+        if (browseJob?.isActive == true) return
+        if (categories.all { it in _browseArtwork.value }) return
+        browseJob = viewModelScope.launch {
+            val lease = collectionSessions.current.first { it != null } ?: return@launch
+            categories.filter { it !in _browseArtwork.value }.map { category ->
+                async(Dispatchers.IO) {
+                    runCatching {
+                        val uri = repository.searchByType(category, "playlist").firstOrNull()?.uri
+                            ?: return@runCatching null
+                        collectionSessions.ensureCurrent(lease)
+                        val playlist = metadata.getPlaylistMetadata(uri, true) ?: return@runCatching null
+                        playlist.getCover(metadata)?.let { category to it }
+                    }.getOrNull()
+                }
+            }.awaitAll().filterNotNull().let { found ->
+                if (found.isNotEmpty()) _browseArtwork.update { it + found }
+            }
+        }
+    }
 
     private val authorsCache = mutableMapOf<String, List<Profile>>()
     private val _authors = MutableStateFlow<Map<String, Profile>>(emptyMap())

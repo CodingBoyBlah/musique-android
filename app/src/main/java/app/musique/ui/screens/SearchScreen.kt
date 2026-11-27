@@ -208,10 +208,13 @@ fun SharedTransitionScope.SearchScreen(
         filteredResults.firstOrNull { it !is SearchUiModel.SectionHeader && it !is SearchUiModel.SkeletonItem }
     }
 
-    val browseTiles = BrowseCategories.map { category ->
+    val browseArtwork by viewModel.browseArtwork.collectAsState()
+    val browseLabels = BrowseCategories.map { stringResource(it.label) }
+    LaunchedEffect(browseLabels) { viewModel.loadBrowseArtwork(browseLabels) }
+    val browseTiles = BrowseCategories.mapIndexed { i, category ->
         browseTileItem(
-            title = stringResource(category.label),
-            imageUrl = null,
+            title = browseLabels[i],
+            imageUrl = browseArtwork[browseLabels[i]],
             colorHex = null,
             uri = null,
         ).copy(color = category.colors.first())

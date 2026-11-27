@@ -1,5 +1,7 @@
 package app.musique.ui.screens.search
 
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -105,33 +107,43 @@ fun BrowseCategoryTile(
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
     ) {
         if (!imageUrl.isNullOrBlank()) {
+            // The category's top playlist cover, tilted into the corner like a record sleeve.
             SmartImage(
                 url = imageUrl,
-                shape = shape,
+                shape = RoundedCornerShape(6.dp),
                 contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-            )
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0f to Color.Transparent,
-                            0.45f to Color.Transparent,
-                            1f to Color.Black.copy(alpha = 0.72f),
-                        )
-                    )
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(x = 14.dp, y = 6.dp)
+                    .size(76.dp)
+                    .graphicsLayer {
+                        rotationZ = 22f
+                        shadowElevation = 10.dp.toPx()
+                        this.shape = RoundedCornerShape(6.dp)
+                        clip = true
+                    },
             )
         }
+        // A soft light from the top-left keeps flat colours from looking like placeholders.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.linearGradient(
+                        0f to Color.White.copy(alpha = 0.10f),
+                        0.6f to Color.Transparent,
+                    )
+                )
+        )
         Text(
             text = title,
-            style = MusiqueType.cardTitle.copy(fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold),
+            style = MusiqueType.cardTitle.copy(fontSize = 17.sp, lineHeight = 21.sp, fontWeight = FontWeight.Bold),
             color = Color.White,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                .align(Alignment.TopStart)
+                .padding(start = 12.dp, end = 40.dp, top = 11.dp),
         )
         Box(
             Modifier
