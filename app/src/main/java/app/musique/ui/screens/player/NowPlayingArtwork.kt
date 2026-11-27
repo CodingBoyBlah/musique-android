@@ -1,5 +1,8 @@
 package app.musique.ui.screens.player
 
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -51,17 +54,23 @@ internal fun NowPlayingArtwork(
     modifier: Modifier = Modifier,
     thumbSize: Dp = 48.dp,
     thumbCorner: Dp = 8.dp,
+    /** Screen width. [fullSize] may be wider (the cover fills down to the title), so it is centred. */
+    containerWidth: Dp = fullSize,
 ) {
     Box(
         modifier = modifier
-            .size(fullSize)
+            .wrapContentSize(Alignment.TopStart, unbounded = true)
+            .requiredSize(fullSize)
             .graphicsLayer {
                 val paused = pausedFraction()
                 val lyrics = lyricsFraction()
                 val full = fullSize.toPx()
 
-                val artScale = lerp(1f, PausedScale, paused)
-                val artX = full * (1f - artScale) / 2f
+                val width = containerWidth.toPx()
+                // paused: the usual 0.9 card, but never wider than the screen minus its margins
+                val pausedScale = minOf(PausedScale * width / full, (width - 48.dp.toPx()) / full)
+                val artScale = lerp(1f, pausedScale, paused)
+                val artX = (width - full * artScale) / 2f
                 val artY = lerp(topInset.toPx(), pausedTopInset.toPx(), paused)
 
                 val thumbScale = thumbSize.toPx() / full

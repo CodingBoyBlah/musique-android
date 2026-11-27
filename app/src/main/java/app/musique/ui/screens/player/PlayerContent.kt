@@ -312,8 +312,15 @@ private fun PortraitNowPlaying(
     val thumbX = 20.dp
     val thumbY = statusTop + 12.dp + (LyricsHeaderHeight - 12.dp - MusiqueDimens.lyricsCompactArtSize) / 2
 
+    // Height of the title, scrubber, transport and drawer in artwork mode, for sizing the cover.
+    var artworkChromeHeight by remember { mutableStateOf(0.dp) }
+    if (!lyricsMode && autoHide.visible && bottomChromeHeight > 0.dp) artworkChromeHeight = bottomChromeHeight
+
     BoxWithConstraints(modifier = modifier) {
-        val artworkSize = maxWidth
+        // The cover fills the space down to the title (cropping its sides a little on tall screens,
+        // as Cider does) instead of leaving an empty band between them.
+        val artworkSize = if (artworkChromeHeight == 0.dp) maxWidth
+        else (maxHeight - statusTop - artworkChromeHeight + 28.dp).coerceIn(maxWidth, maxWidth * 1.22f)
 
         if (lyricsMode || lyricsFraction.value > 0.01f) {
             SyncedLyricsView(
@@ -335,6 +342,7 @@ private fun PortraitNowPlaying(
         NowPlayingArtwork(
             artworkUrl = artworkUrl,
             fullSize = artworkSize,
+            containerWidth = maxWidth,
             pausedTopInset = statusTop + 12.dp,
             topInset = statusTop,
             thumbX = thumbX,
