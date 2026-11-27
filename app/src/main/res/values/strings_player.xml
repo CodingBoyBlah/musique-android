@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="player_playing_from_prefix">Playing from </string>
+    <string name="player_playing_from_prefix">"Playing from "</string>
     <string name="player_playing_from">Playing from %1$s</string>
     <string name="player_audio_quality_ogg">Ogg %1$dk</string>
     <string name="player_scrubber_cd">Playback progress</string>
