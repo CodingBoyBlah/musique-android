@@ -1,5 +1,11 @@
 package app.musique.ui.screens
 
+import app.musique.ui.screens.search.SearchHeaderAction
+import app.musique.ui.screens.search.SearchPill
+import app.musique.ui.screens.search.SearchSectionHeader
+import app.musique.ui.screens.search.browseCategoryGrid
+import app.musique.ui.screens.search.browseTileItem
+
 import androidx.annotation.StringRes
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -200,6 +206,15 @@ fun SharedTransitionScope.SearchScreen(
     // The first real result is promoted to a Top Result card; the rest render as rows below it.
     val topResult = remember(filteredResults) {
         filteredResults.firstOrNull { it !is SearchUiModel.SectionHeader && it !is SearchUiModel.SkeletonItem }
+    }
+
+    val browseTiles = BrowseCategories.map { category ->
+        browseTileItem(
+            title = stringResource(category.label),
+            imageUrl = null,
+            colorHex = null,
+            uri = null,
+        ).copy(color = category.colors.first())
     }
 
     val setQuery: (String) -> Unit = { newQuery ->
@@ -427,7 +442,7 @@ fun SharedTransitionScope.SearchScreen(
                         icon = Icons.Rounded.Tune,
                         contentDescription = stringResource(R.string.cd_advanced_search),
                         onClick = { showAdvancedSheet = true },
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = MusiqueColors.textPrimary,
                     )
                 }
                 if (query.isNotBlank()) {
@@ -468,26 +483,15 @@ fun SharedTransitionScope.SearchScreen(
                 } else if (query.isBlank()) {
                     if (searchHistory.isNotEmpty()) {
                         item(key = "recent_header") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = MusiqueDimens.screenPadding, end = 4.dp, top = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.search_recent),
-                                    style = MusiqueType.sectionTitle,
-                                    color = MusiqueColors.textPrimary,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TextButton(onClick = { viewModel.clearHistory() }) {
-                                    Text(
+                            SearchSectionHeader(
+                                text = stringResource(R.string.search_recent),
+                                trailing = {
+                                    SearchHeaderAction(
                                         text = stringResource(R.string.clear_all),
-                                        style = MusiqueType.button,
-                                        color = MaterialTheme.colorScheme.primary,
+                                        onClick = { viewModel.clearHistory() },
                                     )
-                                }
-                            }
+                                },
+                            )
                         }
                         items(items = historyResults, key = { "history_${it.uri}" }) { item ->
                             resultRow(item, true, Modifier.animateItem())
@@ -495,38 +499,10 @@ fun SharedTransitionScope.SearchScreen(
                     }
 
                     item(key = "browse_header") {
-                        Text(
-                            text = stringResource(R.string.search_browse_categories),
-                            style = MusiqueType.sectionTitle,
-                            color = MusiqueColors.textPrimary,
-                            modifier = Modifier.padding(
-                                start = MusiqueDimens.screenPadding,
-                                end = MusiqueDimens.screenPadding,
-                                top = if (searchHistory.isNotEmpty()) 28.dp else 8.dp,
-                                bottom = 12.dp,
-                            ),
-                        )
+                        SearchSectionHeader(text = stringResource(R.string.search_browse_categories))
                     }
-                    items(BrowseCategories.chunked(2), key = { row -> "browse_${row.first().label}" }) { row ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = MusiqueDimens.screenPadding)
-                                .padding(bottom = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            row.forEach { category ->
-                                val label = stringResource(category.label)
-                                CategoryTile(
-                                    title = label,
-                                    gradientColors = category.colors,
-                                    onClick = { setQuery(label) },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                            if (row.size == 1) Spacer(Modifier.weight(1f))
-                        }
-                    }
+                    // TODO browse: swap in Spotify's real categories (title, imageUrl, colorHex, uri).
+                    browseCategoryGrid(browseTiles) { tile -> setQuery(tile.title) }
                 } else if (!isLoggedIn) {
                     item(key = "logged_out") {
                         SearchMessage(
@@ -547,17 +523,7 @@ fun SharedTransitionScope.SearchScreen(
                 } else {
                     topResult?.let { top ->
                         item(key = "top_result_header") {
-                            Text(
-                                text = stringResource(R.string.search_top_result),
-                                style = MusiqueType.sectionTitle,
-                                color = MusiqueColors.textPrimary,
-                                modifier = Modifier.padding(
-                                    start = MusiqueDimens.screenPadding,
-                                    end = MusiqueDimens.screenPadding,
-                                    top = 8.dp,
-                                    bottom = 10.dp,
-                                ),
-                            )
+                            SearchSectionHeader(text = stringResource(R.string.search_top_result))
                         }
                         item(key = "top_result_${top.uri}") {
                             TopResultCard(
@@ -716,7 +682,7 @@ private fun TopResultCard(
     ) {
         SmartImage(
             url = artwork,
-            imageSize = 68.dp,
+            imageSize = 76.dp,
             shape = if (isArtist) CircleShape else MusiqueShapes.artworkSmall,
             contentDescription = null,
         )
@@ -724,7 +690,7 @@ private fun TopResultCard(
         Column(Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MusiqueType.cardTitle.copy(fontSize = 17.sp),
+                style = MusiqueType.cardTitle.copy(fontSize = 18.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold),
                 color = MusiqueColors.textPrimary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -744,14 +710,14 @@ private fun TopResultCard(
                 .size(44.dp)
                 .pressScale(playInteraction, pressedScale = 0.9f)
                 .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primary)
+                .background(MusiqueColors.pillSelected)
                 .clickable(interactionSource = playInteraction, indication = null, onClick = onPlay),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = Icons.Rounded.PlayArrow,
                 contentDescription = stringResource(R.string.cd_play_item),
-                tint = MaterialTheme.colorScheme.onPrimary,
+                tint = MusiqueColors.onPillSelected,
                 modifier = Modifier.size(24.dp),
             )
         }
@@ -795,7 +761,7 @@ private fun SearchMessage(
         }
         if (action != null && onAction != null) {
             TextButton(onClick = onAction) {
-                Text(text = action, style = MusiqueType.button, color = MaterialTheme.colorScheme.primary)
+                Text(text = action, style = MusiqueType.button, color = MusiqueColors.textPrimary)
             }
         }
     }
@@ -892,78 +858,39 @@ fun FiltersBar(
         horizontalArrangement = Arrangement.spacedBy(chipSpacing),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Reusable builder for chips
+        // Apple style pills: white when on, a quiet white@10% fill when off. No Material blue.
         @Composable
         fun FilterChipWithTick(
             selected: Boolean,
             onClick: () -> Unit,
-            label: @Composable () -> Unit
+            label: String,
         ) {
-            FilterChip(
-                selected = selected,
-                onClick = onClick,
-                label = label,
-                shape = RoundedCornerShape(20.dp),
-                leadingIcon = {
-                    if (selected) {
-                        Box(
-                            modifier = Modifier
-                                .size(20.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Check,
-                                contentDescription = null,
-                                modifier = Modifier.size(12.dp),
-                                tint = MaterialTheme.colorScheme.onPrimary
-                            )
-                        }
-                    } else {
-                        Spacer(modifier = Modifier.width(4.dp))
-                    }
-                },
-                border = null,
-                colors = FilterChipDefaults.filterChipColors(
-                    containerColor = MusiqueColors.cardRaised,
-                    labelColor = MusiqueColors.textPrimary,
-                    selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
-                    selectedLabelColor = MaterialTheme.colorScheme.primary,
-                    selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
-                )
-            )
+            SearchPill(text = label, selected = selected, onClick = onClick)
         }
 
         FilterChipWithTick(
             selected = showTracks,
-            onClick = { onToggleTracks(!showTracks) }
-        ) { Text(stringResource(R.string.search_section_tracks)) }
+            onClick = { onToggleTracks(!showTracks) }, label = stringResource(R.string.search_section_tracks))
 
         FilterChipWithTick(
             selected = showArtists,
-            onClick = { onToggleArtists(!showArtists) }
-        ) { Text(stringResource(R.string.search_section_artists)) }
+            onClick = { onToggleArtists(!showArtists) }, label = stringResource(R.string.search_section_artists))
 
         FilterChipWithTick(
             selected = showAlbums,
-            onClick = { onToggleAlbums(!showAlbums) }
-        ) { Text(stringResource(R.string.search_section_albums)) }
+            onClick = { onToggleAlbums(!showAlbums) }, label = stringResource(R.string.search_section_albums))
 
         FilterChipWithTick(
             selected = showPlaylists,
-            onClick = { onTogglePlaylists(!showPlaylists) }
-        ) { Text(stringResource(R.string.search_section_playlists)) }
+            onClick = { onTogglePlaylists(!showPlaylists) }, label = stringResource(R.string.search_section_playlists))
 
         FilterChipWithTick(
             selected = showShows,
-            onClick = { onToggleShows(!showShows) }
-        ) { Text(stringResource(R.string.search_section_shows)) }
+            onClick = { onToggleShows(!showShows) }, label = stringResource(R.string.search_section_shows))
 
         FilterChipWithTick(
             selected = showEpisodes,
-            onClick = { onToggleEpisodes(!showEpisodes) }
-        ) { Text(stringResource(R.string.search_section_episodes)) }
+            onClick = { onToggleEpisodes(!showEpisodes) }, label = stringResource(R.string.search_section_episodes))
     }
 }
 
@@ -1051,16 +978,16 @@ private fun AdvancedSearchContent(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.adv_match))
             Spacer(Modifier.width(12.dp))
-            FilterChip(
+            SearchPill(
+                text = stringResource(R.string.adv_all_and),
                 selected = matchAll,
                 onClick = { matchAll = true },
-                label = { Text(stringResource(R.string.adv_all_and)) }
             )
             Spacer(Modifier.width(8.dp))
-            FilterChip(
+            SearchPill(
+                text = stringResource(R.string.adv_any_or),
                 selected = !matchAll,
                 onClick = { matchAll = false },
-                label = { Text(stringResource(R.string.adv_any_or)) }
             )
         }
 

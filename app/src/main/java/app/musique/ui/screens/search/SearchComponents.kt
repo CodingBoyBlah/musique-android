@@ -1,0 +1,355 @@
+package app.musique.ui.screens.search
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.musique.R
+import app.musique.ui.components.SkeletonBox
+import app.musique.ui.components.SmartImage
+import app.musique.ui.theme.MusiqueColors
+import app.musique.ui.theme.MusiqueDimens
+import app.musique.ui.theme.MusiqueShapes
+import app.musique.ui.theme.MusiqueType
+import app.musique.ui.theme.pressScale
+
+/** Subtle 1px outline Cider draws around tiles and cards. */
+private val TileOutline = Color.White.copy(alpha = 0.10f)
+
+/** Unselected pill fill (white at 10%). */
+private val PillFill = Color.White.copy(alpha = 0.10f)
+
+/** Fallback tile colour when a category has neither artwork nor a colour. */
+private val TileFallback = Color(0xFF2C2C2E)
+
+/** Bold section header used across the search page. */
+val SearchSectionTitle = MusiqueType.sectionTitle.copy(fontWeight = FontWeight.Bold)
+
+/**
+ * One Browse Categories tile. [imageUrl] wins when present, otherwise the tile is a solid [color].
+ * [uri] is the Spotify category / page uri once real browse data is wired in.
+ */
+data class BrowseTileItem(
+    val title: String,
+    val imageUrl: String?,
+    val color: Color?,
+    val uri: String? = null,
+)
+
+/** Builds a [BrowseTileItem] from raw repository data; [colorHex] is "#RRGGBB" or "RRGGBB". */
+fun browseTileItem(title: String, imageUrl: String?, colorHex: String?, uri: String?): BrowseTileItem =
+    BrowseTileItem(title = title, imageUrl = imageUrl, color = parseHexColor(colorHex), uri = uri)
+
+private fun parseHexColor(hex: String?): Color? {
+    val clean = hex?.trim()?.removePrefix("#") ?: return null
+    val value = clean.toLongOrNull(16) ?: return null
+    return when (clean.length) {
+        6 -> Color(0xFF000000 or value)
+        8 -> Color(value)
+        else -> null
+    }
+}
+
+/** Apple Music category tile: ~1.6:1, 12dp radius, bold label bottom-left, hairline outline. */
+@Composable
+fun BrowseCategoryTile(
+    title: String,
+    imageUrl: String?,
+    color: Color?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val shape = MusiqueShapes.tile
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .aspectRatio(1.6f)
+            .pressScale(interaction, pressedScale = 0.97f)
+            .clip(shape)
+            .background(color ?: TileFallback)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+    ) {
+        if (!imageUrl.isNullOrBlank()) {
+            SmartImage(
+                url = imageUrl,
+                shape = shape,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.Transparent,
+                            0.45f to Color.Transparent,
+                            1f to Color.Black.copy(alpha = 0.72f),
+                        )
+                    )
+            )
+        }
+        Text(
+            text = title,
+            style = MusiqueType.cardTitle.copy(fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold),
+            color = Color.White,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+        )
+        Box(
+            Modifier
+                .fillMaxSize()
+                .border(1.dp, TileOutline, shape)
+        )
+    }
+}
+
+/** Two-column Browse Categories grid laid out as LazyColumn rows. */
+fun LazyListScope.browseCategoryGrid(
+    tiles: List<BrowseTileItem>,
+    onTileClick: (BrowseTileItem) -> Unit,
+) {
+    items(tiles.chunked(2), key = { row -> "browse_${row.first().uri ?: row.first().title}" }) { row ->
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = MusiqueDimens.screenPadding)
+                .padding(bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            row.forEach { tile ->
+                BrowseCategoryTile(
+                    title = tile.title,
+                    imageUrl = tile.imageUrl,
+                    color = tile.color,
+                    onClick = { onTileClick(tile) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            if (row.size == 1) Spacer(Modifier.weight(1f))
+        }
+    }
+}
+
+/** Apple style pill: white@10% with white text, or white with near-black text when selected. */
+@Composable
+fun SearchPill(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier = modifier
+            .height(34.dp)
+            .pressScale(interaction, pressedScale = 0.95f)
+            .clip(CircleShape)
+            .background(if (selected) MusiqueColors.pillSelected else PillFill)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = MusiqueType.navLabel.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
+            color = if (selected) MusiqueColors.onPillSelected else MusiqueColors.textPrimary,
+            maxLines = 1,
+        )
+    }
+}
+
+/** Section header with tight Apple spacing. */
+@Composable
+fun SearchSectionHeader(
+    text: String,
+    modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = MusiqueDimens.screenPadding, end = MusiqueDimens.screenPadding, top = 22.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = text,
+            style = SearchSectionTitle,
+            color = MusiqueColors.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        trailing?.invoke()
+    }
+}
+
+/** Small text action for a section header, e.g. "Clear". */
+@Composable
+fun SearchHeaderAction(text: String, onClick: () -> Unit) {
+    Text(
+        text = text,
+        style = MusiqueType.rowSubtitle.copy(fontWeight = FontWeight.Medium),
+        color = MusiqueColors.textSecondary,
+        modifier = Modifier
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+    )
+}
+
+/** Placeholder with the exact geometry of a 48dp artwork list row. */
+@Composable
+fun SearchSkeletonRow(modifier: Modifier = Modifier, round: Boolean = false) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = MusiqueDimens.rowHeight)
+            .padding(start = MusiqueDimens.screenPadding, end = MusiqueDimens.screenPadding, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SkeletonBox(
+            modifier = Modifier.size(MusiqueDimens.rowArtworkSize),
+            shape = if (round) RoundedCornerShape(50) else RoundedCornerShape(8.dp),
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            SkeletonBox(
+                modifier = Modifier.fillMaxWidth(0.58f).height(14.dp),
+                shape = RoundedCornerShape(4.dp),
+            )
+            SkeletonBox(
+                modifier = Modifier.fillMaxWidth(0.36f).height(12.dp),
+                shape = RoundedCornerShape(4.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Apple Music Top Result: large artwork, type label, bold title, detail line and a white Play pill.
+ * [onPlay] null hides the pill (artists and shows just open).
+ */
+@Composable
+fun SearchTopResultCard(
+    title: String,
+    typeLabel: String,
+    detail: String?,
+    artworkUrl: String?,
+    isArtist: Boolean,
+    onOpen: () -> Unit,
+    onPlay: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val shape: Shape = MusiqueShapes.card
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = MusiqueDimens.screenPadding)
+            .pressScale(interaction, pressedScale = 0.98f)
+            .clip(shape)
+            .background(MusiqueColors.card)
+            .border(1.dp, TileOutline, shape)
+            .clickable(interactionSource = interaction, indication = null, onClick = onOpen)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SmartImage(
+            url = artworkUrl,
+            imageSize = 96.dp,
+            shape = if (isArtist) CircleShape else MusiqueShapes.artworkSmall,
+            contentDescription = null,
+        )
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = typeLabel.uppercase(),
+                style = MusiqueType.eyebrow,
+                color = MusiqueColors.textTertiary,
+                maxLines = 1,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = title,
+                style = MusiqueType.heroTitle.copy(fontSize = 19.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold),
+                color = MusiqueColors.textPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!detail.isNullOrBlank()) {
+                Text(
+                    text = detail,
+                    style = MusiqueType.rowSubtitle,
+                    color = MusiqueColors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (onPlay != null) {
+                Spacer(Modifier.height(10.dp))
+                val playInteraction = remember { MutableInteractionSource() }
+                Row(
+                    modifier = Modifier
+                        .height(32.dp)
+                        .pressScale(playInteraction, pressedScale = 0.93f)
+                        .clip(CircleShape)
+                        .background(MusiqueColors.pillSelected)
+                        .clickable(interactionSource = playInteraction, indication = null, onClick = onPlay)
+                        .padding(start = 10.dp, end = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = MusiqueColors.onPillSelected,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.common_play),
+                        style = MusiqueType.navLabel.copy(fontWeight = FontWeight.SemiBold),
+                        color = MusiqueColors.onPillSelected,
+                    )
+                }
+            }
+        }
+    }
+}
