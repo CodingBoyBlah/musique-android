@@ -74,28 +74,20 @@ fun DetailPaletteGradientBackdrop(
     palette: ArtworkPalette,
     modifier: Modifier = Modifier,
 ) {
-    val glowColor = palette.swatches.firstOrNull()?.copy(alpha = 0.24f) ?: Color.Transparent
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colorStops = arrayOf(
-                        0.0f to palette.backgroundTop,
-                        0.68f to palette.backgroundTop,
-                        1.0f to palette.backgroundBottom,
-                    )
-                )
-            )
-    ) {
+    // The cover's mesh as a still room behind the page (like Now Playing, without the motion),
+    // sinking into a deep tint of the main colour so rows and text stay readable all the way down.
+    Box(modifier = modifier.fillMaxSize().background(palette.backgroundBottom)) {
+        app.musique.ui.theme.MeshBackdrop(mesh = palette.mesh, moving = false)
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
-                            0.0f to glowColor,
-                            0.45f to Color.Transparent,
+                            0.0f to Color.Black.copy(alpha = 0.22f),
+                            0.40f to palette.backgroundBottom.copy(alpha = 0.55f),
+                            0.75f to palette.backgroundBottom.copy(alpha = 0.88f),
+                            1.0f to palette.backgroundBottom,
                         )
                     )
                 )

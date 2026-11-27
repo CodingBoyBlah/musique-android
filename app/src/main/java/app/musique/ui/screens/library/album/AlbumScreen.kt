@@ -177,7 +177,7 @@ fun SharedTransitionScope.AlbumDetailScreen(
             val albumTypeLabel = stringResource(R.string.detail_album_type)
             val metadataLine = if (yearText != null) "$albumTypeLabel · $yearText" else albumTypeLabel
             val totalRuntimeMs = remember(tracks) { tracks.sumOf { it.duration } }
-            val secondaryActionColor = palette.surface.copy(alpha = 0.94f)
+            val secondaryActionColor = Color.White.copy(alpha = 0.14f)
             val albumArtistIds = remember(album.artists) { album.artists.map { it.id }.toSet() }
             val swipeSettings = LocalSwipeGestureSettings.current
             val swipeHandler = LocalSwipeActionHandler.current
@@ -244,10 +244,11 @@ fun SharedTransitionScope.AlbumDetailScreen(
                         val isHighlighted = track.uri == highlightedUri
                         val isCurrent = currentTrack?.uri == track.uri
                         val isLiked = track.id in likedTracksId
+                        // A light wash over the room, so the tiles carry the album's colour.
                         val rowContainer = if (isHighlighted) {
-                            palette.accent.copy(alpha = 0.22f)
+                            Color.White.copy(alpha = 0.16f)
                         } else {
-                            palette.surface
+                            Color.White.copy(alpha = 0.07f)
                         }
 
                         val trackArtists = remember(track.artists, albumArtistIds) {
@@ -265,7 +266,7 @@ fun SharedTransitionScope.AlbumDetailScreen(
                         GroupedTrackItemContainer(
                             index = index,
                             count = tracks.size,
-                            containerColor = palette.surface,
+                            containerColor = Color.Transparent,
                             dividerStartInset = 52.dp,
                         ) {
                             SwipeableRowWithGestures(

@@ -220,7 +220,7 @@ fun SharedTransitionScope.ShowDetailScreen(
                             }
                             ActionSquircleButton(
                                 onClick = { viewModel.toggleSave() },
-                                containerColor = palette.surface.copy(alpha = 0.94f),
+                                containerColor = Color.White.copy(alpha = 0.14f),
                                 contentColor = MusiqueColors.textPrimary,
                                 modifier = Modifier
                                     .weight(0.24f)
@@ -265,10 +265,10 @@ fun SharedTransitionScope.ShowDetailScreen(
                         GroupedTrackItemContainer(
                             index = index,
                             count = rowCount,
-                            containerColor = palette.surface,
+                            containerColor = Color.White.copy(alpha = 0.07f),
                             dividerStartInset = 76.dp,
                         ) {
-                            CompositionLocalProvider(LocalRowContainerColor provides palette.surface) {
+                            CompositionLocalProvider(LocalRowContainerColor provides Color.White.copy(alpha = 0.07f)) {
                                 SwipeableEpisodeRowConfigured(
                                     episode = episode,
                                     isLoaded = currentAudio?.uri == episode.uri,
@@ -291,10 +291,10 @@ fun SharedTransitionScope.ShowDetailScreen(
                             GroupedTrackItemContainer(
                                 index = episodes.size + index,
                                 count = rowCount,
-                                containerColor = palette.surface,
+                                containerColor = Color.White.copy(alpha = 0.07f),
                                 dividerStartInset = 76.dp,
                             ) {
-                                CompositionLocalProvider(LocalRowContainerColor provides palette.surface) {
+                                CompositionLocalProvider(LocalRowContainerColor provides Color.White.copy(alpha = 0.07f)) {
                                     SwipeableEpisodeRowConfigured(episode = null)
                                 }
                             }

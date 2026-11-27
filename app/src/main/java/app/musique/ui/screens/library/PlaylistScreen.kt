@@ -196,7 +196,7 @@ fun SharedTransitionScope.PlaylistScreen(
             val playlistTypeLabel = stringResource(R.string.detail_playlist_type)
             val songCountText = formatSongCountLabel(tracks.size)
             val metadataLine = "$playlistTypeLabel · $songCountText"
-            val secondaryActionColor = palette.surface.copy(alpha = 0.94f)
+            val secondaryActionColor = Color.White.copy(alpha = 0.14f)
             val swipeSettings = LocalSwipeGestureSettings.current
             val swipeHandler = LocalSwipeActionHandler.current
 
@@ -260,7 +260,7 @@ fun SharedTransitionScope.PlaylistScreen(
                                     query = searchQuery,
                                     onQueryChange = { searchQuery = it },
                                     placeholder = stringResource(R.string.search_tracks_placeholder),
-                                    containerColor = palette.surface.copy(alpha = 0.85f),
+                                    containerColor = Color.White.copy(alpha = 0.10f),
                                     modifier = Modifier.padding(
                                         start = MusiqueDimens.screenPadding,
                                         end = MusiqueDimens.screenPadding,
@@ -273,7 +273,7 @@ fun SharedTransitionScope.PlaylistScreen(
                         if (playlistRows.isEmpty()) {
                             item(key = "playlist_empty") {
                                 GroupedTrackList(
-                                    containerColor = palette.surface,
+                                    containerColor = Color.White.copy(alpha = 0.07f),
                                     modifier = Modifier.padding(horizontal = MusiqueDimens.screenPadding),
                                 ) {
                                     Column(
@@ -319,7 +319,7 @@ fun SharedTransitionScope.PlaylistScreen(
                                 GroupedTrackItemContainer(
                                     index = index,
                                     count = filteredRows.size,
-                                    containerColor = palette.surface,
+                                    containerColor = Color.White.copy(alpha = 0.07f),
                                     dividerStartInset = 104.dp,
                                 ) {
                                     val resolved = track
@@ -347,7 +347,7 @@ fun SharedTransitionScope.PlaylistScreen(
                                         SwipeableRowWithGestures(
                                             startGestures = startGestures,
                                             endGestures = endGestures,
-                                            containerColor = palette.surface,
+                                            containerColor = Color.White.copy(alpha = 0.07f),
                                         ) {
                                             CiderDetailTrackRow(
                                                 trackIndex = index,
