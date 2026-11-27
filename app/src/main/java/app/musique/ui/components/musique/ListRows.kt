@@ -44,7 +44,7 @@ import app.musique.ui.theme.MusiqueType
 import app.musique.ui.theme.pressScale
 
 /**
- * Apple Music Library category row: 24dp accent icon, 18sp label and a muted chevron, 52dp tall.
+ * Apple Music Library category row: 24dp icon, 18sp label and a muted chevron, 52dp tall.
  * Separate consecutive rows with [ListHairline] inset by [CategoryRowDividerInset].
  */
 @Composable
@@ -53,7 +53,7 @@ fun CategoryRow(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    accentColor: Color = MusiqueColors.accent,
+    accentColor: Color = MusiqueColors.textPrimary,
     trailingText: String? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -192,7 +192,7 @@ fun IconTile(
     icon: ImageVector,
     modifier: Modifier = Modifier,
     containerColor: Color = MusiqueColors.cardRaised,
-    iconTint: Color = MusiqueColors.accent,
+    iconTint: Color = MusiqueColors.textPrimary,
     size: Dp = MusiqueDimens.rowArtworkSize,
     shape: Shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
 ) {
@@ -240,7 +240,7 @@ fun TopBarIconButton(
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    tint: Color = MusiqueColors.accent,
+    tint: Color = MusiqueColors.textPrimary,
 ) {
     val interaction = remember { MutableInteractionSource() }
     IconButton(

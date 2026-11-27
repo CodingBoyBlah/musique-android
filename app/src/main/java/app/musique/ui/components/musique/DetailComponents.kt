@@ -157,11 +157,11 @@ fun DetailHeroHeader(
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(20.dp))
 
         Text(
             text = title,
-            style = MusiqueType.heroTitle.copy(fontSize = 22.sp, lineHeight = 27.sp),
+            style = MusiqueType.heroTitle.copy(fontWeight = FontWeight.Bold, fontSize = 23.sp, lineHeight = 28.sp),
             color = MusiqueColors.textPrimary,
             textAlign = TextAlign.Center,
             maxLines = 2,
@@ -169,7 +169,7 @@ fun DetailHeroHeader(
         )
 
         if (creatorName.isNotBlank()) {
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             CreatorPill(
                 name = creatorName,
                 avatarUrls = creatorAvatarUrls,
@@ -181,7 +181,7 @@ fun DetailHeroHeader(
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = metadataLine,
-                style = MusiqueType.rowSubtitle.copy(fontSize = 13.sp),
+                style = MusiqueType.rowSubtitle.copy(fontWeight = FontWeight.Medium),
                 color = MusiqueColors.textSecondary,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
@@ -266,8 +266,8 @@ private fun CreatorPill(
 
         Text(
             text = name,
-            style = MusiqueType.heroSubtitle.copy(fontSize = 16.sp),
-            color = MusiqueColors.textPrimary,
+            style = MusiqueType.heroSubtitle,
+            color = MusiqueColors.textPrimary.copy(alpha = 0.92f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -294,7 +294,7 @@ fun CiderDetailTrackRow(
     isExplicit: Boolean = false,
     isCurrent: Boolean = false,
     isPlaying: Boolean = false,
-    accentColor: Color = MusiqueColors.accent,
+    accentColor: Color = MusiqueColors.textPrimary,
     monochrome: Boolean? = null,
     onLongClick: (() -> Unit)? = null,
     onArtworkClick: (() -> Unit)? = null,
@@ -306,7 +306,7 @@ fun CiderDetailTrackRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 54.dp)
+            .heightIn(min = 52.dp)
             .combinedClickable(
                 onClick = {
                     Haptics.confirm(context, view)
@@ -314,11 +314,11 @@ fun CiderDetailTrackRow(
                 },
                 onLongClick = onLongClick,
             )
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            modifier = Modifier.width(24.dp),
+            modifier = Modifier.width(28.dp),
             contentAlignment = Alignment.Center,
         ) {
             if (isCurrent) {
@@ -333,14 +333,14 @@ fun CiderDetailTrackRow(
             } else {
                 Text(
                     text = "${trackIndex + 1}",
-                    style = MusiqueType.timestamp.copy(fontSize = 14.sp),
-                    color = MusiqueColors.textSecondary,
+                    style = MusiqueType.rowDuration.copy(fontSize = 15.sp),
+                    color = MusiqueColors.textTertiary,
                     textAlign = TextAlign.Center,
                 )
             }
         }
 
-        Spacer(modifier = Modifier.width(12.dp))
+        Spacer(modifier = Modifier.width(10.dp))
 
         if (showArtwork) {
             Box(
@@ -373,9 +373,9 @@ fun CiderDetailTrackRow(
                 Text(
                     text = title,
                     style = MusiqueType.rowTitle.copy(
-                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
                     ),
-                    color = if (isCurrent) accentColor else MusiqueColors.textPrimary,
+                    color = MusiqueColors.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
@@ -394,7 +394,7 @@ fun CiderDetailTrackRow(
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = subtitle,
-                    style = MusiqueType.rowSubtitle.copy(fontSize = 13.sp),
+                    style = MusiqueType.rowSubtitle,
                     color = MusiqueColors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -437,7 +437,7 @@ fun CiderDetailTrackSkeletonRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 54.dp)
+            .heightIn(min = 52.dp)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -447,7 +447,7 @@ fun CiderDetailTrackSkeletonRow(
                 .height(14.dp),
             shape = RoundedCornerShape(4.dp),
         )
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(modifier = Modifier.width(10.dp))
         if (showArtwork) {
             SkeletonBox(
                 modifier = Modifier.size(44.dp),

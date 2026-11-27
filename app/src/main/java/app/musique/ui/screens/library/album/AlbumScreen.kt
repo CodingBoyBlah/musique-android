@@ -228,12 +228,12 @@ fun SharedTransitionScope.AlbumDetailScreen(
                             primaryColor = Color.White,
                             onPrimaryColor = MusiqueColors.onDarkPlay,
                             secondaryColor = secondaryActionColor,
-                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+                            modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 18.dp, bottom = 20.dp),
                         )
                     }
 
                     item(key = "album_tracks_spacer") {
-                        Spacer(modifier = Modifier.height(2.dp))
+                        Spacer(modifier = Modifier.height(0.dp))
                     }
 
                     itemsIndexed(
@@ -281,7 +281,6 @@ fun SharedTransitionScope.AlbumDetailScreen(
                                     isExplicit = track.explicit,
                                     isCurrent = isCurrent,
                                     isPlaying = isPlaybackPlaying,
-                                    accentColor = palette.accent,
                                     monochrome = LocalUiSettings.current.monochromeTracks,
                                     onClick = {
                                         spirc.load(album.toSpotifyUri(), track.toSpotifyUri())
@@ -335,11 +334,11 @@ fun SharedTransitionScope.AlbumDetailScreen(
                             }
                             Text(
                                 text = footerText,
-                                style = MusiqueType.cardSubtitle,
+                                style = MusiqueType.rowSubtitle,
                                 color = MusiqueColors.textSecondary,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                                    .padding(horizontal = MusiqueDimens.screenPadding, vertical = 16.dp),
                             )
                         }
                     }

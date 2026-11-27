@@ -64,7 +64,7 @@ fun PlayShuffleRow(
     shuffleLabel: String = stringResource(R.string.detail_shuffle),
     primaryColor: Color = Color.White,
     onPrimaryColor: Color = MusiqueColors.onDarkPlay,
-    secondaryColor: Color = MusiqueColors.fillSecondary,
+    secondaryColor: Color = MusiqueColors.fillOnArtwork,
     onSecondaryColor: Color = MusiqueColors.textPrimary,
     enabled: Boolean = true,
 ) {
