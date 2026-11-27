@@ -74,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.musique.R
 import app.musique.core.model.Artist
 import app.musique.core.model.Episode
@@ -185,12 +186,23 @@ internal fun NowPlayingTitleRow(
     val titleStyle = if (compact) {
         MusiqueType.heroSubtitle.copy(fontWeight = FontWeight.Bold, color = MusiqueColors.textPrimary)
     } else {
-        MusiqueType.heroTitle.copy(color = MusiqueColors.textPrimary)
+        // Cider: big bold title, regular artist line a step down in soft white.
+        MusiqueType.heroTitle.copy(
+            fontSize = 26.sp,
+            lineHeight = 32.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+        )
     }
     val subtitleStyle = if (compact) {
         MusiqueType.rowSubtitle.copy(fontWeight = FontWeight.Medium, color = MusiqueColors.textSecondary)
     } else {
-        MusiqueType.heroSubtitle.copy(color = Color.White.copy(alpha = 0.74f))
+        MusiqueType.heroSubtitle.copy(
+            fontSize = 20.sp,
+            lineHeight = 25.sp,
+            fontWeight = FontWeight.Normal,
+            color = Color.White.copy(alpha = 0.62f),
+        )
     }
     val buttonSize = if (compact) 40.dp else MusiqueDimens.minTouchTarget
 
@@ -263,8 +275,7 @@ internal fun NowPlayingTitleRow(
                 contentDescription = stringResource(R.string.player_more_options),
                 onClick = onMoreClick,
                 size = buttonSize,
-                background = if (compact) Color.Transparent else MusiqueColors.fillOnArtwork,
-                iconSize = if (compact) 24.dp else 22.dp,
+                iconSize = 24.dp,
             )
         }
     }
@@ -618,13 +629,16 @@ internal fun NowPlayingDrawer(
                 .height(if (showHandle) MusiqueDimens.playerDrawerHeight - 12.dp else MusiqueDimens.playerDrawerHeight)
                 .padding(start = 20.dp, end = 12.dp),
         ) {
+            val prefix = stringResource(R.string.player_playing_from_prefix)
             Text(
                 text = buildAnnotatedString {
                     if (contextName != null) {
-                        withStyle(SpanStyle(color = Color.White.copy(alpha = 0.72f))) {
-                            append(stringResource(R.string.player_playing_from_prefix))
+                        withStyle(SpanStyle(color = Color.White.copy(alpha = 0.70f), fontWeight = FontWeight.Normal)) {
+                            // Always exactly one real space, whatever the string resource ends with.
+                            append(prefix.trimEnd())
+                            append(' ')
                         }
-                        withStyle(SpanStyle(color = MusiqueColors.textPrimary, fontWeight = FontWeight.Bold)) {
+                        withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.SemiBold)) {
                             append(contextName)
                         }
                     }

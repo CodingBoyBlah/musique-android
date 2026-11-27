@@ -195,7 +195,7 @@ fun PlayerContent(
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val viewportHeight = maxHeight
 
-        NowPlayingBackdrop(palette = palette, isPlaying = isPlaying)
+        NowPlayingBackdrop(palette = palette, isPlaying = isPlaying, artworkUrl = artworkUrl)
 
         if (isLandscape) {
             LandscapeNowPlaying(

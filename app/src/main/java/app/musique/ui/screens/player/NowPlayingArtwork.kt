@@ -26,7 +26,7 @@ private val PausedCorner = 20.dp
 /** How small the artwork gets when paused. */
 private const val PausedScale = 0.9f
 /** Where the feather towards the backdrop starts, as a fraction of the artwork height. */
-private const val FeatherStart = 0.58f
+private const val FeatherStart = 0.45f
 
 /**
  * Cider full-bleed artwork, measured once at [fullSize] and moved purely with layer transforms
@@ -89,6 +89,9 @@ internal fun NowPlayingArtwork(
                         brush = Brush.verticalGradient(
                             0f to Color.Black,
                             FeatherStart to Color.Black,
+                            // Eased stops so the cover melts into the blurred copy with no visible edge.
+                            0.66f to Color.Black.copy(alpha = 1f - feather * 0.30f),
+                            0.84f to Color.Black.copy(alpha = 1f - feather * 0.72f),
                             1f to Color.Black.copy(alpha = 1f - feather),
                             startY = 0f,
                             endY = size.height,
