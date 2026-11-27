@@ -211,7 +211,7 @@ fun SharedTransitionScope.QueueBottomSheet(
                 .coerceIn(queueState.tracks.indices)
 
             // inline (Cider): open on what plays next, under the "Continue Playing" header
-            listState.scrollToItem(if (inline) (index + 2).coerceAtMost(queueState.tracks.size) else index + 1)
+            listState.scrollToItem(if (inline) 0 else index + 1)
             hasInitialScrolled = true
         }
     }
@@ -299,6 +299,12 @@ fun SharedTransitionScope.QueueBottomSheet(
                                 key = { _, item -> item.id },
                                 contentType = { _, _ -> "track" },
                             ) { index, item ->
+                                // Cider's split queue lists only what plays next: history and the song
+                                // on screen above stay in the list (reorder indices) but take no space.
+                                if (inline && currentTrackIndex != -1 && index <= currentTrackIndex) {
+                                    Spacer(Modifier.height(0.dp))
+                                    return@itemsIndexed
+                                }
                                 val isCurrentTrack = currentTrackIndex != -1 && index == currentTrackIndex
                                 val isPrevious = currentTrackIndex != -1 && index < currentTrackIndex
                                 val isNext = currentTrackIndex == -1 || index > currentTrackIndex
