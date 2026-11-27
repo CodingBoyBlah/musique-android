@@ -126,7 +126,7 @@ class SearchViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             queryFlow
-                .debounce(500)
+                .debounce(250)
                 .distinctUntilChanged()
                 .combine(collectionSessions.current) { query, lease -> query to lease }
                 .collectLatest { (query, lease) ->
@@ -165,7 +165,7 @@ class SearchViewModel @Inject constructor(
                         launch {
                             searchSection(query, lease, "artist", R.string.search_section_artists) { uris ->
                                 withContext(Dispatchers.IO) {
-                                    uris.mapNotNull { uri ->
+                                    uris.parallelMapNotNull { uri ->
                                         runCatching {
                                             metadata.getArtistMetadata(uri)
                                         }.getOrNull()?.let { artist ->
@@ -179,7 +179,7 @@ class SearchViewModel @Inject constructor(
                         launch {
                             searchSection(query, lease, "album", R.string.search_section_albums) { uris ->
                                 withContext(Dispatchers.IO) {
-                                    uris.mapNotNull { uri ->
+                                    uris.parallelMapNotNull { uri ->
                                         runCatching {
                                             metadata.getAlbumMetadata(uri)
                                         }.getOrNull()?.let { album ->
@@ -193,7 +193,7 @@ class SearchViewModel @Inject constructor(
                         launch {
                             searchSection(query, lease, "playlist", R.string.search_section_playlists) { uris ->
                                 withContext(Dispatchers.IO) {
-                                    uris.mapNotNull { uri ->
+                                    uris.parallelMapNotNull { uri ->
                                         runCatching {
                                             metadata.getPlaylistMetadata(uri, true)
                                         }.getOrNull()?.let { playlist ->
@@ -207,7 +207,7 @@ class SearchViewModel @Inject constructor(
                         launch {
                             searchSection(query, lease, "show", R.string.search_section_shows) { uris ->
                                 withContext(Dispatchers.IO) {
-                                    uris.mapNotNull { uri ->
+                                    uris.parallelMapNotNull { uri ->
                                         runCatching {
                                             metadata.getShowMetadata(uri)
                                         }.getOrNull()?.let { show ->
@@ -542,3 +542,9 @@ sealed class SearchUiModel {
         val episode: Episode
     ) : SearchUiModel()
 }
+
+/** Loads one item per uri concurrently (each is its own metadata request), keeping order. */
+private suspend fun <T : Any> List<String>.parallelMapNotNull(load: suspend (String) -> T?): List<T> =
+    kotlinx.coroutines.coroutineScope {
+        map { uri -> async { load(uri) } }.awaitAll().filterNotNull()
+    }
