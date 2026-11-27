@@ -107,8 +107,6 @@ import app.musique.ui.ThemeMode
 import app.musique.ui.components.GlobalPopupHost
 import app.musique.ui.components.navigation.MusiqueTabBar
 import app.musique.ui.components.navigation.BottomChromeBlur
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 import app.musique.ui.components.navigation.NavDestination
 import app.musique.ui.components.navigation.NavigationRoot
 import app.musique.ui.components.navigation.currentOr
@@ -434,14 +432,12 @@ class MainActivity : ComponentActivity() {
                                             label = "notificationPaddingBottom"
                                         )
 
-                                        val chromeHaze = rememberHazeState()
                                         if (!isLandscapeLayout) {
                                             NavigationRoot(
                                                 backStack,
                                                 entryViewModelStoreProvider = entryViewModelStoreProvider,
                                                 modifier = Modifier
                                                     .matchParentSize()
-                                                    .hazeSource(chromeHaze)
                                                     .behindPlayerSheet(
                                                         playerSheetState,
                                                         enabled = currentAudio != null
@@ -456,7 +452,6 @@ class MainActivity : ComponentActivity() {
                                                 label = "chromeBlurHeight"
                                             )
                                             BottomChromeBlur(
-                                                state = chromeHaze,
                                                 height = chromeBlurHeight,
                                                 modifier = Modifier.align(Alignment.BottomCenter),
                                             )
