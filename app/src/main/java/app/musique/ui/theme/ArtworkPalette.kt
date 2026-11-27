@@ -43,6 +43,8 @@ data class ArtworkPalette(
     val accent: Color,
     /** Icon / text color on [accent]. */
     val onAccent: Color,
+    /** The desktop app's mesh: the cover's main colours with their share, for [MeshBackdrop]. */
+    val mesh: List<MeshColor> = MeshFallback,
 ) {
     companion object {
         val Default = ArtworkPalette(
@@ -68,6 +70,9 @@ fun Bitmap.toArtworkPalette(): ArtworkPalette {
     val small = if (width == SampleSize && height == SampleSize) this else scale(SampleSize, SampleSize)
     val pixels = IntArray(SampleSize * SampleSize)
     small.getPixels(pixels, 0, SampleSize, 0, 0, SampleSize, SampleSize)
+    val meshPixels = pixels.filter { (it ushr 24) >= 200 }.map { p ->
+        floatArrayOf(((p shr 16) and 0xFF).toFloat(), ((p shr 8) and 0xFF).toFloat(), (p and 0xFF).toFloat())
+    }
 
     val points = pixels.map { p ->
         floatArrayOf(((p shr 16) and 0xFF).toFloat(), ((p shr 8) and 0xFF).toFloat(), (p and 0xFF).toFloat())
@@ -123,6 +128,7 @@ fun Bitmap.toArtworkPalette(): ArtworkPalette {
         surface = hsl(tintSource, min(tintSource[1], 0.35f) * 0.7f, 0.25f),
         accent = hsl(tintSource, min(tintSource[1], 0.55f), 0.86f),
         onAccent = hsl(tintSource, min(tintSource[1], 0.4f), 0.10f),
+        mesh = meshPalette(meshPixels),
     )
 }
 
@@ -170,6 +176,7 @@ private fun ArtworkPalette.animated(): ArtworkPalette {
         surface = surface.anim("surface"),
         accent = accent.anim("accent"),
         onAccent = onAccent.anim("onAccent"),
+        mesh = mesh,
     )
 }
 
