@@ -80,7 +80,11 @@ fun MusiqueTabBar(
     modifier: Modifier = Modifier,
     showSelectedLabel: Boolean = true,
 ) {
-    val activePillTint = LocalNowPlayingPalette.current.surface
+    // Cider: an opaque capsule a shade darker than the mini player, with the selected tab's pill
+    // in the mini player's own tint. Both follow the playing artwork.
+    val palette = LocalNowPlayingPalette.current
+    val activePillTint = palette.surface
+    val barColor = androidx.compose.ui.graphics.lerp(palette.surface, Color.Black, 0.42f)
 
     Surface(
         modifier = modifier
@@ -88,7 +92,7 @@ fun MusiqueTabBar(
             .padding(bottom = MusiqueDimens.navBarBottomGap)
             .height(MusiqueDimens.navBarHeight),
         shape = MusiqueShapes.navCapsule,
-        color = MusiqueColors.chromeFloating,
+        color = barColor,
         border = BorderStroke(1.dp, MusiqueColors.hairline),
         tonalElevation = 0.dp,
         shadowElevation = 12.dp,

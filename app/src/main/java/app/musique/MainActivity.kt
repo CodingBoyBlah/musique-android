@@ -106,6 +106,9 @@ import app.musique.ui.PopupSpec
 import app.musique.ui.ThemeMode
 import app.musique.ui.components.GlobalPopupHost
 import app.musique.ui.components.navigation.MusiqueTabBar
+import app.musique.ui.components.navigation.BottomChromeBlur
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import app.musique.ui.components.navigation.NavDestination
 import app.musique.ui.components.navigation.NavigationRoot
 import app.musique.ui.components.navigation.currentOr
@@ -431,16 +434,31 @@ class MainActivity : ComponentActivity() {
                                             label = "notificationPaddingBottom"
                                         )
 
+                                        val chromeHaze = rememberHazeState()
                                         if (!isLandscapeLayout) {
                                             NavigationRoot(
                                                 backStack,
                                                 entryViewModelStoreProvider = entryViewModelStoreProvider,
                                                 modifier = Modifier
                                                     .matchParentSize()
+                                                    .hazeSource(chromeHaze)
                                                     .behindPlayerSheet(
                                                         playerSheetState,
                                                         enabled = currentAudio != null
                                                     ),
+                                            )
+                                            // The page goes soft and dark under the opaque mini player and tab bar.
+                                            val chromeBlurHeight by animateDpAsState(
+                                                targetValue = navBarInset + 56.dp +
+                                                    if (currentAudio != null) MusiqueDimens.miniPlayerTotalHeight
+                                                    else MusiqueDimens.tabBarTotalHeight,
+                                                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                                label = "chromeBlurHeight"
+                                            )
+                                            BottomChromeBlur(
+                                                state = chromeHaze,
+                                                height = chromeBlurHeight,
+                                                modifier = Modifier.align(Alignment.BottomCenter),
                                             )
                                         }
 
