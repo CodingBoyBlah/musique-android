@@ -1,5 +1,7 @@
 package app.musique.ui.screens.player
 
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.scrollable
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
@@ -87,6 +89,8 @@ fun PlayerContent(
     listState: LazyListState,
     paddingValues: PaddingValues,
     modifier: Modifier = Modifier,
+    /** Cider's split queue, drawn inside Now Playing. Null falls back to [onShowQueue]'s sheet. */
+    queueContent: (@Composable (Modifier) -> Unit)? = null,
 ) {
     val audio by viewModel.currentAudio.collectAsState()
     val isPlaying by viewModel.isPlaying.collectAsState()
@@ -107,6 +111,14 @@ fun PlayerContent(
     val canShowLyrics = !isEpisode && track != null
     LaunchedEffect(canShowLyrics) { if (!canShowLyrics) lyricsMode = false }
     BackHandler(enabled = lyricsMode) { lyricsMode = false }
+    var queueMode by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = queueMode) { queueMode = false }
+    val openQueue: () -> Unit = {
+        if (queueContent != null) {
+            lyricsMode = false
+            queueMode = true
+        } else onShowQueue()
+    }
 
     val artworkUrl = audio?.getCover(CoverSize.LARGE)?.uri?.let { ALBUM_COVER_URL + it }
     val contextName = when (val label = contextLabel) {
@@ -183,9 +195,9 @@ fun PlayerContent(
                 showLyricsButton = canShowLyrics,
                 lyricsActive = lyricsMode,
                 isRemotePlayback = isRemote,
-                onLyricsClick = { lyricsMode = !lyricsMode },
+                onLyricsClick = { queueMode = false; lyricsMode = !lyricsMode },
                 onDevicesClick = viewModel::openDevices,
-                onQueueClick = onShowQueue,
+                onQueueClick = openQueue,
                 bottomInset = bottomInset,
                 shape = if (rounded) MusiqueShapes.sheetTop else MusiqueShapes.actionButton,
                 showHandle = rounded,
@@ -210,12 +222,12 @@ fun PlayerContent(
         } else {
             // A 1dp lead item lets lyrics mode park the list off its first item, so the sheet's
             // drag-to-dismiss doesn't take lyrics scrolls before the lyrics list sees them.
-            LaunchedEffect(lyricsMode) {
-                if (lyricsMode) listState.scrollToItem(1) else listState.scrollToItem(0)
+            LaunchedEffect(lyricsMode, queueMode) {
+                if (lyricsMode || queueMode) listState.scrollToItem(1) else listState.scrollToItem(0)
             }
             LazyColumn(
                 state = listState,
-                userScrollEnabled = !lyricsMode,
+                userScrollEnabled = !lyricsMode && !queueMode,
                 modifier = Modifier.fillMaxSize(),
             ) {
                 item(key = "lead") { Spacer(Modifier.height(1.dp)) }
@@ -227,6 +239,9 @@ fun PlayerContent(
                         lyricsMode = lyricsMode,
                         onExitLyrics = { lyricsMode = false },
                         paddingValues = paddingValues,
+                        queueMode = queueMode,
+                        queueContent = queueContent,
+                        onCloseQueue = { queueMode = false },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(viewportHeight),
@@ -285,9 +300,16 @@ private fun PortraitNowPlaying(
     onExitLyrics: () -> Unit,
     paddingValues: PaddingValues,
     modifier: Modifier = Modifier,
+    queueMode: Boolean = false,
+    queueContent: (@Composable (Modifier) -> Unit)? = null,
+    onCloseQueue: () -> Unit = {},
 ) {
     val density = LocalDensity.current
     val statusTop = paddingValues.calculateTopPadding()
+    val queueFraction = remember { Animatable(if (queueMode) 1f else 0f) }
+    LaunchedEffect(queueMode) {
+        queueFraction.animateTo(if (queueMode) 1f else 0f, spring(dampingRatio = 0.9f, stiffness = 420f))
+    }
     val bottomInset = paddingValues.calculateBottomPadding()
     val side = MusiqueDimens.playerHorizontalPadding
 
@@ -348,6 +370,7 @@ private fun PortraitNowPlaying(
             thumbY = thumbY,
             pausedFraction = { pausedFraction.value },
             lyricsFraction = { lyricsFraction.value },
+            modifier = Modifier.graphicsLayer { alpha = 1f - queueFraction.value },
         )
 
         // A wide, tall grab zone around the pill: drags go to the sheet as nested scroll, so the
@@ -399,6 +422,7 @@ private fun PortraitNowPlaying(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .graphicsLayer { alpha = 1f - queueFraction.value }
                 .onSizeChanged {
                     if (autoHide.visible) bottomChromeHeight = with(density) { it.height.toDp() }
                 },
@@ -433,6 +457,56 @@ private fun PortraitNowPlaying(
 
             Box(Modifier.onSizeChanged { drawerHeight = with(density) { it.height.toDp() } }) {
                 chrome.drawer(bottomInset, true)
+            }
+        }
+
+        if (queueContent != null && (queueMode || queueFraction.value > 0.01f)) {
+            // Cider's split queue: the transport rides up top and the queue fills the rest, on the
+            // same room. Drag the grabber down (or press back) to return to the cover.
+            var closeDrag by remember { mutableFloatStateOf(0f) }
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = queueFraction.value
+                        translationY = (1f - queueFraction.value) * 48.dp.toPx()
+                    }
+                    .padding(top = statusTop + 18.dp),
+            ) {
+                Column(modifier = Modifier.padding(horizontal = side)) {
+                    chrome.titleRow(false, Modifier)
+                    Spacer(Modifier.height(10.dp))
+                    chrome.scrubber()
+                    Spacer(Modifier.height(14.dp))
+                    chrome.transport(MusiqueDimens.transportHeight - 12.dp)
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(32.dp)
+                        .draggable(
+                            orientation = androidx.compose.foundation.gestures.Orientation.Vertical,
+                            state = androidx.compose.foundation.gestures.rememberDraggableState { closeDrag += it },
+                            onDragStarted = { closeDrag = 0f },
+                            onDragStopped = { velocity ->
+                                if (closeDrag > with(density) { 40.dp.toPx() } || velocity > 900f) onCloseQueue()
+                                closeDrag = 0f
+                            },
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onCloseQueue,
+                        ),
+                ) {
+                    SheetGrabber()
+                }
+                queueContent(
+                    Modifier
+                        .weight(1f)
+                        .padding(bottom = bottomInset),
+                )
             }
         }
     }

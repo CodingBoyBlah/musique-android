@@ -1,5 +1,8 @@
 package app.musique.ui.components.player
 
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateColorAsState
@@ -120,6 +123,9 @@ fun SharedTransitionScope.QueueBottomSheet(
     onDismissRequest: () -> Unit,
     onArtistClick: (Artist) -> Unit,
     onArtworkClick: (Track) -> Unit,
+    /** Cider's split queue: drawn inside Now Playing, on its room, under the transport. */
+    inline: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     val palette = LocalNowPlayingPalette.current
     val hapticFeedback = LocalHapticFeedback.current
@@ -204,7 +210,8 @@ fun SharedTransitionScope.QueueBottomSheet(
             val index = queueState.currentIndex
                 .coerceIn(queueState.tracks.indices)
 
-            listState.scrollToItem(index + 1)
+            // inline (Cider): open on what plays next, under the "Continue Playing" header
+            listState.scrollToItem(if (inline) (index + 2).coerceAtMost(queueState.tracks.size) else index + 1)
             hasInitialScrolled = true
         }
     }
@@ -246,6 +253,278 @@ fun SharedTransitionScope.QueueBottomSheet(
         null -> currentTrack?.sourceTrack?.album?.name ?: currentTrack?.showName
     }
 
+    val listContent: @Composable ColumnScope.() -> Unit = {
+                if (queueState.isLoadingPrevious) {
+                    QueueLoadingBar()
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                ) {
+                    when {
+                        queueState.isLoading -> QueueStatus {
+                            CircularProgressIndicator(color = MusiqueColors.textPrimary)
+                            Text(
+                                text = stringResource(R.string.player_loading_queue),
+                                style = MusiqueType.body,
+                                color = MusiqueColors.textSecondary,
+                            )
+                        }
+
+                        queueState.tracks.isEmpty() -> QueueStatus {
+                            Icon(
+                                Icons.Rounded.SearchOff,
+                                contentDescription = null,
+                                modifier = Modifier.size(56.dp),
+                                tint = MusiqueColors.textTertiary,
+                            )
+                            Text(
+                                text = stringResource(R.string.player_queue_empty),
+                                style = MusiqueType.body,
+                                color = MusiqueColors.textSecondary,
+                            )
+                        }
+
+                        else -> LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            // Lead spacer keeps the +1 index offset the reorder math relies on.
+                            item { Spacer(modifier = Modifier.height(0.dp)) }
+
+                            itemsIndexed(
+                                items = localTracks,
+                                key = { _, item -> item.id },
+                                contentType = { _, _ -> "track" },
+                            ) { index, item ->
+                                val isCurrentTrack = currentTrackIndex != -1 && index == currentTrackIndex
+                                val isPrevious = currentTrackIndex != -1 && index < currentTrackIndex
+                                val isNext = currentTrackIndex == -1 || index > currentTrackIndex
+
+                                val prevItem = localTracks.getOrNull(index - 1)
+                                val prevIsNext = currentTrackIndex == -1 || (index - 1) > currentTrackIndex
+
+                                var rawHeaderText: String? = null
+                                val showPreviousHeader = isPrevious && index == 0
+
+                                if (isCurrentTrack) {
+                                    rawHeaderText = stringResource(R.string.queue_now_playing)
+                                } else if (isNext) {
+                                    if (item.isQueue) {
+                                        if (!prevIsNext || prevItem?.isQueue != true) {
+                                            rawHeaderText = stringResource(R.string.queue_next_in_queue)
+                                        }
+                                    } else if (!prevIsNext || prevItem?.isQueue == true) {
+                                        // the inline header already says "Continue Playing"
+                                        if (!(inline && !prevIsNext)) {
+                                            rawHeaderText = stringResource(R.string.queue_continue_playing)
+                                        }
+                                    }
+                                }
+
+                                ReorderableItem(reorderState, key = item.id) { isDraggingItem ->
+                                    val elevation by animateDpAsState(
+                                        targetValue = if (isDraggingItem) 12.dp else 0.dp,
+                                        label = "queueRowElevation"
+                                    )
+
+                                    // Freeze the header while dragging so the row doesn't snap its height.
+                                    var frozenHeaderText by remember { mutableStateOf(rawHeaderText) }
+                                    LaunchedEffect(rawHeaderText, isDraggingItem) {
+                                        if (!isDraggingItem) frozenHeaderText = rawHeaderText
+                                    }
+                                    val displayHeaderText = if (isDraggingItem) frozenHeaderText else rawHeaderText
+
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .animateItem()
+                                    ) {
+                                        if (showPreviousHeader) {
+                                            QueueSectionLabel(stringResource(R.string.player_previous_tracks))
+                                        }
+
+                                        AnimatedVisibility(
+                                            visible = displayHeaderText != null,
+                                            enter = expandVertically() + fadeIn(),
+                                            exit = shrinkVertically() + fadeOut()
+                                        ) {
+                                            QueueSectionLabel(displayHeaderText.orEmpty())
+                                        }
+
+                                        val playNextGesture = listOf(
+                                            SwipeGesture(
+                                                thresholdFraction = 0.25f,
+                                                backgroundColor = PlayNextColor,
+                                                icon = {
+                                                    Icon(
+                                                        Icons.Rounded.MoveUp,
+                                                        contentDescription = stringResource(R.string.queue_play_next_action),
+                                                        tint = Color.White,
+                                                    )
+                                                },
+                                                onTrigger = {
+                                                    val currentUri = currentTrack?.uri
+                                                    val mutable = localTracks.toMutableList()
+                                                    mutable.remove(item)
+                                                    val currentIdx = mutable.indexOfFirst { it.audio.uri == currentUri }
+                                                    val insertAt = (currentIdx + 1).coerceIn(0, mutable.size)
+                                                    mutable.add(insertAt, item)
+                                                    val newCurrentIdx = mutable.indexOfFirst { it.audio.uri == currentUri }
+                                                        .coerceAtLeast(0)
+                                                    viewModel.setQueueEntries(mutable, newCurrentIdx)
+                                                    viewModel.debouncedSaveToRepository(mutable)
+                                                }
+                                            ),
+                                        )
+                                        val removeFromQueueGesture = listOf(
+                                            SwipeGesture(
+                                                thresholdFraction = 0.25f,
+                                                backgroundColor = RemoveColor,
+                                                icon = {
+                                                    Icon(
+                                                        Icons.Rounded.RemoveCircle,
+                                                        contentDescription = stringResource(R.string.queue_remove_action),
+                                                        tint = Color.White,
+                                                    )
+                                                },
+                                                onTrigger = {
+                                                    val currentUri = currentTrack?.uri
+                                                    val mutable = localTracks.toMutableList()
+                                                    mutable.remove(item)
+                                                    val newCurrentIdx = mutable.indexOfFirst { it.audio.uri == currentUri }
+                                                        .coerceAtLeast(0)
+                                                    viewModel.setQueueEntries(mutable, newCurrentIdx)
+                                                    viewModel.debouncedSaveToRepository(mutable)
+                                                }
+                                            )
+                                        )
+
+                                        val startGestures = when {
+                                            isCurrentTrack -> emptyList()
+                                            flipQueueGestures -> removeFromQueueGesture
+                                            else -> playNextGesture
+                                        }
+                                        val endGestures = when {
+                                            isCurrentTrack -> emptyList()
+                                            flipQueueGestures -> playNextGesture
+                                            else -> removeFromQueueGesture
+                                        }
+
+                                        val rowBackground by animateColorAsState(
+                                            when {
+                                                isDraggingItem -> Color.White.copy(alpha = 0.16f)
+                                                isCurrentTrack -> Color.White.copy(alpha = 0.10f)
+                                                else -> Color.Transparent
+                                            },
+                                            label = "queueRowBackground",
+                                        )
+
+                                        SwipeableRowWithGestures(
+                                            startGestures = startGestures,
+                                            endGestures = endGestures,
+                                            // Rows sit on the room itself, Apple Music style: no tiles.
+                                            containerColor = Color.Transparent,
+                                            modifier = Modifier
+                                                .shadow(elevation, RectangleShape)
+                                                .clip(RectangleShape),
+                                        ) {
+                                            QueueTrackRow(
+                                                audio = item.audio,
+                                                isCurrent = isCurrentTrack,
+                                                dimmed = isPrevious,
+                                                background = rowBackground,
+                                                onArtworkClick = item.audio.sourceTrack?.let { t -> { onArtworkClick(t) } },
+                                                onArtistClick = item.audio.artists?.firstOrNull()?.let { a -> { onArtistClick(a) } },
+                                                dragHandle = {
+                                                    Box(
+                                                        contentAlignment = Alignment.Center,
+                                                        modifier = Modifier
+                                                            .size(MusiqueDimens.minTouchTarget)
+                                                            .draggableHandle(
+                                                                onDragStarted = {
+                                                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                    isDragging = true
+                                                                },
+                                                                onDragStopped = {
+                                                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                    isDragging = false
+                                                                    viewModel.setQueueEntries(localTracks)
+                                                                    viewModel.debouncedSaveToRepository(localTracks)
+                                                                }
+                                                            ),
+                                                    ) {
+                                                        Icon(
+                                                            Icons.Rounded.DragHandle,
+                                                            contentDescription = stringResource(R.string.cd_reorder),
+                                                            tint = Color.White.copy(alpha = 0.60f),
+                                                            modifier = Modifier.size(24.dp),
+                                                        )
+                                                    }
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            item { Spacer(Modifier.height(24.dp)) }
+                        }
+                    }
+
+                    androidx.compose.animation.AnimatedVisibility(
+                        modifier = Modifier.align(Alignment.BottomEnd),
+                        visible = showScrollToCurrent,
+                        enter = fadeIn() + slideInVertically(initialOffsetY = { it }),
+                        exit = fadeOut() + slideOutVertically(targetOffsetY = { it })
+                    ) {
+                        PlayerIconButton(
+                            icon = if (scrollDirectionToCurrent ?: true) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = stringResource(R.string.cd_scroll_to_current),
+                            onClick = {
+                                coroutineScope.launch {
+                                    if (currentTrackIndex >= 0) {
+                                        listState.animateScrollToItem(currentTrackIndex + 1)
+                                    }
+                                }
+                            },
+                            tint = MusiqueColors.onPillSelected,
+                            background = MusiqueColors.pillSelected,
+                            modifier = Modifier.padding(16.dp),
+                        )
+                    }
+                }
+
+                if (queueState.isLoadingNext) {
+                    QueueLoadingBar()
+                }
+
+                queueState.error?.let { error ->
+                    Text(
+                        text = stringResource(R.string.error_format, error),
+                        color = RemoveColor,
+                        style = MusiqueType.caption,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                    )
+                }
+    }
+
+    if (inline) {
+        Column(modifier = modifier.fillMaxSize()) {
+            CiderQueueHeader(
+                source = activeQueueName ?: contextName,
+                isShuffling = isShuffling,
+                repeatMode = repeatMode,
+                onShuffle = { viewModel.toggleShuffle() },
+                onRepeat = { viewModel.toggleRepeat() },
+                onSave = { showSaveDialog = true },
+                onSwitcher = { showSwitcher = true },
+            )
+            listContent()
+        }
+    } else {
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = sheetState,
@@ -395,261 +674,10 @@ fun SharedTransitionScope.QueueBottomSheet(
                     }
                 }
 
-                if (queueState.isLoadingPrevious) {
-                    QueueLoadingBar()
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                ) {
-                    when {
-                        queueState.isLoading -> QueueStatus {
-                            CircularProgressIndicator(color = MusiqueColors.textPrimary)
-                            Text(
-                                text = stringResource(R.string.player_loading_queue),
-                                style = MusiqueType.body,
-                                color = MusiqueColors.textSecondary,
-                            )
-                        }
-
-                        queueState.tracks.isEmpty() -> QueueStatus {
-                            Icon(
-                                Icons.Rounded.SearchOff,
-                                contentDescription = null,
-                                modifier = Modifier.size(56.dp),
-                                tint = MusiqueColors.textTertiary,
-                            )
-                            Text(
-                                text = stringResource(R.string.player_queue_empty),
-                                style = MusiqueType.body,
-                                color = MusiqueColors.textSecondary,
-                            )
-                        }
-
-                        else -> LazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize(),
-                        ) {
-                            // Lead spacer keeps the +1 index offset the reorder math relies on.
-                            item { Spacer(modifier = Modifier.height(0.dp)) }
-
-                            itemsIndexed(
-                                items = localTracks,
-                                key = { _, item -> item.id },
-                                contentType = { _, _ -> "track" },
-                            ) { index, item ->
-                                val isCurrentTrack = currentTrackIndex != -1 && index == currentTrackIndex
-                                val isPrevious = currentTrackIndex != -1 && index < currentTrackIndex
-                                val isNext = currentTrackIndex == -1 || index > currentTrackIndex
-
-                                val prevItem = localTracks.getOrNull(index - 1)
-                                val prevIsNext = currentTrackIndex == -1 || (index - 1) > currentTrackIndex
-
-                                var rawHeaderText: String? = null
-                                val showPreviousHeader = isPrevious && index == 0
-
-                                if (isCurrentTrack) {
-                                    rawHeaderText = stringResource(R.string.queue_now_playing)
-                                } else if (isNext) {
-                                    if (item.isQueue) {
-                                        if (!prevIsNext || prevItem?.isQueue != true) {
-                                            rawHeaderText = stringResource(R.string.queue_next_in_queue)
-                                        }
-                                    } else if (!prevIsNext || prevItem?.isQueue == true) {
-                                        rawHeaderText = stringResource(R.string.queue_continue_playing)
-                                    }
-                                }
-
-                                ReorderableItem(reorderState, key = item.id) { isDraggingItem ->
-                                    val elevation by animateDpAsState(
-                                        targetValue = if (isDraggingItem) 12.dp else 0.dp,
-                                        label = "queueRowElevation"
-                                    )
-
-                                    // Freeze the header while dragging so the row doesn't snap its height.
-                                    var frozenHeaderText by remember { mutableStateOf(rawHeaderText) }
-                                    LaunchedEffect(rawHeaderText, isDraggingItem) {
-                                        if (!isDraggingItem) frozenHeaderText = rawHeaderText
-                                    }
-                                    val displayHeaderText = if (isDraggingItem) frozenHeaderText else rawHeaderText
-
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .animateItem()
-                                    ) {
-                                        if (showPreviousHeader) {
-                                            QueueSectionLabel(stringResource(R.string.player_previous_tracks))
-                                        }
-
-                                        AnimatedVisibility(
-                                            visible = displayHeaderText != null,
-                                            enter = expandVertically() + fadeIn(),
-                                            exit = shrinkVertically() + fadeOut()
-                                        ) {
-                                            QueueSectionLabel(displayHeaderText.orEmpty())
-                                        }
-
-                                        val playNextGesture = listOf(
-                                            SwipeGesture(
-                                                thresholdFraction = 0.25f,
-                                                backgroundColor = PlayNextColor,
-                                                icon = {
-                                                    Icon(
-                                                        Icons.Rounded.MoveUp,
-                                                        contentDescription = stringResource(R.string.queue_play_next_action),
-                                                        tint = Color.White,
-                                                    )
-                                                },
-                                                onTrigger = {
-                                                    val currentUri = currentTrack?.uri
-                                                    val mutable = localTracks.toMutableList()
-                                                    mutable.remove(item)
-                                                    val currentIdx = mutable.indexOfFirst { it.audio.uri == currentUri }
-                                                    val insertAt = (currentIdx + 1).coerceIn(0, mutable.size)
-                                                    mutable.add(insertAt, item)
-                                                    val newCurrentIdx = mutable.indexOfFirst { it.audio.uri == currentUri }
-                                                        .coerceAtLeast(0)
-                                                    viewModel.setQueueEntries(mutable, newCurrentIdx)
-                                                    viewModel.debouncedSaveToRepository(mutable)
-                                                }
-                                            ),
-                                        )
-                                        val removeFromQueueGesture = listOf(
-                                            SwipeGesture(
-                                                thresholdFraction = 0.25f,
-                                                backgroundColor = RemoveColor,
-                                                icon = {
-                                                    Icon(
-                                                        Icons.Rounded.RemoveCircle,
-                                                        contentDescription = stringResource(R.string.queue_remove_action),
-                                                        tint = Color.White,
-                                                    )
-                                                },
-                                                onTrigger = {
-                                                    val currentUri = currentTrack?.uri
-                                                    val mutable = localTracks.toMutableList()
-                                                    mutable.remove(item)
-                                                    val newCurrentIdx = mutable.indexOfFirst { it.audio.uri == currentUri }
-                                                        .coerceAtLeast(0)
-                                                    viewModel.setQueueEntries(mutable, newCurrentIdx)
-                                                    viewModel.debouncedSaveToRepository(mutable)
-                                                }
-                                            )
-                                        )
-
-                                        val startGestures = when {
-                                            isCurrentTrack -> emptyList()
-                                            flipQueueGestures -> removeFromQueueGesture
-                                            else -> playNextGesture
-                                        }
-                                        val endGestures = when {
-                                            isCurrentTrack -> emptyList()
-                                            flipQueueGestures -> playNextGesture
-                                            else -> removeFromQueueGesture
-                                        }
-
-                                        val rowBackground by animateColorAsState(
-                                            when {
-                                                isDraggingItem -> Color.White.copy(alpha = 0.16f)
-                                                isCurrentTrack -> Color.White.copy(alpha = 0.10f)
-                                                else -> Color.Transparent
-                                            },
-                                            label = "queueRowBackground",
-                                        )
-
-                                        SwipeableRowWithGestures(
-                                            startGestures = startGestures,
-                                            endGestures = endGestures,
-                                            // Rows sit on the room itself, Apple Music style: no tiles.
-                                            containerColor = Color.Transparent,
-                                            modifier = Modifier
-                                                .padding(horizontal = 8.dp)
-                                                .shadow(elevation, RoundedCornerShape(12.dp))
-                                                .clip(RoundedCornerShape(12.dp)),
-                                        ) {
-                                            QueueTrackRow(
-                                                audio = item.audio,
-                                                isCurrent = isCurrentTrack,
-                                                dimmed = isPrevious,
-                                                background = rowBackground,
-                                                onArtworkClick = item.audio.sourceTrack?.let { t -> { onArtworkClick(t) } },
-                                                onArtistClick = item.audio.artists?.firstOrNull()?.let { a -> { onArtistClick(a) } },
-                                                dragHandle = {
-                                                    Box(
-                                                        contentAlignment = Alignment.Center,
-                                                        modifier = Modifier
-                                                            .size(MusiqueDimens.minTouchTarget)
-                                                            .draggableHandle(
-                                                                onDragStarted = {
-                                                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                                    isDragging = true
-                                                                },
-                                                                onDragStopped = {
-                                                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                                    isDragging = false
-                                                                    viewModel.setQueueEntries(localTracks)
-                                                                    viewModel.debouncedSaveToRepository(localTracks)
-                                                                }
-                                                            ),
-                                                    ) {
-                                                        Icon(
-                                                            Icons.Rounded.DragHandle,
-                                                            contentDescription = stringResource(R.string.cd_reorder),
-                                                            tint = Color.White.copy(alpha = 0.60f),
-                                                            modifier = Modifier.size(24.dp),
-                                                        )
-                                                    }
-                                                },
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            item { Spacer(Modifier.height(24.dp)) }
-                        }
-                    }
-
-                    androidx.compose.animation.AnimatedVisibility(
-                        modifier = Modifier.align(Alignment.BottomEnd),
-                        visible = showScrollToCurrent,
-                        enter = fadeIn() + slideInVertically(initialOffsetY = { it }),
-                        exit = fadeOut() + slideOutVertically(targetOffsetY = { it })
-                    ) {
-                        PlayerIconButton(
-                            icon = if (scrollDirectionToCurrent ?: true) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = stringResource(R.string.cd_scroll_to_current),
-                            onClick = {
-                                coroutineScope.launch {
-                                    if (currentTrackIndex >= 0) {
-                                        listState.animateScrollToItem(currentTrackIndex + 1)
-                                    }
-                                }
-                            },
-                            tint = MusiqueColors.onPillSelected,
-                            background = MusiqueColors.pillSelected,
-                            modifier = Modifier.padding(16.dp),
-                        )
-                    }
-                }
-
-                if (queueState.isLoadingNext) {
-                    QueueLoadingBar()
-                }
-
-                queueState.error?.let { error ->
-                    Text(
-                        text = stringResource(R.string.error_format, error),
-                        color = RemoveColor,
-                        style = MusiqueType.caption,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                    )
-                }
+                listContent()
             }
         }
+    }
     }
 
     if (showSwitcher) {
@@ -744,15 +772,26 @@ private fun QueueTrackRow(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .height(60.dp)
+            .height(64.dp)
             .background(background)
-            .padding(start = 12.dp, end = 2.dp),
+            .drawBehind {
+                // Cider: a hairline under each row, starting at the artwork
+                val x = 52.dp.toPx()
+                drawLine(
+                    Color.White.copy(alpha = 0.10f),
+                    start = androidx.compose.ui.geometry.Offset(x, size.height - 0.5f),
+                    end = androidx.compose.ui.geometry.Offset(size.width, size.height - 0.5f),
+                    strokeWidth = 1f,
+                )
+            }
+            .padding(end = 16.dp),
     ) {
+        dragHandle()
         SmartImage(
             url = audio.queueArtworkUrl(),
             shape = RoundedCornerShape(6.dp),
             modifier = Modifier
-                .size(44.dp)
+                .size(48.dp)
                 .graphicsLayer { alpha = if (dimmed) 0.55f else 1f }
                 .clip(MusiqueShapes.artworkSmall)
                 .then(if (onArtworkClick != null) Modifier.clickable(onClick = onArtworkClick) else Modifier),
@@ -782,7 +821,7 @@ private fun QueueTrackRow(
                     )
                 }
                 Text(
-                    text = audio.subtitle().orEmpty(),
+                    text = audio.artists?.takeIf { it.isNotEmpty() }?.joinToString { it.name } ?: audio.subtitle().orEmpty(),
                     style = MusiqueType.rowSubtitle,
                     color = Color.White.copy(alpha = 0.60f),
                     maxLines = 1,
@@ -799,7 +838,6 @@ private fun QueueTrackRow(
                 modifier = Modifier.padding(start = 8.dp),
             )
         }
-        dragHandle()
     }
 }
 
@@ -821,5 +859,73 @@ class QueueBottomSheetController @OptIn(ExperimentalMaterial3Api::class) constru
 
     fun hide() {
         visible.value = false
+    }
+}
+
+/**
+ * Cider's queue header: "Continue Playing" over "From <context>", with the queue tools as quiet
+ * icons on the right instead of a block of pills.
+ */
+@Composable
+private fun CiderQueueHeader(
+    source: String?,
+    isShuffling: Boolean,
+    repeatMode: RepeatMode,
+    onShuffle: () -> Unit,
+    onRepeat: () -> Unit,
+    onSave: () -> Unit,
+    onSwitcher: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 24.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = stringResource(R.string.queue_continue_playing),
+                style = MusiqueType.cardTitle.copy(fontSize = 17.sp, fontWeight = FontWeight.SemiBold),
+                color = MusiqueColors.textPrimary,
+                maxLines = 1,
+            )
+            if (source != null) {
+                Text(
+                    text = stringResource(R.string.queue_from_source, source),
+                    style = MusiqueType.rowSubtitle,
+                    color = Color.White.copy(alpha = 0.62f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        PlayerIconButton(
+            icon = Icons.Rounded.Shuffle,
+            contentDescription = stringResource(R.string.common_shuffle),
+            onClick = onShuffle,
+            iconSize = 20.dp,
+            tint = if (isShuffling) MusiqueColors.onPillSelected else MusiqueColors.textPrimary,
+            background = if (isShuffling) MusiqueColors.pillSelected else Color.Transparent,
+        )
+        PlayerIconButton(
+            icon = if (repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+            contentDescription = stringResource(R.string.common_repeat),
+            onClick = onRepeat,
+            iconSize = 20.dp,
+            tint = if (repeatMode != RepeatMode.NONE) MusiqueColors.onPillSelected else MusiqueColors.textPrimary,
+            background = if (repeatMode != RepeatMode.NONE) MusiqueColors.pillSelected else Color.Transparent,
+        )
+        PlayerIconButton(
+            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+            contentDescription = stringResource(R.string.common_save_queue),
+            onClick = onSave,
+            iconSize = 20.dp,
+        )
+        PlayerIconButton(
+            icon = Icons.Rounded.LibraryMusic,
+            contentDescription = stringResource(R.string.common_saved_queues),
+            onClick = onSwitcher,
+            iconSize = 20.dp,
+        )
     }
 }

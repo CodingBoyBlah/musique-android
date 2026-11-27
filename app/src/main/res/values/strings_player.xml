@@ -16,7 +16,8 @@
     <string name="queue_clear">Clear</string>
     <string name="queue_play_next_action">Play next</string>
     <string name="queue_remove_action">Remove</string>
-    <string name="queue_continue_playing">Continue playing</string>
+    <string name="queue_continue_playing">Continue Playing</string>
+    <string name="queue_from_source">From %1$s</string>
     <string name="queue_history_empty">No previous tracks yet</string>
     <string name="queue_up_next_empty">Nothing queued next</string>
     <string name="queue_repeat_all">Repeat All</string>

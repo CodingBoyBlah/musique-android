@@ -664,6 +664,28 @@ class MainActivity : ComponentActivity() {
                                                             onShowQueue = {
                                                                 sheetState.show()
                                                             },
+                                                            queueContent = { queueModifier ->
+                                                                QueueBottomSheet(
+                                                                    sheetState = sheetState.sheetState,
+                                                                    viewModel = queueViewModel,
+                                                                    multiQueueViewModel = multiQueueViewModel,
+                                                                    onArtistClick = {
+                                                                        backStack.add(Route.ArtistScreen(it.uri))
+                                                                        scope.launch { playerSheetState.collapse() }
+                                                                    },
+                                                                    onArtworkClick = {
+                                                                        val albumUri = it.album?.uri
+                                                                        backStack.add(
+                                                                            if (albumUri != null) Route.AlbumScreen(albumUri)
+                                                                            else Route.TrackScreen(it.uri)
+                                                                        )
+                                                                        scope.launch { playerSheetState.collapse() }
+                                                                    },
+                                                                    onDismissRequest = {},
+                                                                    inline = true,
+                                                                    modifier = queueModifier,
+                                                                )
+                                                            },
                                                             onArtistClick = {
                                                                 backStack.add(Route.ArtistScreen(it.uri))
                                                                 scope.launch {
