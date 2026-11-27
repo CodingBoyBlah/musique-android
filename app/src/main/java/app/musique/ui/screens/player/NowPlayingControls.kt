@@ -599,8 +599,7 @@ internal fun NowPlayingDrawer(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(Color.White.copy(alpha = 0.10f))
+            // No panel of its own: the row sits on the room like the rest of Now Playing.
             .draggable(
                 orientation = Orientation.Vertical,
                 state = rememberDraggableState { dragTotal += it },
@@ -612,21 +611,11 @@ internal fun NowPlayingDrawer(
             )
             .padding(bottom = bottomInset),
     ) {
-        if (showHandle) {
-            Box(
-                modifier = Modifier
-                    .padding(top = 8.dp)
-                    .align(Alignment.CenterHorizontally)
-                    .size(MusiqueDimens.grabberWidth, MusiqueDimens.grabberHeight)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.35f)),
-            )
-        }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (showHandle) MusiqueDimens.playerDrawerHeight - 12.dp else MusiqueDimens.playerDrawerHeight)
+                .height(MusiqueDimens.playerDrawerHeight)
                 .padding(start = 20.dp, end = 12.dp),
         ) {
             val prefix = stringResource(R.string.player_playing_from_prefix)
