@@ -4,31 +4,23 @@ import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import app.musique.R
 
 /**
- * Google Sans Flex, the face Cider for Android is set in (OFL, one variable file). Each weight is
- * an instance of the variable font; rounding stays off so it matches Cider's crisp terminals.
+ * Google Sans Flex, the face Cider for Android is set in (OFL). One static file per weight,
+ * cut from the variable font at opsz 18 with rounding off. The variable file with
+ * `variationSettings` rendered every weight at its default 400 on device, which is why bold
+ * titles and lyrics came out thin.
  */
-private fun sansWeight(weight: Int) = Font(
-    R.font.google_sans_flex,
-    FontWeight(weight),
-    variationSettings = FontVariation.Settings(
-        FontVariation.weight(weight),
-        FontVariation.Setting("ROND", 0f),
-    ),
-)
-
 val SansFamily = FontFamily(
-    sansWeight(400),
-    sansWeight(500),
-    sansWeight(600),
-    sansWeight(700),
-    sansWeight(800),
+    Font(R.font.google_sans_flex_400, FontWeight.Normal),
+    Font(R.font.google_sans_flex_500, FontWeight.Medium),
+    Font(R.font.google_sans_flex_600, FontWeight.SemiBold),
+    Font(R.font.google_sans_flex_700, FontWeight.Bold),
+    Font(R.font.google_sans_flex_800, FontWeight.ExtraBold),
 )
 
 /** Tabular figures keep timers and durations from jittering. */
