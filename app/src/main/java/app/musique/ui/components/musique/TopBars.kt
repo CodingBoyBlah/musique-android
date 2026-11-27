@@ -158,7 +158,7 @@ fun LargeTitleTopBar(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .padding(
-                        start = if (onBack != null) 44.dp else 0.dp,
+                        start = if (onBack != null) 44.dp else 4.dp,
                         end = 104.dp,
                     )
                     .graphicsLayer {
