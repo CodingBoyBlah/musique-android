@@ -1,5 +1,9 @@
 package app.musique.ui.screens.player
 
+import androidx.compose.ui.layout.layout
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.scrollable
@@ -208,7 +212,20 @@ fun PlayerContent(
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val viewportHeight = maxHeight
 
-        NowPlayingBackdrop(palette = palette, isPlaying = isPlaying, artworkUrl = artworkUrl)
+        // The room runs on under the gesture bar: the sheet stops at the navigation inset, and
+        // whatever sat behind it showed through as a lighter strip.
+        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        NowPlayingBackdrop(
+            palette = palette,
+            isPlaying = isPlaying,
+            artworkUrl = artworkUrl,
+            modifier = Modifier.layout { measurable, constraints ->
+                val extra = navBottom.roundToPx()
+                val height = constraints.maxHeight + extra
+                val placeable = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+                layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(0, 0) }
+            },
+        )
 
         if (isLandscape) {
             LandscapeNowPlaying(
