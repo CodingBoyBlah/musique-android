@@ -482,7 +482,7 @@ fun SharedTransitionScope.QueueBottomSheet(
 
                     androidx.compose.animation.AnimatedVisibility(
                         modifier = Modifier.align(Alignment.BottomEnd),
-                        visible = showScrollToCurrent,
+                        visible = showScrollToCurrent && !inline,
                         enter = fadeIn() + slideInVertically(initialOffsetY = { it }),
                         exit = fadeOut() + slideOutVertically(targetOffsetY = { it })
                     ) {
