@@ -11,7 +11,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.expandVertically
@@ -78,7 +77,6 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -116,9 +114,6 @@ import kotlinx.coroutines.isActive
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
-
-/** Inactive voices are drawn at this share of the active size, from their own alignment edge. */
-private const val INACTIVE_SCALE = 0.84f
 
 /** Lyric tone blur is tuned in desktop text-shadow pixels; this maps it onto a Compose blur radius. */
 private const val BLUR_TO_DP = 0.6f
@@ -458,7 +453,8 @@ private fun LyricsColumn(
                         clock = readClock,
                         cascade = {
                             if (reduceMotion || detached) 0f
-                            else follow.history.lagPx(cascadeNow, cascadeTrailDelayMs(index, activeRow))
+                            // Half the desktop stagger: enough to feel loose, too little to read as a jump.
+                            else follow.history.lagPx(cascadeNow, cascadeTrailDelayMs(index, activeRow) / 2)
                         },
                         onSeek = if (isSynced) {
                             {
@@ -529,7 +525,6 @@ private fun LyricRowItem(
             .padding(vertical = RowPadding),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        val count = row.voices.size
         row.voices.forEachIndexed { vi, voice ->
             val layout = layouts[vi]
             val timedVoice = !voice.words.isNullOrEmpty() || voice.endMs != null
@@ -542,21 +537,10 @@ private fun LyricRowItem(
                 else -> lyricTone(distance, past, highContrast)
             }
             val right = layout.side == VoiceSide.RIGHT
-            val originY = when {
-                count == 1 -> 0.5f
-                vi == 0 -> 1f
-                vi == count - 1 -> 0f
-                else -> 0.5f
-            }
             val alpha by animateFloatAsState(
                 targetValue = tone.alpha * if (layout.secondary) 0.78f else 1f,
                 animationSpec = if (reduceMotion) snap() else tween(450, easing = ToneEasing),
                 label = "lyricAlpha",
-            )
-            val scale by animateFloatAsState(
-                targetValue = if (!synced || voiceActive) 1f else INACTIVE_SCALE,
-                animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.92f, stiffness = 240f),
-                label = "lyricScale",
             )
             val blur by animateFloatAsState(
                 targetValue = if (blurEnabled && synced && !detached && !voiceActive) tone.blurDp * BLUR_TO_DP else 0f,
@@ -573,12 +557,8 @@ private fun LyricRowItem(
                         Modifier
                             .widthIn(max = textMaxWidth)
                             .then(if (layout.secondary) Modifier.backingInset(right) else Modifier)
-                            .graphicsLayer {
-                                scaleX = scale
-                                scaleY = scale
-                                this.alpha = alpha
-                                transformOrigin = TransformOrigin(if (right) 1f else 0f, originY)
-                            }
+                            // Cider never scales a lyric: distance is carried by light alone.
+                            .graphicsLayer { this.alpha = alpha }
                             .then(
                                 if (blur > 0.05f) Modifier.blur(blur.dp, BlurredEdgeTreatment.Unbounded)
                                 else Modifier,
@@ -595,7 +575,7 @@ private fun LyricRowItem(
                     ) {
                         LyricVoiceText(
                             geometry = geometries[vi],
-                            style = if (layout.secondary) MusiqueType.lyricBackground else MusiqueType.lyricLine,
+                            style = if (layout.secondary) LyricType.background else LyricType.line,
                             align = if (right) TextAlign.End else TextAlign.Start,
                             ink = ink,
                             sweeping = voiceActive,

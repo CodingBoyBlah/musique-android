@@ -55,7 +55,7 @@ fun lyricTone(distance: Int, past: Boolean, highContrast: Boolean = false): Tone
         val base = if (past) 0.62f else 0.72f
         return Tone(blurDp = 0f, alpha = max(0.50f, base - d * 0.06f))
     }
-    val base = if (past) 0.44f else 0.54f
+    val base = if (past) 0.42f else 0.54f
     return Tone(
         blurDp = min(6.5f, d * 2.2f),
         alpha = max(0.10f, base - d * 0.12f),

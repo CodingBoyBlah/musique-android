@@ -12,7 +12,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.semantics.contentDescription
@@ -21,8 +20,9 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.cos
 
+/** About 0.42em of the 30sp lyric line, as on desktop; the gap is about 0.32em. */
 private val DotSize = 12.dp
-private val DotGap = 9.dp
+private val DotGap = 10.dp
 private val OpenHeight = 42.dp
 private const val BREATH_PERIOD_MS = 2_800.0
 private const val BREATH_DEPTH = 0.08f
@@ -50,12 +50,12 @@ fun LyricInterlude(
         animationSpec = if (reduceMotion) tween(0) else tween(500, easing = FastOutSlowInEasing),
         label = "interludeHeight",
     )
-    // In late on a soft overshoot once the space has started opening; out fast.
+    // In late on a slight settle once the space has started opening; out fast.
     val pose by animateFloatAsState(
         targetValue = if (active) 1f else 0f,
         animationSpec = when {
             reduceMotion -> tween(0)
-            active -> spring(dampingRatio = 0.55f, stiffness = 260f)
+            active -> spring(dampingRatio = 0.75f, stiffness = 260f)
             else -> tween(220)
         },
         label = "interludePose",
@@ -91,19 +91,6 @@ fun LyricInterlude(
                 val alpha = (0.26f + 0.74f * e) * pose.coerceIn(0f, 1f)
                 val radius = dot / 2f * (0.84f + 0.16f * e)
                 val center = Offset(left + dot / 2f + i * (dot + gap), cy)
-                if (e > 0.01f) {
-                    val glowRadius = radius * 2.2f
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            0f to ink.copy(alpha = 0.4f * e * pose.coerceIn(0f, 1f)),
-                            1f to Color.Transparent,
-                            center = center,
-                            radius = glowRadius,
-                        ),
-                        radius = glowRadius,
-                        center = center,
-                    )
-                }
                 drawCircle(color = ink.copy(alpha = alpha), radius = radius, center = center)
             }
         }
