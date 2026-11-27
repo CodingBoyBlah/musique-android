@@ -195,6 +195,8 @@ dependencies {
 
     // Coil images
     implementation(libs.coil.compose)
+    implementation(libs.haze)
+    implementation(libs.haze.blur)
     implementation(libs.coil.network.okhttp)
 
     implementation(libs.zxing.core)
