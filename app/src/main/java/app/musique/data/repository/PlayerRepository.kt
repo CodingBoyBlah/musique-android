@@ -25,30 +25,46 @@ class PlayerRepository @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val lrcLibClient: LrcLibClient,
     private val wordLyricsClient: WordLyricsClient,
+    private val desktopLyrics: app.musique.data.remote.DesktopLyricsProviders,
 ) {
     /**
-     * Same preference as the desktop app: hand aligned word timings (AMLL, keyed by this exact
-     * recording) first, then Apple Music's word timed text, then Spotify, then LRCLIB. The word
-     * sources race Spotify so the common case costs one round trip.
+     * The desktop app's provider set and preference (see the comment inside). All sources race,
+     * so the common case costs one round trip.
      */
     suspend fun getLyrics(track: Track?, timeoutMs: Long = 2000L): List<LyricLine> = coroutineScope {
         if (track == null) return@coroutineScope emptyList()
+        // Every source races; the answer is picked in the desktop app's order (src-tauri lyrics/mod.rs):
+        // Apple Music's own word-timed document (binimum by ISRC, then BetterLyrics), then the
+        // word-timing donors (AMLL hand-aligned by Spotify id, Musixmatch richsync, NetEase YRC;
+        // NetEase first for CJK titles), then line-synced Apple / Spotify / Musixmatch / NetEase,
+        // then LRCLIB as the safety net.
+        val apple = async { desktopLyrics.appleMusic(track) }
+        val better = async { wordLyricsClient.betterLyrics(track) }
         val amll = async { wordLyricsClient.amll(track) }
-        val apple = async { wordLyricsClient.betterLyrics(track) }
+        val musixmatch = async { desktopLyrics.musixmatch(track) }
+        val netease = async { desktopLyrics.netease(track) }
         val spotify = async { getSpotifyLyrics(track, timeoutMs) }
+        val all = listOf(apple, better, amll, musixmatch, netease, spotify)
 
         fun List<LyricLine>.synced() = isNotEmpty() && any { it.synced }
         fun List<LyricLine>.wordLevel() = synced() && count { !it.words.isNullOrEmpty() } * 2 >= count { it.synced }
 
-        amll.await().takeIf { it.synced() }?.let { apple.cancel(); spotify.cancel(); return@coroutineScope it }
-        val appleLines = apple.await()
-        if (appleLines.wordLevel()) {
-            spotify.cancel()
-            return@coroutineScope appleLines
+        val cjk = (track.name + track.artists.joinToString { it.name }).any { c ->
+            c.code in 0x3040..0x30FF || c.code in 0x4E00..0x9FFF || c.code in 0xAC00..0xD7AF || c.code in 0x3400..0x4DBF
+        }
+        val donors = if (cjk) listOf(amll, netease, musixmatch) else listOf(amll, musixmatch, netease)
+        for (source in listOf(apple, better) + donors) {
+            val lines = source.await()
+            if (lines.wordLevel()) {
+                all.forEach { if (it !== source) it.cancel() }
+                return@coroutineScope lines
+            }
+        }
+        for (source in listOf(apple, better, spotify, musixmatch, netease)) {
+            val lines = source.await()
+            if (lines.synced()) return@coroutineScope lines
         }
         val spotifyLines = spotify.await()
-        if (spotifyLines.synced()) return@coroutineScope spotifyLines
-        if (appleLines.synced()) return@coroutineScope appleLines
         if (!settingsRepository.lyricsFallbackEnabled.first()) return@coroutineScope spotifyLines
 
         val fallback = lrcLibClient.getLyrics(track)

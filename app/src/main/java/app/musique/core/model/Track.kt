@@ -23,6 +23,8 @@ data class Track(
     val duration: Long = 0,
     val explicit: Boolean = false,
     val files: List<FileId>,
+    /** Recording ISRC from Spotify metadata; lets lyric providers match the exact master. */
+    val isrc: String? = null,
 ) {
     companion object {
         fun dummy(): Track {
