@@ -1,5 +1,13 @@
 package app.musique.ui.components.musique
 
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -80,23 +88,50 @@ fun PortraitCard(
             .width(width)
             .height(height)
             .pressScale(interactionSource, pressedScale = 0.97f)
-            .clip(MusiqueShapes.cardLarge)
+            .clip(CiderCardShape)
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick,
                 onLongClick = onLongClick,
             ),
-        shape = MusiqueShapes.cardLarge,
+        shape = CiderCardShape,
         color = MusiqueColors.cardRaised,
+        border = BorderStroke(1.dp, CiderCardOutline),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             CardArtwork(
                 imageUrl = imageUrl,
-                shape = MusiqueShapes.cardLarge,
+                shape = CiderCardShape,
                 monochrome = monochrome,
                 fallbackContent = fallbackContent,
             )
+            // Apple Music Top Picks: the cover melts into a blurred copy of itself under the text.
+            if (imageUrl != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    0.50f to Color.Transparent,
+                                    0.72f to Color.Black,
+                                    1f to Color.Black,
+                                ),
+                                blendMode = BlendMode.DstIn,
+                            )
+                        },
+                ) {
+                    CardArtwork(
+                        imageUrl = imageUrl,
+                        shape = CiderCardShape,
+                        monochrome = monochrome,
+                        modifier = Modifier.blur(28.dp, BlurredEdgeTreatment.Rectangle),
+                    )
+                }
+            }
 
             Box(
                 modifier = Modifier
@@ -104,9 +139,9 @@ fun PortraitCard(
                     .background(
                         Brush.verticalGradient(
                             colorStops = arrayOf(
-                                0.36f to Color.Transparent,
-                                0.68f to Color.Black.copy(alpha = 0.58f),
-                                1.0f to Color.Black.copy(alpha = 0.90f),
+                                0.45f to Color.Transparent,
+                                0.75f to Color.Black.copy(alpha = 0.30f),
+                                1.0f to Color.Black.copy(alpha = 0.55f),
                             )
                         )
                     )
@@ -125,14 +160,14 @@ fun PortraitCard(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+                    .padding(horizontal = 13.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 if (!eyebrow.isNullOrBlank()) {
                     Text(
                         text = eyebrow,
-                        style = MusiqueType.caption,
-                        color = MusiqueColors.textSecondary,
+                        style = MusiqueType.cardSubtitle.copy(fontWeight = FontWeight.Medium),
+                        color = Color.White.copy(alpha = 0.72f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -140,9 +175,9 @@ fun PortraitCard(
                 Text(
                     text = title,
                     style = MusiqueType.cardTitle.copy(
-                        fontSize = 18.sp,
-                        lineHeight = 22.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = 20.sp,
+                        lineHeight = 24.sp,
+                        fontWeight = FontWeight.SemiBold,
                     ),
                     color = MusiqueColors.textPrimary,
                     maxLines = 2,
@@ -283,20 +318,21 @@ fun HeroCard(
             .width(width)
             .height(height)
             .pressScale(interactionSource, pressedScale = 0.97f)
-            .clip(MusiqueShapes.card)
+            .clip(CiderCardShape)
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick,
                 onLongClick = onLongClick,
             ),
-        shape = MusiqueShapes.card,
+        shape = CiderCardShape,
         color = MusiqueColors.cardRaised,
+        border = BorderStroke(1.dp, CiderCardOutline),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             CardArtwork(
                 imageUrl = imageUrl,
-                shape = MusiqueShapes.card,
+                shape = CiderCardShape,
                 monochrome = monochrome,
             )
 
@@ -341,7 +377,7 @@ fun HeroCard(
                 }
                 Text(
                     text = title,
-                    style = MusiqueType.cardTitle,
+                    style = MusiqueType.cardTitle.copy(fontSize = 16.sp, lineHeight = 20.sp),
                     color = MusiqueColors.textPrimary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -359,6 +395,10 @@ fun HeroCard(
         }
     }
 }
+
+/** Cider cards: 12dp corners and a faint 1px outline that separates them from the black canvas. */
+private val CiderCardShape = RoundedCornerShape(12.dp)
+private val CiderCardOutline = Color.White.copy(alpha = 0.12f)
 
 /**
  * 2-column browse category tile matching Apple Music / Cider Search browse tiles:
@@ -445,11 +485,12 @@ private fun CardArtwork(
     shape: Shape,
     monochrome: Boolean?,
     fallbackContent: (@Composable BoxScope.() -> Unit)? = null,
+    modifier: Modifier = Modifier,
 ) {
     if (!imageUrl.isNullOrBlank()) {
         SmartImage(
             url = imageUrl,
-            modifier = Modifier.fillMaxSize(),
+            modifier = modifier.fillMaxSize(),
             shape = shape,
             monochrome = monochrome,
         )

@@ -151,7 +151,7 @@ fun SharedTransitionScope.HomeScreen(
                     top = statusBarTop + MusiqueDimens.topBarHeight + 8.dp,
                     bottom = ScreenBottomPadding + 24.dp,
                 ),
-                verticalArrangement = Arrangement.spacedBy(MusiqueDimens.sectionSpacing),
+                verticalArrangement = Arrangement.Top,
                 modifier = Modifier.fillMaxSize(),
             ) {
                 if (jam != null) {
@@ -159,7 +159,7 @@ fun SharedTransitionScope.HomeScreen(
                         HomeJamCard(
                             jam = jam,
                             onClick = onShowJam,
-                            modifier = Modifier.padding(horizontal = MusiqueDimens.screenPadding),
+                            modifier = Modifier.padding(horizontal = MusiqueDimens.screenPadding).padding(top = 8.dp),
                         )
                     }
                 }
@@ -186,6 +186,7 @@ fun SharedTransitionScope.HomeScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = MusiqueDimens.screenPadding)
+                                        .padding(bottom = 8.dp)
                                         .border(
                                             MusiqueDimens.hairlineWidth,
                                             MusiqueColors.hairline,
@@ -208,7 +209,7 @@ fun SharedTransitionScope.HomeScreen(
                                         TextButton(onClick = viewModel::refresh) {
                                             Text(
                                                 text = stringResource(R.string.common_retry),
-                                                color = MaterialTheme.colorScheme.primary,
+                                                color = MusiqueColors.textPrimary,
                                             )
                                         }
                                     }
@@ -219,7 +220,7 @@ fun SharedTransitionScope.HomeScreen(
                         // Top Portrait Carousel: Top Picks for You
                         if (usePickedAsTopPortrait) {
                             item(key = "top_picks_header") {
-                                SectionHeader(title = stringResource(R.string.home_top_picks))
+                                SectionHeader(modifier = HomeHeaderSpacing, title = stringResource(R.string.home_top_picks))
                             }
                             item(key = "top_picks_carousel") {
                                 PortraitCarousel(
@@ -232,7 +233,7 @@ fun SharedTransitionScope.HomeScreen(
                             }
                         } else if (topSectionFromSections != null) {
                             item(key = "top_section_header_${topSectionFromSections.id}") {
-                                SectionHeader(title = topSectionFromSections.title)
+                                SectionHeader(modifier = HomeHeaderSpacing, title = topSectionFromSections.title)
                             }
                             item(key = "top_section_carousel_${topSectionFromSections.id}") {
                                 PortraitCarousel(
@@ -245,7 +246,7 @@ fun SharedTransitionScope.HomeScreen(
                             }
                         } else if (state.refreshing) {
                             item(key = "top_picks_loading_header") {
-                                SectionHeader(title = stringResource(R.string.home_top_picks))
+                                SectionHeader(modifier = HomeHeaderSpacing, title = stringResource(R.string.home_top_picks))
                             }
                             item(key = "top_picks_loading") {
                                 PortraitCarouselSkeleton()
@@ -255,7 +256,7 @@ fun SharedTransitionScope.HomeScreen(
                         // Recently Played / Quick Picks Hero Carousel
                         if (state.quickPicks.isNotEmpty()) {
                             item(key = "quick_picks_header") {
-                                SectionHeader(title = stringResource(R.string.home_recently_played))
+                                SectionHeader(modifier = HomeHeaderSpacing, title = stringResource(R.string.home_recently_played))
                             }
                             item(key = "quick_picks_carousel") {
                                 HeroCarousel(
@@ -268,7 +269,7 @@ fun SharedTransitionScope.HomeScreen(
                             }
                         } else if (state.refreshing) {
                             item(key = "quick_picks_loading_header") {
-                                SectionHeader(title = stringResource(R.string.home_recently_played))
+                                SectionHeader(modifier = HomeHeaderSpacing, title = stringResource(R.string.home_recently_played))
                             }
                             item(key = "quick_picks_loading") {
                                 HeroCarouselSkeleton()
@@ -289,7 +290,7 @@ fun SharedTransitionScope.HomeScreen(
                                 HomeJamCard(
                                     jam = null,
                                     onClick = onShowJam,
-                                    modifier = Modifier.padding(horizontal = MusiqueDimens.screenPadding),
+                                    modifier = Modifier.padding(horizontal = MusiqueDimens.screenPadding).padding(top = 30.dp),
                                 )
                             }
                         }
@@ -303,6 +304,7 @@ fun SharedTransitionScope.HomeScreen(
 
                             item(key = "section_header_${section.id}") {
                                 SectionHeader(
+                                    modifier = HomeHeaderSpacing,
                                     title = title,
                                     eyebrow = eyebrow,
                                     seedArtworkUrl = seedImage,
@@ -336,7 +338,7 @@ fun SharedTransitionScope.HomeScreen(
                                 text = stringResource(R.string.home_source_description),
                                 style = MusiqueType.caption,
                                 color = MusiqueColors.textTertiary,
-                                modifier = Modifier.padding(horizontal = MusiqueDimens.screenPadding),
+                                modifier = Modifier.padding(horizontal = MusiqueDimens.screenPadding).padding(top = 32.dp),
                             )
                         }
                     }
@@ -369,7 +371,7 @@ private fun PortraitCarousel(
 ) {
     LazyRow(
         contentPadding = PaddingValues(horizontal = MusiqueDimens.screenPadding),
-        horizontalArrangement = Arrangement.spacedBy(MusiqueDimens.cardSpacing),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         items(items, key = { "portrait_${it.uri}" }) { item ->
             val resolvedTrack = tracks[item.uri] ?: item.track
@@ -385,7 +387,6 @@ private fun PortraitCarousel(
                 subtitle = item.subtitle.ifBlank { null },
                 imageUrl = imageUrl,
                 onClick = { if (item.kind == "track") onPlay(item) else onOpen(item) },
-                onPlayClick = { onPlay(item) },
                 onLongClick = resolvedTrack?.let { t ->
                     {
                         GlobalPopupController.show(
@@ -413,15 +414,12 @@ private fun HeroCarousel(
         items(items, key = { "hero_${it.uri}" }) { item ->
             val resolvedTrack = tracks[item.uri] ?: item.track
             val imageUrl = resolveHomeArtwork(item, tracks)
-            val subtitle = item.subtitle.ifBlank {
-                resolvedTrack?.artists?.joinToString(", ") { it.name } ?: homeKind(item.kind)
-            }
             HeroCard(
                 title = item.title,
-                subtitle = subtitle,
                 imageUrl = imageUrl,
+                width = 163.dp,
+                height = 167.dp,
                 onClick = { if (item.kind == "track") onPlay(item) else onOpen(item) },
-                onPlayClick = { onPlay(item) },
                 onLongClick = resolvedTrack?.let { t ->
                     {
                         GlobalPopupController.show(
@@ -608,3 +606,6 @@ private fun HomeMessage(
         }
     }
 }
+
+/** Cider's rhythm: about 30dp above a section header and 14dp between it and its shelf. */
+private val HomeHeaderSpacing = Modifier.padding(top = 30.dp, bottom = 14.dp)
