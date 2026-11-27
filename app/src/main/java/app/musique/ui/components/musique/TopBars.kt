@@ -118,12 +118,13 @@ fun LargeTitleTopBar(
     val barHeight = lerp(MusiqueDimens.topBarHeight, MusiqueDimens.collapsedBarHeight, progress)
     val largeAlpha = (1f - progress * 1.8f).coerceIn(0f, 1f)
     val compactAlpha = ((progress - 0.35f) / 0.55f).coerceIn(0f, 1f)
-    val bgAlpha = (progress * 1.1f).coerceIn(0f, 1f)
+    // Solid by the time the compact title shows, so content never reads through it.
+    val bgAlpha = (progress * 1.8f).coerceIn(0f, 1f)
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(barColor.copy(alpha = barColor.alpha * bgAlpha))
+            .background(barColor.copy(alpha = maxOf(barColor.alpha, 0.96f) * bgAlpha))
             .statusBarsPadding()
     ) {
         Box(
@@ -340,12 +341,12 @@ fun DetailFloatingTopBar(
         animationSpec = MusiqueMotion.layout(),
         label = "detailTopBar",
     )
-    val titleAlpha = ((progress - 0.35f) / 0.65f).coerceIn(0f, 1f)
+    val titleAlpha = ((progress - 0.5f) / 0.5f).coerceIn(0f, 1f)
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(tintColor.copy(alpha = 0.92f * progress))
+            .background(tintColor.copy(alpha = 0.97f * (progress * 1.8f).coerceIn(0f, 1f)))
             .statusBarsPadding(),
     ) {
         Box(
