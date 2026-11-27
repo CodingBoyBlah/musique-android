@@ -47,6 +47,14 @@ class PlaybackStateHolder @Inject constructor() {
         _playerDismissed.value = false
     }
 
+    /** Set by the player: throws away buffered audio before a seek, skip or load. */
+    @Volatile
+    var discardOutput: (() -> Unit)? = null
+
+    fun discardPendingOutput() {
+        if (localPlaybackAllowed) discardOutput?.invoke()
+    }
+
     private val mutex = Mutex()
     private val localGeneration = java.util.concurrent.atomic.AtomicLong()
 

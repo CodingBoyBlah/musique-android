@@ -229,6 +229,7 @@ class SpircWrapper @Inject constructor(
             ConnectPlay(context?.toUriString() ?: OutifyUri.Liked.toUriString(), playingTrackUri?.toUriString()),
             connectPlayback::submit) {
             playByUser()
+            playbackStateHolder.discardPendingOutput()
 
             scope.launch {
                 savedQueueRepository.setActiveQueueId(null)
@@ -254,6 +255,7 @@ class SpircWrapper @Inject constructor(
 
         makeThisDeviceActive()
         startForegroundPlaybackService()
+        playbackStateHolder.discardPendingOutput()
         return Spirc.setQueue(uris, playingTrackUri)
     }
 
@@ -262,6 +264,7 @@ class SpircWrapper @Inject constructor(
         if (!requireReady("localLoad")) return false
         if (connectPlayback.snapshot.value?.let { it.isLocal || it.target.deviceId.isBlank() } != true) return false
         playByUser()
+        playbackStateHolder.discardPendingOutput()
 
         scope.launch {
             savedQueueRepository.setActiveQueueId(null)
@@ -312,6 +315,7 @@ class SpircWrapper @Inject constructor(
         return dispatchPlaybackLoad(connectPlayback.snapshot.value,
             ConnectPlay(uri ?: OutifyUri.Liked.toUriString(), shuffle = true), connectPlayback::submit) {
             playByUser()
+            playbackStateHolder.discardPendingOutput()
 
             scope.launch {
                 savedQueueRepository.setActiveQueueId(null)
@@ -426,6 +430,7 @@ class SpircWrapper @Inject constructor(
             positionMs = positionMs
         )
 
+        playbackStateHolder.discardPendingOutput()
         return Spirc.seekTo(positionMs)
     }
 
@@ -472,6 +477,7 @@ class SpircWrapper @Inject constructor(
         if (!requireReady("playerNext")) return false
         playbackStateHolder.restorePlayer()
         routeRemote("skip_next")?.let { return it }
+        playbackStateHolder.discardPendingOutput()
         return Spirc.playerNext()
     }
 
@@ -482,6 +488,7 @@ class SpircWrapper @Inject constructor(
         if (!requireReady("playerPrevious")) return false
         playbackStateHolder.restorePlayer()
         routeRemote("skip_prev")?.let { return it }
+        playbackStateHolder.discardPendingOutput()
         return Spirc.playerPrevious()
     }
 

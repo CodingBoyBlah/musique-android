@@ -218,6 +218,7 @@ class Player @Inject constructor(
     )
 
     init {
+        stateHolder.discardOutput = { engine.discardPending() }
         audioFocusManager.setAudioAttributes(PlaybackService.AUDIO_ATTRIBUTES)
         scope.launch {
             stateHolder.playbackIntent.state.collect { intent ->
