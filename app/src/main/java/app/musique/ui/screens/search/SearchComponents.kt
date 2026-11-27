@@ -1,5 +1,7 @@
 package app.musique.ui.screens.search
 
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.background
@@ -97,13 +99,27 @@ fun BrowseCategoryTile(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val shape = MusiqueShapes.tile
+    // Apple Music style: the tile takes its colour from its own artwork, held at a lightness where
+    // a bold white label stays readable, instead of an arbitrary preset hue.
+    val coverPalette = app.musique.ui.theme.rememberArtworkPalette(imageUrl)
+    val artColor = remember(coverPalette, imageUrl) {
+        if (imageUrl.isNullOrBlank() || coverPalette == app.musique.ui.theme.ArtworkPalette.Default) null
+        else coverPalette.mesh.firstOrNull()?.color?.let { c ->
+            val hsl = FloatArray(3)
+            androidx.core.graphics.ColorUtils.colorToHSL(c.toArgb(), hsl)
+            Color(androidx.core.graphics.ColorUtils.HSLToColor(floatArrayOf(hsl[0], maxOf(hsl[1], 0.35f), 0.34f)))
+        }
+    }
+    val tileColor by androidx.compose.animation.animateColorAsState(
+        artColor ?: color ?: TileFallback, label = "browseTile",
+    )
     Box(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(1.6f)
             .pressScale(interaction, pressedScale = 0.97f)
             .clip(shape)
-            .background(color ?: TileFallback)
+            .background(tileColor)
             .clickable(
                 interactionSource = interaction,
                 indication = null,
