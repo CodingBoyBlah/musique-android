@@ -148,7 +148,7 @@ fun SharedTransitionScope.HomeScreen(
             LazyColumn(
                 state = listState,
                 contentPadding = PaddingValues(
-                    top = statusBarTop + MusiqueDimens.topBarHeight + 8.dp,
+                    top = statusBarTop + MusiqueDimens.topBarHeight - 14.dp,
                     bottom = ScreenBottomPadding + 24.dp,
                 ),
                 verticalArrangement = Arrangement.Top,
