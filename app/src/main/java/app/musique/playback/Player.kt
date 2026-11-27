@@ -106,11 +106,13 @@ class Player @Inject constructor(
                     json_raw: String
                 ) {
                     val generation = stateHolder.captureLocalEvent()
-                    // Report what is coming out of the speaker, not what the decoder just produced.
-                    val heardMs = (position_ms - engine.pendingOutputMs()).coerceAtLeast(0L)
+                    // Report what is coming out of the speaker, not what the decoder just produced,
+                    // stamped now rather than when the main thread gets to it.
+                    val heardMs = engine.anchorPosition(position_ms)
+                    val sampledAt = System.currentTimeMillis()
                     scope.launch {
                         if (!stateHolder.acceptsLocalEvent(generation)) return@launch
-                        stateHolder.seekTo(heardMs.toDuration(DurationUnit.MILLISECONDS))
+                        stateHolder.seekTo(heardMs.toDuration(DurationUnit.MILLISECONDS), sampledAt)
 
                         if (spotify_uri.startsWith("spotify:episode:") && stateHolder.needsLocalMetadata(spotify_uri)) {
                             val episode: Episode? = try {
@@ -243,6 +245,7 @@ class Player @Inject constructor(
 
     init {
         stateHolder.discardOutput = { engine.discardPending() }
+        stateHolder.heardPosition = { engine.heardPositionMs() }
         audioFocusManager.setAudioAttributes(PlaybackService.AUDIO_ATTRIBUTES)
         scope.launch {
             stateHolder.playbackIntent.state.collect { intent ->

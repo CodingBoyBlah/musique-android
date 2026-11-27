@@ -75,6 +75,20 @@ class AudioEngine(
     @Volatile
     private var released = false
 
+    /*
+     * Audio clock for lyrics and the scrubber. librespot reports the decoder position every few
+     * seconds; at each report we pin "track time" to the AudioTrack's playback head, then advance it
+     * by the frames the track actually plays. That follows start latency, underruns and pauses
+     * exactly, which the old wall-clock extrapolation could not.
+     */
+    @Volatile
+    private var anchorTrackMs = 0L
+    @Volatile
+    private var anchorHead = 0L
+    @Volatile
+    private var anchorValid = false
+    private val audioTimestamp = android.media.AudioTimestamp()
+
     /** Frames handed to the current AudioTrack since it was created or last flushed. */
     @Volatile
     private var framesWritten = 0L
@@ -165,6 +179,7 @@ class AudioEngine(
                 newTrack.play()
 
                 audioTrack = newTrack
+                anchorValid = false
                 framesWritten = 0L
                 frameBytes = frameSize
                 currentSampleRate = sampleRate
@@ -208,6 +223,7 @@ class AudioEngine(
                 } catch (ignored: Exception) {
                 }
                 audioTrack = null
+                anchorValid = false
                 framesWritten = 0L
                 currentSampleRate = -1
                 currentChannels = -1
@@ -279,6 +295,7 @@ class AudioEngine(
                 Log.w(TAG, "discard failed", e)
             }
         }
+        anchorValid = false
         framesWritten = 0L
     }
 
@@ -338,6 +355,7 @@ class AudioEngine(
             audioTrack?.let {
                 try {
                     it.flush()
+                    anchorValid = false
                     framesWritten = 0L
                 } catch (e: IllegalStateException) {
                     Log.w(TAG, "flush() failed", e)
@@ -496,6 +514,67 @@ class AudioEngine(
             ((framesWritten - head + held) * 1000 / rate).coerceIn(0L, OUTPUT_BUFFER_MS * 3L + HOLDOVER_MS)
         } catch (e: IllegalStateException) {
             0L
+        }
+    }
+
+    private fun headFrames(track: AudioTrack): Long =
+        track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+
+    /**
+     * Frames the mixer has consumed but the listener has not heard yet (the HAL / Bluetooth path),
+     * from AudioTrack's presentation timestamp. 0 when the device does not report one.
+     */
+    private fun outputLatencyFrames(track: AudioTrack, head: Long, rate: Int): Long {
+        if (track.playState != AudioTrack.PLAYSTATE_PLAYING) return 0L
+        return try {
+            if (!track.getTimestamp(audioTimestamp)) return 0L
+            val elapsedNs = System.nanoTime() - audioTimestamp.nanoTime
+            val presented = audioTimestamp.framePosition + elapsedNs * rate / 1_000_000_000L
+            (head - presented).takeIf { it in 0..(rate / 2) } ?: 0L
+        } catch (e: Exception) {
+            0L
+        }
+    }
+
+    /**
+     * Pins the audio clock to a librespot position report. [decoderPositionMs] is where the decoder
+     * is, i.e. the end of what has been written to the track.
+     */
+    fun anchorPosition(decoderPositionMs: Long): Long {
+        val track = audioTrack
+        val rate = currentSampleRate
+        if (track == null || rate <= 0) {
+            anchorValid = false
+            return decoderPositionMs
+        }
+        return try {
+            val head = headFrames(track)
+            val held = holdoverLen.toLong() / frameBytes
+            val pendingMs = ((framesWritten + held - head).coerceAtLeast(0L)) * 1000 / rate
+            val heard = (decoderPositionMs - pendingMs).coerceAtLeast(0L)
+            anchorTrackMs = heard
+            anchorHead = head
+            anchorValid = true
+            (heard - outputLatencyFrames(track, head, rate) * 1000 / rate).coerceAtLeast(0L)
+        } catch (e: IllegalStateException) {
+            anchorValid = false
+            decoderPositionMs
+        }
+    }
+
+    /** What the listener hears right now, or null when the clock is not pinned (fall back to wall time). */
+    fun heardPositionMs(): Long? {
+        if (!anchorValid) return null
+        val track = audioTrack ?: return null
+        val rate = currentSampleRate.takeIf { it > 0 } ?: return null
+        return try {
+            val head = headFrames(track)
+            if (head < anchorHead) return null
+            val ms = anchorTrackMs + (head - anchorHead) * 1000 / rate -
+                outputLatencyFrames(track, head, rate) * 1000 / rate
+            ms.coerceAtLeast(0L)
+        } catch (e: IllegalStateException) {
+            null
         }
     }
 

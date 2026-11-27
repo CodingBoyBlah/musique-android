@@ -55,6 +55,10 @@ class PlaybackStateHolder @Inject constructor() {
         if (localPlaybackAllowed) discardOutput?.invoke()
     }
 
+    /** Set by the player: the position the listener hears, from the audio output's own clock. */
+    @Volatile
+    var heardPosition: (() -> Long?)? = null
+
     private val mutex = Mutex()
     private val localGeneration = java.util.concurrent.atomic.AtomicLong()
 
@@ -198,12 +202,12 @@ class PlaybackStateHolder @Inject constructor() {
         updateLocal { it.copy(shuffleEnabled = enabled) }
     }
 
-    suspend fun seekTo(ms: Duration) {
+    suspend fun seekTo(ms: Duration, sampledAtMs: Long = System.currentTimeMillis()) {
         mutex.withLock {
             updateLocal { it.copy(
                 position = it.position.copy(
                     active = ms,
-                    lastSync = System.currentTimeMillis()
+                    lastSync = sampledAtMs
                 )
             ) }
         }
@@ -294,7 +298,16 @@ class PlaybackStateHolder @Inject constructor() {
 
     // Non suspending getter for UI
     fun estimatePosition(): Duration {
-        return computePosition(_state.value)
+        val state = _state.value
+        if (state.owner == PlaybackOwner.LOCAL && state.isPlaying && !state.isBuffering) {
+            heardPosition?.invoke()?.let { heard ->
+                val duration = state.position.duration.takeIf { it > Duration.ZERO }
+                    ?: state.currentAudio?.duration?.takeIf { it > 0 }?.toDuration(DurationUnit.MILLISECONDS)
+                val d = heard.toDuration(DurationUnit.MILLISECONDS)
+                return if (duration != null) d.coerceIn(Duration.ZERO, duration) else d
+            }
+        }
+        return computePosition(state)
     }
 
     fun updatePosition(positionMs: Long) {
