@@ -1,5 +1,6 @@
 package app.musique.ui.screens.player
 
+import androidx.compose.foundation.gestures.scrollable
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -335,17 +336,25 @@ private fun PortraitNowPlaying(
             artworkUrl = artworkUrl,
             fullSize = artworkSize,
             pausedTopInset = statusTop + 12.dp,
+            topInset = statusTop,
             thumbX = thumbX,
             thumbY = thumbY,
             pausedFraction = { pausedFraction.value },
             lyricsFraction = { lyricsFraction.value },
         )
 
-        SheetGrabber(
+        // A wide, tall grab zone around the pill: drags go to the sheet as nested scroll, so the
+        // handle is easy to catch with a thumb instead of a 36x4dp sliver.
+        Box(
+            contentAlignment = Alignment.TopCenter,
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = statusTop + 6.dp)
-        )
+                .fillMaxWidth(0.6f)
+                .height(statusTop + 30.dp)
+                .sheetDragHandle(),
+        ) {
+            SheetGrabber(Modifier.padding(top = statusTop + 6.dp))
+        }
 
         AnimatedVisibility(
             visible = lyricsMode,
@@ -354,7 +363,8 @@ private fun PortraitNowPlaying(
             modifier = Modifier
                 .padding(top = statusTop + 12.dp)
                 .fillMaxWidth()
-                .height(LyricsHeaderHeight - 12.dp),
+                .height(LyricsHeaderHeight - 12.dp)
+                .sheetDragHandle(),
         ) {
             Box(Modifier.fillMaxSize()) {
                 // Tapping the thumbnail goes back to the artwork.
@@ -510,3 +520,15 @@ private fun LandscapeNowPlaying(
         chrome.drawer(0.dp, false)
     }
 }
+
+/**
+ * Turns a region into a handle for the player sheet: vertical drags are offered to the sheet's
+ * nested scroll connection (which pulls it down and settles it on release); taps still reach
+ * whatever sits inside.
+ */
+@Composable
+private fun Modifier.sheetDragHandle(): Modifier =
+    scrollable(
+        orientation = androidx.compose.foundation.gestures.Orientation.Vertical,
+        state = androidx.compose.foundation.gestures.rememberScrollableState { 0f },
+    )

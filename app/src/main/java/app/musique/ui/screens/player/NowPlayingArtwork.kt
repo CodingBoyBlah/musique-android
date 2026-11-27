@@ -26,7 +26,7 @@ private val PausedCorner = 20.dp
 /** How small the artwork gets when paused. */
 private const val PausedScale = 0.9f
 /** Where the feather towards the backdrop starts, as a fraction of the artwork height. */
-private const val FeatherStart = 0.45f
+private const val FeatherStart = 0.58f
 
 /**
  * Cider full-bleed artwork, measured once at [fullSize] and moved purely with layer transforms
@@ -42,6 +42,8 @@ internal fun NowPlayingArtwork(
     artworkUrl: String?,
     fullSize: Dp,
     pausedTopInset: Dp,
+    /** Where the playing artwork starts: below the status bar, so it never sits under the clock. */
+    topInset: Dp = 0.dp,
     thumbX: Dp,
     thumbY: Dp,
     pausedFraction: () -> Float,
@@ -60,7 +62,7 @@ internal fun NowPlayingArtwork(
 
                 val artScale = lerp(1f, PausedScale, paused)
                 val artX = full * (1f - artScale) / 2f
-                val artY = lerp(0f, pausedTopInset.toPx(), paused)
+                val artY = lerp(topInset.toPx(), pausedTopInset.toPx(), paused)
 
                 val thumbScale = thumbSize.toPx() / full
                 val s = lerp(artScale, thumbScale, lyrics)
@@ -87,11 +89,13 @@ internal fun NowPlayingArtwork(
                 if (feather > 0.01f) {
                     drawRect(
                         brush = Brush.verticalGradient(
-                            0f to Color.Black,
+                            // a short fade at the top too, so the cover emerges from the room
+                            0f to Color.Black.copy(alpha = 1f - feather * 0.85f),
+                            0.07f to Color.Black,
                             FeatherStart to Color.Black,
                             // Eased stops so the cover melts into the blurred copy with no visible edge.
-                            0.66f to Color.Black.copy(alpha = 1f - feather * 0.30f),
-                            0.84f to Color.Black.copy(alpha = 1f - feather * 0.72f),
+                            0.74f to Color.Black.copy(alpha = 1f - feather * 0.30f),
+                            0.88f to Color.Black.copy(alpha = 1f - feather * 0.72f),
                             1f to Color.Black.copy(alpha = 1f - feather),
                             startY = 0f,
                             endY = size.height,
