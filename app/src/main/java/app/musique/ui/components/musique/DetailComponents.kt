@@ -76,6 +76,9 @@ fun DetailPaletteGradientBackdrop(
 ) {
     // The cover's mesh as a still room behind the page (like Now Playing, without the motion),
     // sinking into a deep tint of the main colour so rows and text stay readable all the way down.
+    val titleShade = androidx.compose.runtime.remember(palette.mesh) {
+        app.musique.ui.theme.shadeForWhiteText(palette.mesh, targetLuminance = 0.16f)
+    }
     Box(modifier = modifier.fillMaxSize().background(palette.backgroundBottom)) {
         app.musique.ui.theme.MeshBackdrop(mesh = palette.mesh, moving = false)
         Box(
@@ -84,7 +87,8 @@ fun DetailPaletteGradientBackdrop(
                 .background(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
-                            0.0f to Color.Black.copy(alpha = 0.22f),
+                            // the big white title sits up here: keep it at large-text contrast
+                            0.0f to Color.Black.copy(alpha = titleShade),
                             0.40f to palette.backgroundBottom.copy(alpha = 0.55f),
                             0.75f to palette.backgroundBottom.copy(alpha = 0.88f),
                             1.0f to palette.backgroundBottom,

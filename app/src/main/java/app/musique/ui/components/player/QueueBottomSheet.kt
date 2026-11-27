@@ -598,7 +598,7 @@ fun SharedTransitionScope.QueueBottomSheet(
                                                         Icon(
                                                             Icons.Rounded.DragHandle,
                                                             contentDescription = stringResource(R.string.cd_reorder),
-                                                            tint = Color.White.copy(alpha = 0.45f),
+                                                            tint = Color.White.copy(alpha = 0.60f),
                                                             modifier = Modifier.size(24.dp),
                                                         )
                                                     }
@@ -795,7 +795,7 @@ private fun QueueTrackRow(
             Text(
                 text = formatPlayerTime(audio.duration),
                 style = MusiqueType.rowDuration,
-                color = Color.White.copy(alpha = 0.45f),
+                color = Color.White.copy(alpha = 0.60f),
                 modifier = Modifier.padding(start = 8.dp),
             )
         }

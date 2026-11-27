@@ -14,7 +14,7 @@ import app.musique.data.setting.LocalUiSettings
 import app.musique.ui.theme.ArtworkPalette
 import app.musique.ui.theme.MeshBackdrop
 import app.musique.ui.theme.MeshColor
-import app.musique.ui.theme.meshLight
+import app.musique.ui.theme.shadeForWhiteText
 import kotlin.math.min
 
 /**
@@ -42,9 +42,10 @@ fun NowPlayingBackdrop(
             MeshColor(Color(l, l, l), m.share)
         }
     }
-    val light = remember(mesh) { meshLight(mesh) }
-    // desktop: the shade over the lyric side scales with how bright the room can get
-    val shade = (scrimAlpha * 0.5f + light * 0.85f).coerceIn(0.14f, 0.58f)
+    // Shade from the brightest pool, not the average: any pool can drift under the controls, and
+    // white text needs the shaded room at or under ~0.08 relative luminance there (about 5.5:1 for
+    // 60% white, 10:1 for full white). Pale covers get a deeper shade, dark ones barely any.
+    val shade = remember(mesh) { shadeForWhiteText(mesh, targetLuminance = 0.08f) }
 
     Box(modifier.fillMaxSize()) {
         MeshBackdrop(mesh = mesh, moving = isPlaying && animateDrift)
@@ -55,8 +56,9 @@ fun NowPlayingBackdrop(
                     drawRect(
                         Brush.verticalGradient(
                             0f to Color.Black.copy(alpha = shade * 0.45f),
-                            0.5f to Color.Black.copy(alpha = shade * 0.75f),
-                            1f to Color.Black.copy(alpha = min(0.78f, shade + 0.22f)),
+                            0.45f to Color.Black.copy(alpha = shade * 0.8f),
+                            0.62f to Color.Black.copy(alpha = shade),
+                            1f to Color.Black.copy(alpha = min(0.9f, shade + 0.1f)),
                         ),
                     )
                 },

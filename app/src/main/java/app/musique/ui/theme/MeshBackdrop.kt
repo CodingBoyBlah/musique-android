@@ -131,6 +131,19 @@ fun meshLight(mesh: List<MeshColor>): Float {
     return avg * 0.6f + peak * 0.4f
 }
 
+/**
+ * Black scrim alpha that brings the brightest colour of [mesh] down to [targetLuminance], so white
+ * text over the room keeps its contrast whichever pool drifts under it (WCAG 1.4.3). Uses the
+ * gamma 2.2 approximation of darkening an sRGB colour by alpha.
+ */
+fun shadeForWhiteText(mesh: List<MeshColor>, targetLuminance: Float): Float {
+    if (mesh.isEmpty()) return 0.3f
+    val peak = mesh.maxOf { ColorUtils.calculateLuminance(it.color.toArgb()).toFloat() }
+    if (peak <= targetLuminance) return 0.18f
+    val keep = Math.pow((targetLuminance / peak).toDouble(), 1.0 / 2.2).toFloat()
+    return (1f - keep).coerceIn(0.18f, 0.86f)
+}
+
 // ---------------------------------------------------------------------------------------------
 // The moving room (desktop src/components/layout/MeshRoom.tsx)
 
