@@ -87,11 +87,11 @@ fun LyricsBottomSheet(
     val showPlaybackControls = hasSyncedContent && isCurrentTrack
 
     val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
-    val activeTabColor = MaterialTheme.colorScheme.primaryContainer
-    val inactiveTabColor = MaterialTheme.colorScheme.surfaceContainerHigh
-    val onActiveTabColor = MaterialTheme.colorScheme.onPrimaryContainer
-    val onInactiveTabColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val playPauseButtonColor = MaterialTheme.colorScheme.secondaryContainer
+    val activeTabColor = app.musique.ui.theme.MusiqueColors.pillSelected
+    val inactiveTabColor = Color.White.copy(alpha = 0.10f)
+    val onActiveTabColor = app.musique.ui.theme.MusiqueColors.onPillSelected
+    val onInactiveTabColor = app.musique.ui.theme.MusiqueColors.textSecondary
+    val playPauseButtonColor = app.musique.ui.theme.MusiqueColors.fillOnArtwork
 
     var selectedTab by remember { mutableIntStateOf(0) }
     val isSynced = selectedTab == 0 && showPlaybackControls
@@ -297,7 +297,7 @@ fun LyricsBottomSheet(
                             modifier = Modifier.size(width = 76.dp, height = 52.dp),
                             shape = RoundedCornerShape(16.dp),
                             color = playPauseButtonColor,
-                            tonalElevation = 6.dp
+                            tonalElevation = 0.dp
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center
@@ -305,7 +305,7 @@ fun LyricsBottomSheet(
                                 Icon(
                                     imageVector = Icons.Default.SkipPrevious,
                                     contentDescription = stringResource(R.string.common_previous),
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    tint = Color.White,
                                     modifier = Modifier.size(32.dp)
                                 )
                             }
@@ -322,7 +322,7 @@ fun LyricsBottomSheet(
                             Icon(
                                 imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                                 contentDescription = if (isPlaying) "Pause" else "Play",
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                tint = Color.White,
                                 modifier = Modifier.size(32.dp)
                             )
                         }
@@ -332,7 +332,7 @@ fun LyricsBottomSheet(
                             modifier = Modifier.size(width = 76.dp, height = 52.dp),
                             shape = RoundedCornerShape(16.dp),
                             color = playPauseButtonColor,
-                            tonalElevation = 6.dp
+                            tonalElevation = 0.dp
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center
@@ -340,7 +340,7 @@ fun LyricsBottomSheet(
                                 Icon(
                                     imageVector = Icons.Default.SkipNext,
                                     contentDescription = stringResource(R.string.common_next),
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    tint = Color.White,
                                     modifier = Modifier.size(32.dp)
                                 )
                             }
@@ -360,8 +360,8 @@ fun LyricsBottomSheet(
                     ) {
                         Text(
                             text = formatTime(positionMs),
-                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface
+                            style = app.musique.ui.theme.MusiqueType.timestamp,
+                            color = app.musique.ui.theme.MusiqueColors.textSecondary
                         )
 
                         WavyMusicSlider(
@@ -376,7 +376,7 @@ fun LyricsBottomSheet(
                                 )
                                 isDragging = false
                             },
-                            inactiveTrackColor = MaterialTheme.colorScheme.secondary,
+                            inactiveTrackColor = app.musique.ui.theme.MusiqueColors.trackInactive,
                             isPlaying = isPlaying,
                             modifier = Modifier
                                 .weight(1f)
@@ -385,8 +385,8 @@ fun LyricsBottomSheet(
 
                         Text(
                             text = formatTime(durationMs),
-                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface
+                            style = app.musique.ui.theme.MusiqueType.timestamp,
+                            color = app.musique.ui.theme.MusiqueColors.textSecondary
                         )
                     }
                 }

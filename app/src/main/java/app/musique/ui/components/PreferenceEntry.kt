@@ -28,7 +28,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Switch
@@ -58,11 +57,12 @@ import app.musique.ui.components.bottomsheet.MusiqueModalSheet
 import app.musique.ui.components.bottomsheet.SheetButtonRow
 import app.musique.ui.components.bottomsheet.SheetTitle
 import app.musique.ui.theme.MusiqueColors
+import app.musique.ui.theme.MusiqueShapes
 import app.musique.ui.theme.MusiqueType
 
-/** The accent every settings control uses: the app's (possibly user chosen) primary. */
+/** The accent every settings control uses: plain white, Apple style, never Material blue. */
 @Composable
-fun settingsAccent(): Color = MaterialTheme.colorScheme.primary
+fun settingsAccent(): Color = MusiqueColors.textPrimary
 
 /** Leading icon in a tinted iOS style squircle. */
 @Composable
@@ -126,7 +126,7 @@ fun PreferenceEntry(
             .padding(horizontal = SettingsDefaults.rowHorizontalPadding, vertical = 10.dp)
     ) {
         if (icon != null) {
-            SettingsIconBadge(tint = iconTint ?: LocalSettingsIconTint.current ?: settingsAccent()) {
+            SettingsIconBadge(tint = iconTint ?: LocalSettingsIconTint.current ?: SettingsDefaults.tintGray) {
                 icon()
             }
             Spacer(Modifier.width(SettingsDefaults.iconGap))
@@ -219,7 +219,7 @@ fun NavigationPreferenceEntry(
     )
 }
 
-/** Switch in the settings language: accent track when on, iOS gray when off, full size thumb. */
+/** Switch in the settings language: white track and dark thumb when on, iOS gray when off. */
 @Composable
 fun SettingsSwitch(
     checked: Boolean,
@@ -236,14 +236,14 @@ fun SettingsSwitch(
         // A thumb content slot keeps the thumb full size in both states, like iOS.
         thumbContent = { Box(Modifier.size(1.dp)) },
         colors = SwitchDefaults.colors(
-            checkedThumbColor = Color.White,
-            checkedTrackColor = accent,
+            checkedThumbColor = MusiqueColors.onPillSelected,
+            checkedTrackColor = accent.copy(alpha = 0.9f),
             checkedBorderColor = Color.Transparent,
             uncheckedThumbColor = Color.White,
             uncheckedTrackColor = Color(0xFF39393D),
             uncheckedBorderColor = Color.Transparent,
-            disabledCheckedThumbColor = Color.White.copy(alpha = 0.8f),
-            disabledCheckedTrackColor = accent.copy(alpha = 0.4f),
+            disabledCheckedThumbColor = MusiqueColors.onPillSelected.copy(alpha = 0.8f),
+            disabledCheckedTrackColor = accent.copy(alpha = 0.35f),
             disabledCheckedBorderColor = Color.Transparent,
             disabledUncheckedThumbColor = Color.White.copy(alpha = 0.6f),
             disabledUncheckedTrackColor = Color(0xFF39393D).copy(alpha = 0.6f),
@@ -360,7 +360,7 @@ fun SettingsMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
         offset = DpOffset(0.dp, 6.dp),
-        shape = RoundedCornerShape(14.dp),
+        shape = MusiqueShapes.tile,
         containerColor = MusiqueColors.cardRaised,
         tonalElevation = 0.dp,
         shadowElevation = 12.dp,
@@ -546,7 +546,7 @@ fun ColorPreferenceEntry(
 }
 
 /**
- * A row that performs an action, drawn like an iOS button cell: the label in the accent
+ * A row that performs an action, drawn like an iOS button cell: the label in white
  * (or red when [destructive]) with an optional glyph on the right.
  */
 @Composable

@@ -46,12 +46,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.musique.R
 import app.musique.ScreenBottomPadding
 import app.musique.ui.theme.MusiqueColors
+import app.musique.ui.theme.MusiqueShapes
 import app.musique.ui.theme.MusiqueDimens
 import app.musique.ui.theme.MusiqueType
 import app.musique.ui.theme.pressScale
@@ -64,7 +66,7 @@ object SettingsDefaults {
     val iconGlyphSize = 18.dp
     val iconShape = RoundedCornerShape(8.dp)
     val iconGap = 14.dp
-    val groupShape = RoundedCornerShape(14.dp)
+    val groupShape = MusiqueShapes.tile
     val compactBarHeight = 56.dp
 
     /** Hairline dividers start past the leading icon, like iOS inset grouped lists. */
@@ -83,7 +85,7 @@ object SettingsDefaults {
     val tintGray = Color(0xFF8E8E93)
 }
 
-/** Tint for leading icon squircles inside a [SettingsSection]; null falls back to the accent. */
+/** Tint for leading icon squircles inside a [SettingsSection]; null falls back to gray. */
 val LocalSettingsIconTint = compositionLocalOf<Color?> { null }
 
 /**
@@ -292,8 +294,8 @@ fun SettingsSection(
 @Composable
 fun SettingsSectionHeader(title: String, modifier: Modifier = Modifier) {
     Text(
-        text = title.uppercase(),
-        style = MusiqueType.caption.copy(letterSpacing = MusiqueType.eyebrow.letterSpacing),
+        text = title,
+        style = MusiqueType.cardSubtitle.copy(fontWeight = FontWeight.Medium),
         color = MusiqueColors.textTertiary,
         modifier = modifier.padding(start = SettingsDefaults.rowHorizontalPadding, bottom = 7.dp)
     )
@@ -303,7 +305,7 @@ fun SettingsSectionHeader(title: String, modifier: Modifier = Modifier) {
 fun SettingsSectionFooter(text: String, modifier: Modifier = Modifier) {
     Text(
         text = text,
-        style = MusiqueType.caption,
+        style = MusiqueType.cardSubtitle,
         color = MusiqueColors.textTertiary,
         modifier = modifier.padding(
             start = SettingsDefaults.rowHorizontalPadding,

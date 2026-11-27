@@ -38,12 +38,14 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.musique.ui.theme.MusiqueColors
 import app.musique.ui.theme.MusiqueDimens
+import app.musique.ui.theme.MusiqueShapes
 import app.musique.ui.theme.MusiqueType
 import app.musique.ui.theme.pressScale
 
@@ -56,7 +58,7 @@ object MusiqueSheetDefaults {
 
     /** Grouped action cards inside a sheet sit one step above the sheet surface. */
     val groupColor = Color(0xFF2A2A2D)
-    val groupShape = RoundedCornerShape(14.dp)
+    val groupShape = MusiqueShapes.tile
     val actionRowHeight = 52.dp
     val destructive = Color(0xFFFF453A)
 
@@ -80,10 +82,24 @@ object MusiqueSheetDefaults {
 
 /**
  * Dark Material scheme used inside sheets so legacy Material content (text fields, chips,
- * list items) lands on the Cider surfaces instead of tonal Material You containers.
+ * list items, sliders, progress) lands on the Cider surfaces and Apple style white / gray
+ * neutrals instead of tonal Material You containers and the blue primary.
  */
 @Composable
 private fun sheetColorScheme() = MaterialTheme.colorScheme.copy(
+    primary = MusiqueColors.pillSelected,
+    onPrimary = MusiqueColors.onPillSelected,
+    primaryContainer = Color.White.copy(alpha = 0.14f),
+    onPrimaryContainer = MusiqueColors.textPrimary,
+    inversePrimary = MusiqueColors.pillSelected,
+    secondary = MusiqueColors.textSecondary,
+    onSecondary = MusiqueColors.onPillSelected,
+    secondaryContainer = Color.White.copy(alpha = 0.10f),
+    onSecondaryContainer = MusiqueColors.textPrimary,
+    tertiary = MusiqueColors.textSecondary,
+    onTertiary = MusiqueColors.onPillSelected,
+    tertiaryContainer = Color.White.copy(alpha = 0.10f),
+    onTertiaryContainer = MusiqueColors.textPrimary,
     surface = MusiqueSheetDefaults.containerColor,
     onSurface = MusiqueColors.textPrimary,
     onSurfaceVariant = MusiqueColors.textTertiary,
@@ -145,7 +161,7 @@ fun SheetTitle(
     Column(modifier = modifier.fillMaxWidth()) {
         Text(
             text = text,
-            style = MusiqueType.sectionTitle,
+            style = MusiqueType.sectionTitle.copy(fontWeight = FontWeight.SemiBold),
             color = MusiqueColors.textPrimary,
             textAlign = textAlign,
             maxLines = 2,
@@ -170,8 +186,8 @@ fun SheetTitle(
 @Composable
 fun SheetSectionLabel(text: String, modifier: Modifier = Modifier) {
     Text(
-        text = text.uppercase(),
-        style = MusiqueType.caption.copy(letterSpacing = MusiqueType.eyebrow.letterSpacing),
+        text = text,
+        style = MusiqueType.cardSubtitle.copy(fontWeight = FontWeight.Medium),
         color = MusiqueColors.textTertiary,
         modifier = modifier.padding(start = 16.dp, bottom = 7.dp, top = 4.dp)
     )
@@ -245,7 +261,7 @@ fun SheetActionRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = label,
-                style = MusiqueType.rowTitle.copy(fontWeight = MusiqueType.body.fontWeight),
+                style = MusiqueType.rowTitle,
                 color = color,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -317,7 +333,7 @@ fun PillButton(
                 Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
             }
-            Text(text = text, style = MusiqueType.button.copy(fontSize = MusiqueType.rowTitle.fontSize), color = contentColor)
+            Text(text = text, style = MusiqueType.button.copy(fontWeight = FontWeight.SemiBold), color = contentColor)
         }
     }
 }
@@ -342,7 +358,7 @@ fun TonalPillButton(
     )
 }
 
-/** Plain text button in the accent, for "Not now" style secondary actions. */
+/** Plain muted text button, for "Not now" style secondary actions. */
 @Composable
 fun SheetTextButton(
     text: String,
@@ -402,14 +418,14 @@ fun SheetButtonRow(
 fun SheetHeroIcon(
     icon: ImageVector,
     modifier: Modifier = Modifier,
-    tint: Color = MaterialTheme.colorScheme.primary,
+    tint: Color = MusiqueColors.textPrimary,
 ) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(72.dp)
             .clip(RoundedCornerShape(22.dp))
-            .background(tint.copy(alpha = 0.16f))
+            .background(tint.copy(alpha = 0.12f))
     ) {
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(36.dp))
     }
@@ -454,7 +470,7 @@ fun SheetMediaHeader(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MusiqueType.cardTitle.copy(fontSize = MusiqueType.rowTitle.fontSize),
+                style = MusiqueType.rowTitle.copy(fontWeight = FontWeight.SemiBold),
                 color = MusiqueColors.textPrimary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
@@ -562,7 +578,7 @@ fun SheetExplainer(
     title: String,
     body: String?,
     modifier: Modifier = Modifier,
-    iconTint: Color = MaterialTheme.colorScheme.primary,
+    iconTint: Color = MusiqueColors.textPrimary,
     primaryText: String? = null,
     onPrimary: (() -> Unit)? = null,
     secondaryText: String? = null,
@@ -622,10 +638,7 @@ fun SheetTextField(
     keyboardOptions: androidx.compose.foundation.text.KeyboardOptions =
         androidx.compose.foundation.text.KeyboardOptions.Default,
 ) {
-    val style = MusiqueType.rowTitle.copy(
-        color = MusiqueColors.textPrimary,
-        fontWeight = MusiqueType.body.fontWeight
-    )
+    val style = MusiqueType.rowTitle.copy(color = MusiqueColors.textPrimary)
     androidx.compose.foundation.text.BasicTextField(
         value = value,
         onValueChange = onValueChange,
@@ -634,7 +647,7 @@ fun SheetTextField(
         maxLines = maxLines,
         keyboardOptions = keyboardOptions,
         textStyle = style,
-        cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+        cursorBrush = androidx.compose.ui.graphics.SolidColor(MusiqueColors.textPrimary),
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = MusiqueSheetDefaults.actionRowHeight)
@@ -650,7 +663,7 @@ fun SheetTextField(
     )
 }
 
-/** Row with a label, optional supporting text and an accent switch, inside a sheet group. */
+/** Row with a label, optional supporting text and a white switch, inside a sheet group. */
 @Composable
 fun SheetSwitchRow(
     label: String,
@@ -684,7 +697,7 @@ fun SheetSwitchRow(
     }
 }
 
-/** Single choice row: label with an accent checkmark when selected, like iOS pickers. */
+/** Single choice row: label with a white checkmark when selected, like iOS pickers. */
 @Composable
 fun SheetCheckRow(
     label: String,
@@ -703,7 +716,7 @@ fun SheetCheckRow(
                 Icon(
                     imageVector = androidx.compose.material.icons.Icons.Rounded.Check,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = MusiqueColors.textPrimary,
                     modifier = Modifier.size(20.dp)
                 )
             }

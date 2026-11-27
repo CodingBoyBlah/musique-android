@@ -70,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.musique.R
+import app.musique.ui.theme.MusiqueColors
 import app.musique.core.jam.Jam
 import app.musique.data.setting.LocalUiSettings
 import app.musique.ui.components.SmartImage
@@ -588,8 +589,11 @@ private fun JamInviteDialog(url: String, onDismiss: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(32.dp),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(28.dp),
+        containerColor = MusiqueColors.cardRaised,
+        iconContentColor = MusiqueColors.textPrimary,
+        titleContentColor = MusiqueColors.textPrimary,
+        textContentColor = MusiqueColors.textSecondary,
         icon = { Icon(Icons.Default.QrCode2, contentDescription = null) },
         title = { Text(stringResource(R.string.jam_invite_title)) },
         text = {
@@ -626,6 +630,10 @@ private fun JamInviteDialog(url: String, onDismiss: () -> Unit) {
                         copied = true
                     }
                 },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MusiqueColors.pillSelected,
+                    contentColor = MusiqueColors.onPillSelected,
+                ),
             ) {
                 Icon(
                     if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
@@ -637,7 +645,9 @@ private fun JamInviteDialog(url: String, onDismiss: () -> Unit) {
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.common_close), color = MusiqueColors.textPrimary)
+            }
         },
     )
 }
