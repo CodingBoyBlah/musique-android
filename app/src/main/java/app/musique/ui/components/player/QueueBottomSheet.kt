@@ -73,6 +73,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.musique.ALBUM_COVER_URL
 import app.musique.R
@@ -286,7 +287,7 @@ fun SharedTransitionScope.QueueBottomSheet(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = currentTrack?.name ?: stringResource(R.string.player_nothing_playing),
-                            style = MusiqueType.cardTitle,
+                            style = MusiqueType.cardTitle.copy(fontSize = 17.sp, fontWeight = FontWeight.SemiBold),
                             color = MusiqueColors.textPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -369,7 +370,7 @@ fun SharedTransitionScope.QueueBottomSheet(
                 ) {
                     Text(
                         text = stringResource(R.string.queue_tab_up_next),
-                        style = MusiqueType.sectionTitle,
+                        style = MusiqueType.sectionTitle.copy(fontWeight = FontWeight.Bold),
                         color = MusiqueColors.textPrimary,
                         modifier = Modifier.weight(1f),
                     )
@@ -384,7 +385,7 @@ fun SharedTransitionScope.QueueBottomSheet(
                         Text(
                             text = stringResource(R.string.queue_clear),
                             style = MusiqueType.navLabel,
-                            color = palette.accent,
+                            color = MusiqueColors.textPrimary,
                             modifier = Modifier
                                 .padding(start = 12.dp)
                                 .clip(CircleShape)
@@ -552,7 +553,7 @@ fun SharedTransitionScope.QueueBottomSheet(
 
                                         val rowBackground by animateColorAsState(
                                             when {
-                                                isDraggingItem -> palette.surface
+                                                isDraggingItem -> Color.White.copy(alpha = 0.16f)
                                                 isCurrentTrack -> Color.White.copy(alpha = 0.10f)
                                                 else -> Color.Transparent
                                             },
@@ -562,6 +563,8 @@ fun SharedTransitionScope.QueueBottomSheet(
                                         SwipeableRowWithGestures(
                                             startGestures = startGestures,
                                             endGestures = endGestures,
+                                            // Rows sit on the room itself, Apple Music style: no tiles.
+                                            containerColor = Color.Transparent,
                                             modifier = Modifier
                                                 .padding(horizontal = 8.dp)
                                                 .shadow(elevation, RoundedCornerShape(12.dp))
@@ -689,9 +692,9 @@ private fun PlayableAudio.subtitle(): String? {
 private fun QueueSectionLabel(text: String) {
     Text(
         text = text,
-        style = MusiqueType.eyebrow,
-        color = MusiqueColors.textTertiary,
-        modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 14.dp, bottom = 4.dp),
+        style = MusiqueType.rowSubtitle.copy(fontWeight = FontWeight.SemiBold),
+        color = Color.White.copy(alpha = 0.62f),
+        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 6.dp),
     )
 }
 
@@ -741,15 +744,15 @@ private fun QueueTrackRow(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .height(MusiqueDimens.queueRowHeight)
+            .height(60.dp)
             .background(background)
             .padding(start = 12.dp, end = 2.dp),
     ) {
         SmartImage(
             url = audio.queueArtworkUrl(),
-            shape = MusiqueShapes.artworkSmall,
+            shape = RoundedCornerShape(6.dp),
             modifier = Modifier
-                .size(MusiqueDimens.queueArtSize)
+                .size(44.dp)
                 .graphicsLayer { alpha = if (dimmed) 0.55f else 1f }
                 .clip(MusiqueShapes.artworkSmall)
                 .then(if (onArtworkClick != null) Modifier.clickable(onClick = onArtworkClick) else Modifier),
@@ -762,8 +765,8 @@ private fun QueueTrackRow(
         ) {
             Text(
                 text = audio.name,
-                style = MusiqueType.cardTitle.copy(fontWeight = FontWeight.SemiBold),
-                color = if (isCurrent) palette.accent else MusiqueColors.textPrimary,
+                style = MusiqueType.rowTitle.copy(fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal),
+                color = MusiqueColors.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -780,8 +783,8 @@ private fun QueueTrackRow(
                 }
                 Text(
                     text = audio.subtitle().orEmpty(),
-                    style = MusiqueType.cardSubtitle,
-                    color = Color.White.copy(alpha = 0.68f),
+                    style = MusiqueType.rowSubtitle,
+                    color = Color.White.copy(alpha = 0.60f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = if (onArtistClick != null) Modifier.clickable(onClick = onArtistClick) else Modifier,
@@ -792,7 +795,7 @@ private fun QueueTrackRow(
             Text(
                 text = formatPlayerTime(audio.duration),
                 style = MusiqueType.rowDuration,
-                color = Color.White.copy(alpha = 0.55f),
+                color = Color.White.copy(alpha = 0.45f),
                 modifier = Modifier.padding(start = 8.dp),
             )
         }
