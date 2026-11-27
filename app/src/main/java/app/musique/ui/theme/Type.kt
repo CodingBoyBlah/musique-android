@@ -51,7 +51,7 @@ object MusiqueType {
     /** Title shown in a collapsed top bar. */
     val barTitle = sans(18, FontWeight.SemiBold, 22)
     /** Section headers such as "Recently Played". */
-    val sectionTitle = sans(20, FontWeight.Medium, 25)
+    val sectionTitle = sans(22, FontWeight.SemiBold, 27, -0.005)
     /** Album, playlist and Now Playing titles. */
     val heroTitle = sans(24, FontWeight.SemiBold, 30)
     /** Artist page name over the portrait. */
