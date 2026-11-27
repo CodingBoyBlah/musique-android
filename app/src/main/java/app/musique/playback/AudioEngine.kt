@@ -30,7 +30,7 @@ private const val OUTPUT_BUFFER_MS = 150
  * moment after a pause (its Pause command is queued behind Connect), and dropping those frames made
  * the decoder run ahead with nothing playing: resume jumped forward, sometimes into the next song.
  */
-private const val HOLDOVER_MS = 3000
+private const val HOLDOVER_MS = 10_000
 
 enum class PcmFormat {
     S16,

@@ -248,7 +248,19 @@ class Player @Inject constructor(
             stateHolder.playbackIntent.state.collect { intent ->
                 if (!stateHolder.localPlaybackAllowed) { engine.pause(); return@collect }
                 if (!intent.canPlay) {
-                    engine.pause()
+                    if (intent.focusPaused) {
+                        engine.pause()
+                    } else {
+                        // A user pause: librespot stops decoding first and its Paused event pauses
+                        // the output. Pausing the output before that let the decoder run ahead and
+                        // block with librespot's own Pause still queued behind it.
+                        val generation = intent.generation
+                        launch {
+                            kotlinx.coroutines.delay(USER_PAUSE_OUTPUT_FALLBACK_MS)
+                            val now = stateHolder.playbackIntent.state.value
+                            if (!now.canPlay && now.generation == generation) engine.pause()
+                        }
+                    }
                     stateHolder.setPlaying(false)
                     if (intent.userPaused) audioFocusManager.updateAudioFocus(false, STATE_READY)
                     invalidateState()
@@ -386,8 +398,8 @@ class Player @Inject constructor(
             return Futures.immediateVoidFuture()
         }
         if (!playWhenReady) {
+            // The output pauses on librespot's Paused event (or the fallback in the intent collector).
             spirc.playerPause()
-            engine.pause()
             audioFocusManager.updateAudioFocus(false, STATE_READY)
             return Futures.immediateVoidFuture()
         }
@@ -512,3 +524,6 @@ class Player @Inject constructor(
 
 /** How long after a Play a pause from another device is treated as a focus reaction, not intent. */
 private const val FOREIGN_PAUSE_WINDOW_MS = 3_000L
+
+/** If librespot never confirms a user pause, the output pauses on its own after this long. */
+private const val USER_PAUSE_OUTPUT_FALLBACK_MS = 1_200L
