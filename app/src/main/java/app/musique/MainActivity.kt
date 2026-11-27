@@ -470,20 +470,6 @@ class MainActivity : ComponentActivity() {
                                                 active = chromeVisible,
                                                 modifier = Modifier.align(Alignment.BottomCenter),
                                             )
-                                            // Keeps page content from running into the clock and status icons.
-                                            Box(
-                                                Modifier
-                                                    .align(Alignment.TopCenter)
-                                                    .fillMaxWidth()
-                                                    .windowInsetsTopHeight(WindowInsets.statusBars)
-                                                    .padding(bottom = 0.dp)
-                                                    .background(
-                                                        Brush.verticalGradient(
-                                                            0f to Color.Black.copy(alpha = 0.92f),
-                                                            1f to Color.Black.copy(alpha = 0.55f),
-                                                        )
-                                                    )
-                                            )
                                         }
 
                                         PredictiveBackHandler(enabled = playerSheetState.isExpanded) { progress ->

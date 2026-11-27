@@ -98,9 +98,7 @@ internal fun NowPlayingArtwork(
                 if (feather > 0.01f) {
                     drawRect(
                         brush = Brush.verticalGradient(
-                            // a short fade at the top too, so the cover emerges from the room
-                            0f to Color.Black.copy(alpha = 1f - feather * 0.85f),
-                            0.07f to Color.Black,
+                            0f to Color.Black,
                             FeatherStart to Color.Black,
                             // Eased stops so the cover melts into the blurred copy with no visible edge.
                             0.74f to Color.Black.copy(alpha = 1f - feather * 0.30f),

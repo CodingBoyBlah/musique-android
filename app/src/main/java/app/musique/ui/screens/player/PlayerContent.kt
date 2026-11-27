@@ -320,7 +320,7 @@ private fun PortraitNowPlaying(
         // The cover fills the space down to the title (cropping its sides a little on tall screens,
         // as Cider does) instead of leaving an empty band between them.
         val artworkSize = if (artworkChromeHeight == 0.dp) maxWidth
-        else (maxHeight - statusTop - artworkChromeHeight + 28.dp).coerceIn(maxWidth, maxWidth * 1.22f)
+        else (maxHeight - artworkChromeHeight + 28.dp).coerceIn(maxWidth, maxWidth * 1.22f)
 
         if (lyricsMode || lyricsFraction.value > 0.01f) {
             SyncedLyricsView(
@@ -344,7 +344,6 @@ private fun PortraitNowPlaying(
             fullSize = artworkSize,
             containerWidth = maxWidth,
             pausedTopInset = statusTop + 12.dp,
-            topInset = statusTop,
             thumbX = thumbX,
             thumbY = thumbY,
             pausedFraction = { pausedFraction.value },
