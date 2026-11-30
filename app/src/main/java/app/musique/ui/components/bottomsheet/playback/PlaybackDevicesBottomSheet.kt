@@ -92,7 +92,10 @@ fun PlaybackDevicesBottomSheet(
     val scope = rememberCoroutineScope()
 
     val deviceState by viewModel.deviceState.collectAsState()
-    val devices = deviceState.devices
+    val rows = remember(deviceState.devices, deviceState.localDeviceId) {
+        app.musique.core.connect.MusiqueDevices.present(deviceState.devices, deviceState.localDeviceId)
+    }
+    val devices = rows.map { it.device }
     val playback by viewModel.playback.collectAsState()
     val controlError by viewModel.controlError.collectAsState()
 
@@ -161,7 +164,7 @@ fun PlaybackDevicesBottomSheet(
                     var volume by remember { mutableFloatStateOf(remote.volume!!.toFloat()) }
                     var dragging by remember { androidx.compose.runtime.mutableStateOf(false) }
                     LaunchedEffect(remote.volume, dragging) { if (!dragging) volume = remote.volume!!.toFloat() }
-                    Text(stringResource(R.string.devices_remote_volume, remote.deviceName), style = MaterialTheme.typography.labelLarge)
+                    Text(stringResource(R.string.devices_remote_volume, app.musique.core.connect.MusiqueDevices.displayName(remote.deviceName)), style = MaterialTheme.typography.labelLarge)
                     Slider(
                         value = volume, valueRange = 0f..65535f,
                         onValueChange = { dragging = true; volume = it },
@@ -205,7 +208,8 @@ fun PlaybackDevicesBottomSheet(
                     }
                 }
 
-                itemsIndexed(devices, key = { _, d -> d.id ?: d.name }) { index, it ->
+                itemsIndexed(rows, key = { _, r -> r.device.id ?: r.device.name }) { index, row ->
+                    val it = row.device
                     val icon = when (it.type) {
                         "Computer" -> Icons.Rounded.Laptop
                         "Smartphone" -> Icons.Rounded.Smartphone
@@ -263,6 +267,15 @@ fun PlaybackDevicesBottomSheet(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                row.subtitle?.let { name ->
+                                    Text(
+                                        text = name,
+                                        style = MusiqueType.cardSubtitle,
+                                        color = MusiqueColors.textTertiary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                                 if (it.isRestricted || it.isPrivateSession) {
                                     Row(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),

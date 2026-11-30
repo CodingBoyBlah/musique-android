@@ -120,7 +120,7 @@ class PlaybackStateHolder @Inject constructor() {
                 old.remoteTarget?.metadataScope() == snapshot.target.metadataScope() && it.uri == snapshot.uri
             } ?: placeholder(snapshot)
             PlaybackState(
-                owner = PlaybackOwner.REMOTE, remoteTarget = snapshot.target, deviceName = snapshot.deviceName,
+                owner = PlaybackOwner.REMOTE, remoteTarget = snapshot.target, deviceName = app.musique.core.connect.MusiqueDevices.displayName(snapshot.deviceName),
                 currentAudio = audio, isPlaying = snapshot.playing, isBuffering = snapshot.buffering,
                 state = if (snapshot.buffering) PlayState.BUFFERING else PlayState.READY,
                 position = app.musique.playback.model.PositionInfo(
