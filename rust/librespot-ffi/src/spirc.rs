@@ -581,6 +581,20 @@ fn spawn_watchdog(spirc: Arc<Spirc>, spirc_task: JoinHandle<()>, generation: u64
     });
 }
 
+/// Whether this device owns playback in the latest cluster snapshot. Reads the
+/// cached roster, so it answers even when the Connect task is stuck.
+pub fn is_local_active() -> bool {
+    with_spirc(|runtime| {
+        runtime
+            .spirc
+            .current_connect_devices()
+            .map(|roster| roster.active_device_id == runtime.spirc.session().device_id())
+            // a lost session has no roster; a player that was playing was ours
+            .unwrap_or_else(|_| is_playing())
+    })
+    .unwrap_or_else(|_| is_playing())
+}
+
 /// Keeps the restore point on whatever context the Connect state is playing,
 /// however playback got there. Options from the app's own load are kept when
 /// the context is the same one.
@@ -1174,9 +1188,17 @@ async fn automatic_transfer_allowed(
 /// Shared native path for cold startup, reconnects, and explicit smart transfer.
 /// Manual device selection continues to use the unconditional transfer command.
 pub async fn automatic_transfer(force_smart: bool, restore: Option<bool>) -> Result<bool, String> {
+    transfer_with_policy(force_smart, false, restore).await
+}
+
+/// `resuming_own`: this device owned playback before a rebuild, so taking it
+/// back is a resume, not an automatic takeover, and the auto-transfer setting
+/// does not apply. The smart check still does: if another device started
+/// playing meanwhile, it keeps it.
+async fn transfer_with_policy(force_smart: bool, resuming_own: bool, restore: Option<bool>) -> Result<bool, String> {
     tokio::time::timeout(Duration::from_secs(30), async {
         let flags = TRANSFER_PREFERENCES.load(Ordering::Relaxed);
-        let smart = force_smart || flags & SMART_TRANSFER != 0;
+        let smart = force_smart || resuming_own || flags & SMART_TRANSFER != 0;
         let (spirc, generation, resume) = with_spirc(|runtime| {
             (
                 runtime.spirc.clone(),
@@ -1186,7 +1208,7 @@ pub async fn automatic_transfer(force_smart: bool, restore: Option<bool>) -> Res
         })
         .map_err(|error| error.to_string())?;
         let allowed = automatic_transfer_allowed(
-            force_smart || flags & AUTO_TRANSFER != 0,
+            force_smart || resuming_own || flags & AUTO_TRANSFER != 0,
             smart,
             async {
                 crate::jam_runtime::request(crate::jam_runtime::Operation::Current)
@@ -1227,8 +1249,14 @@ pub async fn automatic_transfer(force_smart: bool, restore: Option<bool>) -> Res
 }
 
 /// Re-establishes playback using exactly the same safety policy as cold startup.
-pub async fn reestablish_after_restart(was_playing: bool) {
-    match automatic_transfer(false, Some(was_playing)).await {
+pub async fn reestablish_after_restart(was_playing: bool, was_active: bool) {
+    // Only take back what was ours. A rebuild while another device plays
+    // must never pull playback over to the phone.
+    if !was_active {
+        info!("not resuming after restart: this device was not the active one");
+        return;
+    }
+    match transfer_with_policy(false, true, Some(was_playing)).await {
         Ok(true) => info!("restored playback after restart"),
         Ok(false) => info!(
             "skipping automatic transfer: disabled, in a Jam, or remote playback is protected"

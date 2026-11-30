@@ -625,7 +625,9 @@ data class PlaybackSettings(
     val gapless: Boolean = false,
     val normalizeAudio: Boolean = false,
     val keepalive: Boolean = true,
-    val autoTransfer: Boolean = true,
+    // Off like the official apps and Musique desktop: opening the app never
+    // pulls playback away from the device that has it.
+    val autoTransfer: Boolean = false,
     val smartTransfer: Boolean = true,
     val bitrate: Bitrate = Bitrate.KBPS320,
     val crossfadeMillis: Int = 5_000,
