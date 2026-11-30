@@ -187,6 +187,10 @@ pub async fn rebuild_all(reason: &str) -> Result<(), String> {
 
     crate::spirc::set_state(crate::spirc::SpircState::Rebuilding);
     notify_callback("onRestarting");
+    // The song playing now carries on in the rebuilt runtime as the same listen.
+    if let Some(tracker) = crate::listening::tracker() {
+        tracker.begin_handover();
+    }
 
     cleanup().await;
 
@@ -211,6 +215,14 @@ pub async fn rebuild_all(reason: &str) -> Result<(), String> {
             crate::spirc::reestablish_after_restart(was_playing).await;
             crate::spirc::set_state(crate::spirc::SpircState::Ready);
             notify_callback("onRestarted");
+            // The resumed load reports through the event channel a moment later;
+            // give it time to take the listen over before calling it ended.
+            tokio::spawn(async {
+                tokio::time::sleep(Duration::from_secs(10)).await;
+                if let Some(tracker) = crate::listening::tracker() {
+                    tracker.end_handover();
+                }
+            });
 
             info!("rebuild finished after {attempt} attempt(s)");
             return Ok(());
@@ -222,6 +234,9 @@ pub async fn rebuild_all(reason: &str) -> Result<(), String> {
         }
     }
 
+    if let Some(tracker) = crate::listening::tracker() {
+        tracker.end_handover();
+    }
     crate::spirc::set_state(crate::spirc::SpircState::Failed);
     error!("rebuild failed after {MAX_REBUILD_ATTEMPTS} attempts: {last_error}");
     notify_callback_with_arg("onFailed", &last_error);

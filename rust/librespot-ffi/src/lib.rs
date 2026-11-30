@@ -12,6 +12,7 @@ pub mod spclient;
 pub mod spotify;
 pub mod types;
 
+mod listening;
 mod playback;
 mod playback_intent;
 mod profile;

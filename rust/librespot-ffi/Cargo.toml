@@ -32,3 +32,7 @@ base64 = "0.22.1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots" ] }
 thiserror = "2.0.18"
 scraper = "0.29.0"
+# play reports to Spotify's event service (src/listening.rs), same versions librespot-core uses
+flate2 = "1.1"
+sha1 = "0.10"
+rand = { version = "0.9", default-features = false, features = ["thread_rng"] }

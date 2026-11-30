@@ -286,6 +286,9 @@ impl SpircRuntime {
         .await?;
 
         let spirc = Arc::new(spirc);
+        if let Some(tracker) = crate::listening::tracker() {
+            tracker.set_session(session.clone(), bitrate);
+        }
         // Subscribe before the dealer builder is consumed by spirc_future.
         // This restores current membership only; it never creates a new Jam.
         if let Err(error) = crate::jam_runtime::initialize(session) {
@@ -733,6 +736,9 @@ fn pending_command_expired(generation: u64) -> Option<&'static str> {
 
 // Handles each player event accordingly
 fn handle_event(event: PlayerEvent) {
+    if let Some(tracker) = crate::listening::tracker() {
+        tracker.on_event(&event);
+    }
     match event {
         PlayerEvent::Playing {
             play_request_id: _,

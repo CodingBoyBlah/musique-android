@@ -128,6 +128,12 @@ extern "C" fn rust_pcm_trampoline(
     if let Ok(true) = env.exception_check() {
         env.exception_clear().ok();
     }
+
+    // What went to the speaker, for the play reports. S16: two bytes a sample.
+    if channels > 0 {
+        let frames = len as u64 / (2 * channels as u64);
+        crate::listening::RENDERED_FRAMES.fetch_add(frames, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 /// JNI registration function — called from Java.
