@@ -264,6 +264,12 @@ impl SpircRuntime {
 
         let connect_config = ConnectConfig {
             name: device_name,
+            // Show up as the phone it is, like the official app, not a speaker.
+            device_type: librespot_core::config::DeviceType::Smartphone,
+            // Context changes from any source (this app, a transfer, another
+            // device driving us) keep the restore point and the play reports'
+            // context current.
+            emit_set_queue_events: true,
             ..Default::default()
         };
 
@@ -538,6 +544,17 @@ fn spawn_watchdog(spirc: Arc<Spirc>, spirc_task: JoinHandle<()>, generation: u64
                 Ordering::Relaxed,
             );
 
+            // An unanswered command is not proof of a stall: Play while already
+            // playing, a seek to where the decoder is, or a skip into a track
+            // that is still loading all legitimately produce no player event.
+            // Ask the task itself; one that still answers is alive, and tearing
+            // it down would only cut off the song that is playing.
+            if !finished && stalled.is_some() && task_answers(&spirc).await {
+                debug!("spirc watchdog: {} went unacknowledged but the task answers", stalled.unwrap_or("command"));
+                clear_command_ack();
+                continue;
+            }
+
             let reason = if finished {
                 Some("spirc task exited unexpectedly")
             } else if stalled.is_some() {
@@ -559,6 +576,36 @@ fn spawn_watchdog(spirc: Arc<Spirc>, spirc_task: JoinHandle<()>, generation: u64
             return;
         }
     });
+}
+
+/// Keeps the restore point on whatever context the Connect state is playing,
+/// however playback got there. Options from the app's own load are kept when
+/// the context is the same one.
+fn remember_context_uri(context_uri: &str) {
+    if context_uri.is_empty() || !context_uri.starts_with("spotify:") {
+        return;
+    }
+    let Some(mutex) = CURRENT_CONTEXT.get() else { return };
+    let Ok(mut guard) = mutex.lock() else { return };
+    if guard.as_ref().is_some_and(|c| c.uri == context_uri) {
+        return;
+    }
+    *guard = Some(CurrentContext {
+        uri: context_uri.to_owned(),
+        options: LoadRequestOptions {
+            start_playing: true,
+            ..Default::default()
+        },
+    });
+}
+
+/// Whether the Connect task still processes commands, by a round trip through
+/// its command queue.
+async fn task_answers(spirc: &Spirc) -> bool {
+    matches!(
+        tokio::time::timeout(Duration::from_secs(5), spirc.next_tracks()).await,
+        Ok(Some(_))
+    )
 }
 
 /// Whether `expected` and its generation identify the runtime currently
@@ -766,6 +813,9 @@ fn handle_event(event: PlayerEvent) {
             track_id,
         } => {
             info!("preloading track {track_id}");
+        }
+        PlayerEvent::SetQueue { ref context_uri, .. } => {
+            remember_context_uri(context_uri);
         }
         PlayerEvent::AddedToQueue { track_id } => {
             info!("track queued: {track_id}");
