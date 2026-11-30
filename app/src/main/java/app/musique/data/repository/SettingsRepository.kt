@@ -34,7 +34,21 @@ import javax.inject.Singleton
 @Singleton
 class SettingsRepository @Inject constructor(
     val dataStore: DataStore<Preferences>,
+    @param:dagger.hilt.android.qualifiers.ApplicationContext private val context: android.content.Context,
 ) {
+    /**
+     * "Musique · Redmi 15": the phone's own name, so other devices can tell it apart from
+     * Musique on a computer, which Spotify also lists as "Musique".
+     */
+    val defaultDeviceName: String by lazy {
+        val raw = runCatching {
+            android.provider.Settings.Global.getString(context.contentResolver, android.provider.Settings.Global.DEVICE_NAME)
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: android.os.Build.MODEL
+        // "Anshuman's Redmi 15" -> "Redmi 15": the owner is already the account
+        val short = raw.replace(Regex("""^.+?['’]s\s+"""), "").trim().take(32)
+        if (short.isBlank()) "Musique" else "Musique · $short"
+    }
+
     object Keys {
         val SHUFFLE = booleanPreferencesKey("shuffle")
         val REPEAT = booleanPreferencesKey("repeat")
@@ -182,7 +196,7 @@ class SettingsRepository @Inject constructor(
             smartTransfer = prefs[Keys.SMART_TRANSFER] ?: default.smartTransfer,
             bitrate = Bitrate.valueOf(bitrate),
             crossfadeMillis = prefs[Keys.CROSSFADE_MILLIS] ?: default.crossfadeMillis,
-            deviceName = prefs[Keys.DEVICE_NAME] ?: default.deviceName,
+            deviceName = prefs[Keys.DEVICE_NAME] ?: defaultDeviceName,
 
             forwardMilliseconds = prefs[Keys.Playback.FORWARD_DURATION_MS] ?: 15_000
         )
@@ -277,7 +291,7 @@ class SettingsRepository @Inject constructor(
     }
 
     val deviceName = dataStore.data.map {
-        it[Keys.DEVICE_NAME] ?: "Musique"
+        it[Keys.DEVICE_NAME] ?: defaultDeviceName
     }
 
     val showLyricsByDefault = dataStore.data.map {
