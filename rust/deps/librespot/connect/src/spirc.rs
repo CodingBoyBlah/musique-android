@@ -1753,7 +1753,10 @@ impl SpircTask {
                 && cluster.active_device_id != self.session.device_id();
             if became_inactive {
                 info!("device became inactive");
-                self.handle_disconnect().await?;
+                // musique: another device took playback over. Announcing this
+                // device's (still active) state on the way out reached Spotify
+                // after the takeover and handed playback straight back here.
+                self.handle_lost_playback().await?;
                 self.handle_stop();
             } else if self.connect_state.is_active() {
                 // fixme: workaround fix, because of missing information why it behaves like it does
@@ -2061,6 +2064,23 @@ impl SpircTask {
         self.player
             .emit_session_disconnected_event(self.session.connection_id(), self.session.username());
 
+        Ok(())
+    }
+
+    /// Goes inactive because another device became the active one: unlike
+    /// [Self::handle_disconnect] it never publishes this device as playing.
+    async fn handle_lost_playback(&mut self) -> Result<(), Error> {
+        self.context_resolver.clear();
+        self.play_status = SpircPlayStatus::Stopped {};
+        let bytes = self.connect_state.became_inactive(&self.session).await?;
+        if !bytes.is_empty()
+            && let Ok(cluster) = Cluster::parse_from_bytes(&bytes)
+            && (!cluster.device.is_empty() || !cluster.active_device_id.is_empty())
+        {
+            self.record_cluster(Some(&cluster));
+        }
+        self.player
+            .emit_session_disconnected_event(self.session.connection_id(), self.session.username());
         Ok(())
     }
 
