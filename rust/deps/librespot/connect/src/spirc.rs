@@ -1848,6 +1848,8 @@ impl SpircTask {
             && local_peer_in(std::slice::from_ref(&request.sent_by_device_id))
         {
             info!("ignoring a pause from the Spotify app on this phone");
+            // it is still trading places with us: keep its next moves covered too
+            LOCAL_PEER_ACTIVITY_MS.store(unix_ms(), std::sync::atomic::Ordering::Relaxed);
             return sender.send(Reply::Success).map_err(Into::into);
         }
 

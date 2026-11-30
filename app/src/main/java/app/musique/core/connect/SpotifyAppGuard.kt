@@ -25,6 +25,8 @@ object SpotifyAppGuard {
     private const val MEDIA_BUTTON_WINDOW_MS = 1_500L
 
     @Volatile private var lastLocalStartAt = 0L
+    /** MIUI keeps flipping the two sessions while the Spotify app is up: each ignored pause extends the cover. */
+    @Volatile private var lastIgnoredAt = 0L
     @Volatile private var lastMediaButtonAt = 0L
     @Volatile private var peerId: String? = null
 
@@ -40,12 +42,17 @@ object SpotifyAppGuard {
     fun automaticPauseReason(context: Context): String? {
         val now = SystemClock.elapsedRealtime()
         if (now - lastMediaButtonAt < MEDIA_BUTTON_WINDOW_MS) return null
-        if (now - lastLocalStartAt < START_WINDOW_MS) return "playback just started"
-        val peerAt = runCatching { Spirc.localPeerActivityAt() }.getOrDefault(0L)
-        if (peerAt > 0 && System.currentTimeMillis() - peerAt < PEER_WINDOW_MS) return "the Spotify app on this phone just woke"
-        val interactive = context.getSystemService(PowerManager::class.java)?.isInteractive != false
-        if (!interactive) return "the screen is off"
-        return null
+        val reason = when {
+            now - lastLocalStartAt < START_WINDOW_MS -> "playback just started"
+            now - lastIgnoredAt < PEER_WINDOW_MS -> "still trading places with the Spotify app"
+            runCatching { Spirc.localPeerActivityAt() }.getOrDefault(0L).let {
+                it > 0 && System.currentTimeMillis() - it < PEER_WINDOW_MS
+            } -> "the Spotify app on this phone just woke"
+            context.getSystemService(PowerManager::class.java)?.isInteractive == false -> "the screen is off"
+            else -> null
+        }
+        if (reason != null) lastIgnoredAt = now
+        return reason
     }
 
     /** Lets the native player recognise the Spotify app on this phone by name as soon as it appears. */
