@@ -78,10 +78,15 @@ pub async fn initialize_session() -> Result<(), librespot_core::Error> {
     trace!("cache initialized");
 
     let handle = rt.handle().clone();
-    let session_config = SessionConfig {
+    let mut session_config = SessionConfig {
         client_id: KEYMASTER_CLIENT_ID.to_owned(),
         ..Default::default()
     };
+    // One Connect identity for the life of the install, like the official
+    // apps. A fresh id per session made every rebuild and every launch a new
+    // device: transfers to the old id came back 410 Gone and other clients
+    // (Musique desktop included) kept pointing at a device that had vanished.
+    session_config.device_id = stable_device_id(&os_files_dir, &session_config.device_id);
     let session = Session::with_handle(session_config, Some(cache), handle);
 
     crate::collection::start(&session).await;
@@ -91,6 +96,21 @@ pub async fn initialize_session() -> Result<(), librespot_core::Error> {
     start_shutdown_listener(&session);
     debug!("session initialized");
     Ok(())
+}
+
+/// The persisted Connect device id, written on first use from `fallback`.
+fn stable_device_id(files_dir: &std::path::Path, fallback: &str) -> String {
+    let path = files_dir.join("connect_device_id");
+    if let Ok(saved) = std::fs::read_to_string(&path) {
+        let saved = saved.trim();
+        if !saved.is_empty() && saved.len() <= 64 {
+            return saved.to_owned();
+        }
+    }
+    if let Err(e) = std::fs::write(&path, fallback) {
+        warn!("cannot persist the connect device id: {e}");
+    }
+    fallback.to_owned()
 }
 
 // Connects the already initialized session
