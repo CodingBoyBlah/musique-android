@@ -76,6 +76,7 @@ class Player @Inject constructor(
             application.applicationContext,
             object : PlayerEventCallback {
                 override fun onTrackChange(spotify_uri: String, json_str: String) {
+                    app.musique.core.connect.SpotifyAppGuard.onLocalStart()
                     val generation = stateHolder.captureLocalEvent()
                     scope.launch {
                         if (!stateHolder.acceptsLocalEvent(generation)) return@launch
@@ -141,6 +142,7 @@ class Player @Inject constructor(
                 }
 
                 override fun onPlayingStatus(playing: Boolean) {
+                    if (playing && stateHolder.localPlaybackAllowed) app.musique.core.connect.SpotifyAppGuard.onLocalStart()
                     Log.i("PlaybackTrace", "librespot playing=$playing (intent canPlay=${stateHolder.playbackIntent.canPlay} local=${stateHolder.localPlaybackAllowed})")
                     val generation = stateHolder.captureLocalEvent()
                     if (!stateHolder.localPlaybackAllowed) { engine.pause(); return }

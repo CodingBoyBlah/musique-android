@@ -946,6 +946,59 @@ impl Spirc {
     }
 }
 
+/// musique: the Connect device id of the official Spotify app on this phone,
+/// set by the app once it finds it in the device list.
+pub static LOCAL_PEER: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// musique: when that app last showed up in a cluster update (unix ms).
+pub static LOCAL_PEER_ACTIVITY_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// musique: what identifies this phone in Connect - its names ("Redmi 15 5G",
+/// the Bluetooth name "Anshuman's Redmi 15") and its hardware model - which the
+/// official Spotify app on it registers under. Set by the app at startup.
+pub static LOCAL_PHONE_NAME: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Spots the Spotify app on this phone in a cluster update - by its name, the
+/// moment it comes online, before any device list is fetched - and notes when
+/// it last stirred.
+fn note_local_peer(update: &librespot_protocol::connect::ClusterUpdate) {
+    let marks = LOCAL_PHONE_NAME.lock().map(|m| m.clone()).unwrap_or_default();
+    for id in &update.devices_that_changed {
+        let info = update.cluster.device.get(id);
+        if let Some(d) = info {
+            debug!("cluster device {id}: name {:?} brand {:?} model {:?}", d.name, d.brand, d.model);
+        }
+        let named_like_phone = !marks.is_empty() && info.is_some_and(|d| {
+            marks.iter().any(|m| d.name.eq_ignore_ascii_case(m) || (!d.model.is_empty() && d.model.eq_ignore_ascii_case(m)))
+        });
+        if named_like_phone {
+            if let Ok(mut peer) = LOCAL_PEER.lock() {
+                if peer.as_deref() != Some(id.as_str()) {
+                    info!("the Spotify app on this phone is device {id}");
+                    *peer = Some(id.clone());
+                }
+            }
+        }
+        if local_peer_in(std::slice::from_ref(id)) {
+            LOCAL_PEER_ACTIVITY_MS.store(unix_ms(), std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
+fn local_peer_in(ids: &[String]) -> bool {
+    LOCAL_PEER
+        .lock()
+        .ok()
+        .and_then(|peer| peer.clone())
+        .is_some_and(|peer| ids.iter().any(|id| *id == peer))
+}
+
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or_default()
+}
+
 impl SpircTask {
     async fn run(mut self) {
         // simplify unwrapping of received item or parsed result
@@ -1742,6 +1795,7 @@ impl SpircTask {
         let reason = cluster_update.update_reason.enum_value();
 
         let device_ids = cluster_update.devices_that_changed.join(", ");
+        note_local_peer(&cluster_update);
         debug!(
             "cluster update: {reason:?} from {device_ids}, active device: {}",
             cluster_update.cluster.active_device_id
@@ -1784,6 +1838,18 @@ impl SpircTask {
             "handling: '{}' from {}",
             request.command, request.sent_by_device_id
         );
+
+        // musique: the official Spotify app on this same phone mirrors whatever
+        // plays here, and when the system pauses its mirror (one playing media
+        // session at a time) it answers by pausing the active device - us,
+        // mid-song. It never means it while we play.
+        if matches!(request.command, Command::Pause(_))
+            && self.connect_state.is_active()
+            && local_peer_in(std::slice::from_ref(&request.sent_by_device_id))
+        {
+            info!("ignoring a pause from the Spotify app on this phone");
+            return sender.send(Reply::Success).map_err(Into::into);
+        }
 
         let response = match self.handle_request(request).await {
             Ok(_) => Reply::Success,

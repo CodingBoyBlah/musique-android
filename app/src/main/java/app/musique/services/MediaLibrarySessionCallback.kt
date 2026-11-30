@@ -63,6 +63,41 @@ class MediaLibrarySessionCallback @Inject constructor(
         )
     }
 
+    /**
+     * MIUI lets one media session play at a time. Whenever the official Spotify app wakes in the
+     * background it puts up a session mirroring what Musique plays, and system UI then pauses the
+     * older one - Musique, the only app actually making sound - at random moments. Nobody can tap
+     * the lock screen controls while the screen is off, so a system UI pause then is that
+     * automatic one. Headset and Bluetooth buttons come from other senders and still pause.
+     */
+    override fun onPlayerCommandRequest(
+        session: MediaSession,
+        controller: MediaSession.ControllerInfo,
+        playerCommand: Int,
+    ): Int {
+        val pausing = (playerCommand == androidx.media3.common.Player.COMMAND_PLAY_PAUSE ||
+            playerCommand == androidx.media3.common.Player.COMMAND_STOP) && session.player.playWhenReady
+        if (pausing) {
+            // Media3 reports system UI's transport controls as its own notification controller,
+            // so the sender can't tell MIUI's automatic pause from a lock screen tap; when it
+            // happens does (see SpotifyAppGuard)
+            val reason = app.musique.core.connect.SpotifyAppGuard.automaticPauseReason(context)
+            android.util.Log.i("PlaybackTrace", "session pause request from ${controller.packageName}: ${reason?.let { "ignored, $it" } ?: "accepted"}")
+            if (reason != null) return SessionResult.RESULT_ERROR_PERMISSION_DENIED
+        }
+        return super.onPlayerCommandRequest(session, controller, playerCommand)
+    }
+
+    /** Headset and Bluetooth buttons always mean it. */
+    override fun onMediaButtonEvent(
+        session: MediaSession,
+        controllerInfo: MediaSession.ControllerInfo,
+        intent: android.content.Intent,
+    ): Boolean {
+        app.musique.core.connect.SpotifyAppGuard.onMediaButton()
+        return super.onMediaButtonEvent(session, controllerInfo, intent)
+    }
+
     override fun onPlaybackResumption(
         mediaSession: MediaSession,
         controller: MediaSession.ControllerInfo,

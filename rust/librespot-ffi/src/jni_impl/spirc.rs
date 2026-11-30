@@ -888,3 +888,51 @@ fn call_spirc_load(uri: String, options: LoadRequestOptions) -> jboolean {
         }
     }
 }
+
+/// The Connect device id of the official Spotify app on this phone (empty to
+/// clear). Its pauses are ignored while this device plays, see librespot-connect.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_musique_core_spirc_Spirc_setLocalPeer(
+    mut env: JNIEnv,
+    _this: JClass,
+    device_id: jni::objects::JString,
+) {
+    let id: Option<String> = env
+        .get_string(&device_id)
+        .ok()
+        .map(String::from)
+        .filter(|id| !id.is_empty());
+    if let Ok(mut peer) = librespot_connect::LOCAL_PEER.lock() {
+        *peer = id;
+    }
+}
+
+/// When the official Spotify app on this phone last stirred in Connect (unix ms, 0 if never).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_musique_core_spirc_Spirc_localPeerActivityAt(
+    _env: JNIEnv,
+    _this: JClass,
+) -> jni::sys::jlong {
+    librespot_connect::LOCAL_PEER_ACTIVITY_MS.load(std::sync::atomic::Ordering::Relaxed) as jni::sys::jlong
+}
+
+/// This phone's own name, which the official Spotify app on it registers under in Connect.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_musique_core_spirc_Spirc_setLocalPhoneName(
+    mut env: JNIEnv,
+    _this: JClass,
+    name: jni::objects::JString,
+) {
+    // names and model, one per line
+    let marks: Vec<String> = env
+        .get_string(&name)
+        .map(String::from)
+        .unwrap_or_default()
+        .lines()
+        .map(|m| m.trim().to_owned())
+        .filter(|m| !m.is_empty())
+        .collect();
+    if let Ok(mut phone) = librespot_connect::LOCAL_PHONE_NAME.lock() {
+        *phone = marks;
+    }
+}

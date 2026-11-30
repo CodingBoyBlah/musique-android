@@ -29,6 +29,7 @@ import javax.inject.Singleton
 /** Samples native Dealer cache only. Metadata never stalls ownership/transport updates. */
 @Singleton
 class ConnectPlaybackMonitor @Inject constructor(
+    @param:dagger.hilt.android.qualifiers.ApplicationContext private val context: android.content.Context,
     private val client: SpClient,
     private val json: Json,
     private val metadata: Metadata,
@@ -52,7 +53,19 @@ class ConnectPlaybackMonitor @Inject constructor(
                 .collectLatest { (usable, lease) ->
                     clear()
                     if (!usable || lease == null) return@collectLatest
+                    var polls = 0
+                    SpotifyAppGuard.announcePhoneName(context)
                     while (isActive) {
+                        // now and then, find the official Spotify app on this phone (SpotifyAppGuard)
+                        if (polls++ % 60 == 0) try {
+                            val roster = withContext(Dispatchers.IO) {
+                                json.decodeFromString<app.musique.core.model.DevicesResponse>(requireNotNull(client.getDevices()))
+                            }
+                            SpotifyAppGuard.updatePeer(context, roster.devices, roster.localDeviceId)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                        }
                         try {
                             val readEpoch = epoch.get()
                             val next = withContext(Dispatchers.IO) {

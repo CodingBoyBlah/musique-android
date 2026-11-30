@@ -46,6 +46,18 @@ interface SpircDeviceCallback {
 }
 
 object Spirc {
+    /** The Connect device id of the official Spotify app on this phone; its pauses are ignored while this device plays. */
+    @JvmStatic
+    external fun setLocalPeer(deviceId: String)
+
+    /** This phone's own name, which the official Spotify app on it registers under in Connect. */
+    @JvmStatic
+    external fun setLocalPhoneName(name: String)
+
+    /** When the official Spotify app on this phone last stirred in Connect (unix ms, 0 if never). */
+    @JvmStatic
+    external fun localPeerActivityAt(): Long
+
     /** Also applies to automatic native reconnects; manual transfers remain explicit. */
     @JvmStatic
     external fun setTransferPreferences(autoTransfer: Boolean, smartTransfer: Boolean)
