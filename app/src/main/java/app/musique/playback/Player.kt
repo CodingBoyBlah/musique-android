@@ -195,22 +195,27 @@ class Player @Inject constructor(
             }, stateHolder
         )
 
-    /** Play time already defended, so each Play overrides at most one foreign pause. */
-    @Volatile
-    private var defendedPlayAt = 0L
 
     /**
      * A pause the user did not ask for (their intent still says play), arriving within a few
      * seconds of their Play: another Connect device reacting to losing audio focus to us.
      */
-    private fun isForeignPauseAfterPlay(): Boolean {
+    private fun isForeignPauseAfterPlay(): Boolean = withinPlayWindow()
+
+    /**
+     * MIUI lets one media session play at a time. When Musique starts, the official
+     * Spotify app's session flips to "playing" too (it mirrors the active Connect
+     * device), and systemui pauses whichever started first, which is us. A user does
+     * not pause from the lock screen in the instant after pressing Play.
+     */
+    private fun isSystemPauseAfterPlay(): Boolean = withinPlayWindow()
+
+    private fun withinPlayWindow(): Boolean {
         val intent = stateHolder.playbackIntent
         if (!intent.canPlay) return false
         val playAt = intent.lastPlayByUserAt
-        if (playAt == 0L || playAt == defendedPlayAt) return false
-        if (android.os.SystemClock.uptimeMillis() - playAt > FOREIGN_PAUSE_WINDOW_MS) return false
-        defendedPlayAt = playAt
-        return true
+        if (playAt == 0L) return false
+        return android.os.SystemClock.uptimeMillis() - playAt <= FOREIGN_PAUSE_WINDOW_MS
     }
 
     private val audioFocusManager = AudioFocusManager(
@@ -336,7 +341,11 @@ class Player @Inject constructor(
 
     override fun getState(): State {
         val ps = stateHolder.state.value
-        val audio = ps.currentAudio ?: return State.Builder()
+        // Another device playing is not this phone playing. Showing it as a playing
+        // media session made MIUI (which allows one playing session) and the official
+        // Spotify app's own session pause it, and that pause went straight to the
+        // laptop. The app's own screens still control the other device.
+        val audio = ps.currentAudio?.takeIf { stateHolder.localPlaybackAllowed } ?: return State.Builder()
             .setPlaybackState(STATE_IDLE)
             .setShuffleModeEnabled(ps.shuffleEnabled)
             .setRepeatMode(ps.repeatMode.toMediaRepeatMode())
@@ -396,8 +405,11 @@ class Player @Inject constructor(
     }
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
-        if (!stateHolder.localPlaybackAllowed) {
-            if (playWhenReady) spirc.playerPlay() else spirc.playerPause()
+        // Only system controllers come through here (the app's own buttons talk to
+        // spirc directly), and none of them may drive a device that isn't this phone.
+        if (!stateHolder.localPlaybackAllowed) return Futures.immediateVoidFuture()
+        if (!playWhenReady && isSystemPauseAfterPlay()) {
+            Log.i("Player", "ignoring a system pause right after Play")
             return Futures.immediateVoidFuture()
         }
         if (!playWhenReady) {
@@ -442,6 +454,9 @@ class Player @Inject constructor(
     }
 
     override fun handleStop(): ListenableFuture<*> {
+        // A stop is the session going away (notification dismissed, app swiped),
+        // never a reason to pause what another device is playing.
+        if (!stateHolder.localPlaybackAllowed) return Futures.immediateVoidFuture()
         spirc.playerPause()
         engine.pause()
         audioFocusManager.updateAudioFocus(false, STATE_IDLE)
