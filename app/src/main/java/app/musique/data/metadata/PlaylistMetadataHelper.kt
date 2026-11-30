@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import javax.inject.Inject
@@ -31,6 +33,9 @@ class PlaylistMetadataHelper @Inject constructor(
     private val json: Json,
     private val nativeMetadata: NativeMetadata
 ) {
+    private val refreshGate = Semaphore(4)
+    private val refreshedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
     /**
      * Retrieves a playlist by URI. If not present locally, fetches and persists.
      * Always tries to fetch remote to get latest revision and apply changes if available.
@@ -125,14 +130,26 @@ class PlaylistMetadataHelper @Inject constructor(
         Log.d("PlaylistMeta", "observePlaylists: cached.size=${cached.size} for ids=$playlistIds")
         emit(cached)
 
-        // background refresh
+        // Background refresh. Each one downloads the whole playlist, so firing
+        // all of them at once on every library open ran straight into Spotify's
+        // rate limit and its backoff, which is what made the library crawl.
+        // Missing playlists go first, a few at a time, and a playlist fetched in
+        // the last few minutes is not fetched again.
+        val now = System.currentTimeMillis()
+        val cachedUris = cached.map { it.uri }.toSet()
+        val due = uris
+            .filter { now - (refreshedAt[it] ?: 0L) > REFRESH_TTL_MS }
+            .sortedBy { it in cachedUris }
         coroutineScope {
-            uris.forEach { uri ->
+            due.forEach { uri ->
                 launch {
-                    try {
-                        getPlaylistMetadata(uri)
-                    } catch (e: Exception) {
-                        Log.w("PlaylistMeta", "Failed to refresh $uri", e)
+                    refreshGate.withPermit {
+                        try {
+                            getPlaylistMetadata(uri)
+                            refreshedAt[uri] = System.currentTimeMillis()
+                        } catch (e: Exception) {
+                            Log.w("PlaylistMeta", "Failed to refresh $uri", e)
+                        }
                     }
                 }
             }
@@ -315,5 +332,9 @@ class PlaylistMetadataHelper @Inject constructor(
             playlistDao.deleteItems(playlistId)
             if (finalItems.isNotEmpty()) playlistDao.insertItems(finalItems)
         }
+    }
+
+    private companion object {
+        const val REFRESH_TTL_MS = 5 * 60 * 1000L
     }
 }
