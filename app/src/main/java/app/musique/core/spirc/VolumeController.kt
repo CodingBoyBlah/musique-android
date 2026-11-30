@@ -51,6 +51,9 @@ class VolumeController @Inject constructor(
     }
 
     fun onAndroidVolumeChanged() {
+        // a muted stream reads as 0. MIUI mutes music for a moment whenever it switches media
+        // sessions, and passing that on set Spotify's volume - here and on the computer - to ~0
+        if (audioManager.isStreamMute(AudioManager.STREAM_MUSIC)) return
         val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
         val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         val spotifyVolume =
