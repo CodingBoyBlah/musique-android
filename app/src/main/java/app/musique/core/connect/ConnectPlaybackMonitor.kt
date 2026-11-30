@@ -63,6 +63,11 @@ class ConnectPlaybackMonitor @Inject constructor(
                                 || next.target.session != lease.session) {
                                 clear()
                             } else {
+                                val prev = _snapshot.value
+                                if (prev == null || prev.target.deviceId != next.target.deviceId || prev.uri != next.uri
+                                    || prev.playing != next.playing) {
+                                    android.util.Log.i("ConnectState", "device=${next.deviceName} (${next.target.deviceId.take(8)}) local=${next.isLocal} uri=${next.uri} playing=${next.playing}")
+                                }
                                 holder.applyConnectPlayback(next)
                                 _snapshot.value = next
                             }

@@ -141,6 +141,7 @@ class Player @Inject constructor(
                 }
 
                 override fun onPlayingStatus(playing: Boolean) {
+                    Log.i("PlaybackTrace", "librespot playing=$playing (intent canPlay=${stateHolder.playbackIntent.canPlay} local=${stateHolder.localPlaybackAllowed})")
                     val generation = stateHolder.captureLocalEvent()
                     if (!stateHolder.localPlaybackAllowed) { engine.pause(); return }
                     if (!playing && isForeignPauseAfterPlay()) {
@@ -228,6 +229,7 @@ class Player @Inject constructor(
             }
 
             override fun executePlayerCommand(command: Int) {
+                Log.i("PlaybackTrace", "audio focus command $command")
                 if (!stateHolder.localPlaybackAllowed) { engine.pause(); return }
                 when (command) {
                     AudioFocusManager.PLAYER_COMMAND_WAIT_FOR_CALLBACK,
@@ -405,6 +407,7 @@ class Player @Inject constructor(
     }
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
+        Log.i("PlaybackTrace", "media session playWhenReady=$playWhenReady")
         // Only system controllers come through here (the app's own buttons talk to
         // spirc directly), and none of them may drive a device that isn't this phone.
         if (!stateHolder.localPlaybackAllowed) return Futures.immediateVoidFuture()

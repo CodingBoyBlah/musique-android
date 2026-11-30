@@ -92,15 +92,32 @@ class SpircWrapper @Inject constructor(
         }
     }
 
+    /** Logs who asked for a play or pause, so a stray pause can be traced to its source. */
+    private fun tracePlayback(what: String) {
+        val callers = Throwable().stackTrace.drop(2).take(4)
+            .joinToString(" < ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }
+        val st = playbackStateHolder.state.value
+        Log.i("PlaybackTrace", "$what (owner=${st.owner} playing=${st.isPlaying} local=${playbackStateHolder.localPlaybackAllowed}) from $callers")
+    }
+
     /** null selects the local branch; false rejects unknown/restricted ownership. */
     private fun routeRemote(action: String, value: Long? = null): Boolean? {
-        return when (val route = playbackRoute(playbackStateHolder.localPlaybackAllowed,
-            connectPlayback.snapshot.value, action, value)) {
+        val snapshot = connectPlayback.snapshot.value
+        return when (val route = playbackRoute(playbackStateHolder.localPlaybackAllowed, snapshot, action, value)) {
             PlaybackRoute.Local -> null
-            PlaybackRoute.Unavailable -> false
+            PlaybackRoute.Unavailable -> {
+                Log.w("PlaybackTrace", "remote $action refused: allowed=${snapshot?.allowed} device=${snapshot?.deviceName}")
+                false
+            }
             is PlaybackRoute.Remote -> {
-                if (route.command.target != playbackStateHolder.state.value.remoteTarget) false
-                else connectPlayback.submit(route.command)
+                if (route.command.target != playbackStateHolder.state.value.remoteTarget) {
+                    Log.w("PlaybackTrace", "remote $action dropped: target changed")
+                    false
+                } else {
+                    val sent = connectPlayback.submit(route.command)
+                    Log.i("PlaybackTrace", "remote $action to ${snapshot?.deviceName} submitted=$sent")
+                    sent
+                }
             }
         }
     }
@@ -124,6 +141,7 @@ class SpircWrapper @Inject constructor(
     /** Focus changes must not be mistaken for an explicit Play/Pause action. */
     @Synchronized
     fun pauseForAudioFocus() {
+        tracePlayback("pause for audio focus")
         if (!playbackStateHolder.localPlaybackAllowed) return
         playbackStateHolder.playbackIntent.pauseForAudioFocus()
         Spirc.setPlaybackPaused(true)
@@ -154,6 +172,7 @@ class SpircWrapper @Inject constructor(
 
     @Synchronized
     fun enforcePause() {
+        tracePlayback("enforce pause")
         if (!playbackStateHolder.localPlaybackAllowed) return
         if (playbackStateHolder.playbackIntent.canPlay) return
         Spirc.setPlaybackPaused(true)
@@ -452,6 +471,7 @@ class SpircWrapper @Inject constructor(
      */
     @Synchronized
     override fun playerPlay(): Boolean {
+        tracePlayback("play")
         if (!requireReady("playerPlay")) return false
         routeRemote("resume")?.let { return it }
 
@@ -467,6 +487,7 @@ class SpircWrapper @Inject constructor(
      */
     @Synchronized
     override fun playerPause(): Boolean {
+        tracePlayback("pause")
         routeRemote("pause")?.let { return it }
         // Record intent even during a rebuild, before a delayed Playing event can arrive.
         playbackStateHolder.playbackIntent.pauseByUser()
