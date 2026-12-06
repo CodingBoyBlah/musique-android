@@ -474,19 +474,40 @@ impl SpircRuntime {
     pub async fn prev_tracks(
         &self,
     ) -> Result<Vec<(librespot_protocol::player::ProvidedTrack, bool)>, librespot_core::Error> {
-        self.spirc
-            .prev_tracks()
-            .await
-            .ok_or_else(|| librespot_core::Error::internal("Spirc task not available"))
+        match self.spirc.prev_tracks().await {
+            Some(tracks) => Ok(tracks),
+            None => self.remote_tracks(false),
+        }
     }
 
     pub async fn next_tracks(
         &self,
     ) -> Result<Vec<(librespot_protocol::player::ProvidedTrack, bool)>, librespot_core::Error> {
-        self.spirc
-            .next_tracks()
-            .await
-            .ok_or_else(|| librespot_core::Error::internal("Spirc task not available"))
+        match self.spirc.next_tracks().await {
+            Some(tracks) => Ok(tracks),
+            None => self.remote_tracks(true),
+        }
+    }
+
+    /// The queue of whichever device plays when it is not this one, from the Connect cluster,
+    /// so Up Next shows the laptop's or the Spotify app's queue like Spotify does.
+    fn remote_tracks(
+        &self,
+        next: bool,
+    ) -> Result<Vec<(librespot_protocol::player::ProvidedTrack, bool)>, librespot_core::Error> {
+        let roster = self.spirc.current_connect_devices()?;
+        if roster.active_device_id.is_empty() || roster.active_device_id == self.spirc.session().device_id() {
+            return Err(librespot_core::Error::internal("Spirc task not available"));
+        }
+        let Some(player) = roster.player_state.as_ref() else {
+            return Ok(Vec::new());
+        };
+        let tracks = if next { &player.next_tracks } else { &player.prev_tracks };
+        Ok(tracks
+            .iter()
+            .filter(|t| t.uri.starts_with("spotify:track:") || t.uri.starts_with("spotify:episode:"))
+            .map(|t| (t.clone(), t.provider == "queue"))
+            .collect())
     }
 
     // Build the saved context; only the guarded Connect command may load it.
