@@ -91,14 +91,6 @@ import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-data class JamMemberUi(
-    val id: String,
-    val name: String,
-    val imageUrl: String,
-    val isHost: Boolean,
-    val isYou: Boolean,
-)
-
 /**
  * The Jam sheet, as on Spotify mobile. Outside a Jam: start one, or join one from a link or code.
  * Inside: who is in it, inviting (share, copy, QR), the host's settings and removing people,
