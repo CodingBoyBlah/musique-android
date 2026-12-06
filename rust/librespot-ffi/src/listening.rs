@@ -52,15 +52,37 @@ static TRACKER: OnceCell<ListenTracker> = OnceCell::new();
 
 /// The process-wide tracker, its reporter started on first use.
 pub fn tracker() -> Option<&'static ListenTracker> {
-    TRACKER
+    let mut started = false;
+    let tracker = TRACKER
         .get_or_try_init(|| {
             let rt = crate::TOKIO_RUNTIME.get().ok_or(())?;
             let (tx, rx) = mpsc::unbounded_channel();
+            // a checkpoint left on disk means the last process died mid-listen
+            // (swiped away, killed by the system): that listen still counts
+            store::recover_checkpoint();
             rt.spawn(run_reporter(rx));
+            started = true;
             Ok::<_, ()>(ListenTracker::with_channel(tx, Bitrate::Bitrate320))
         })
-        .ok()
+        .ok();
+    if started {
+        if let Some(rt) = crate::TOKIO_RUNTIME.get() {
+            rt.spawn(async {
+                let mut tick = tokio::time::interval(CHECKPOINT_EVERY);
+                loop {
+                    tick.tick().await;
+                    if let Some(t) = TRACKER.get() {
+                        t.checkpoint();
+                    }
+                }
+            });
+        }
+    }
+    tracker
 }
+
+/// How much listening a killed process can lose at most.
+const CHECKPOINT_EVERY: Duration = Duration::from_secs(10);
 
 // listen tracking
 
@@ -161,6 +183,45 @@ impl ListenTracker {
                 self.finish(&mut s, End::EndPlay);
             }
         }
+    }
+
+    /// Saves the listen in progress, as it would be reported if it ended now.
+    fn checkpoint(&self) {
+        let s = self.state.lock().unwrap();
+        let Some(listen) = s.current.as_ref() else {
+            store::clear_checkpoint();
+            return;
+        };
+        let report = Self::report(listen, End::EndPlay);
+        drop(s);
+        match report {
+            Some(report) => store::write_checkpoint(&report),
+            None => store::clear_checkpoint(),
+        }
+    }
+
+    fn report(listen: &Listen, end: End) -> Option<Report> {
+        let frames = Self::frames().saturating_sub(listen.frames_at_start);
+        let ms_played = (frames * 1000 / SAMPLE_RATE as u64).min(i32::MAX as u64) as u32;
+        if ms_played == 0 {
+            return None;
+        }
+        let ended_at = SystemTime::now();
+        Some(Report {
+            uri: listen.uri.clone(),
+            context: listen.context.clone(),
+            file: listen.file,
+            reason_start: listen.reason_start,
+            reason_end: match end {
+                End::TrackDone => "trackdone",
+                End::EndPlay => "endplay",
+            },
+            started_at: listen
+                .started_at
+                .unwrap_or_else(|| ended_at - Duration::from_millis(ms_played as u64)),
+            ended_at,
+            ms_played,
+        })
     }
 
     pub fn on_event(&self, event: &PlayerEvent) {
@@ -276,28 +337,13 @@ impl ListenTracker {
         s.closed = Some(listen.play_request_id);
         s.last_track_done = (end == End::TrackDone).then(Instant::now);
 
-        let frames = Self::frames().saturating_sub(listen.frames_at_start);
-        let ms_played = (frames * 1000 / SAMPLE_RATE as u64).min(i32::MAX as u64) as u32;
-        if ms_played == 0 {
-            return;
+        let report = Self::report(&listen, end);
+        store::clear_checkpoint();
+        let Some(report) = report else { return };
+        if let Err(mpsc::error::SendError(Cmd::Report(report))) = self.tx.send(Cmd::Report(Box::new(report))) {
+            warn!("listening: reporter is gone, keeping the listen for later");
+            store::push_outbox(&report);
         }
-        let ended_at = SystemTime::now();
-        let report = Report {
-            uri: listen.uri,
-            context: listen.context,
-            file: listen.file,
-            reason_start: listen.reason_start,
-            reason_end: match end {
-                End::TrackDone => "trackdone",
-                End::EndPlay => "endplay",
-            },
-            started_at: listen
-                .started_at
-                .unwrap_or_else(|| ended_at - Duration::from_millis(ms_played as u64)),
-            ended_at,
-            ms_played,
-        };
-        let _ = self.tx.send(Cmd::Report(Box::new(report)));
     }
 }
 
@@ -314,26 +360,212 @@ fn usable_context(context: &str) -> Option<String> {
 async fn run_reporter(mut rx: mpsc::UnboundedReceiver<Cmd>) {
     let mut session: Option<Session> = None;
     let mut sender = EventSender::new();
-    while let Some(cmd) = rx.recv().await {
+    // undelivered listens (no network, no session, killed process) wait on disk
+    // and go out as soon as a session can carry them, oldest first
+    let mut retry = tokio::time::interval(Duration::from_secs(120));
+    loop {
+        let cmd = tokio::select! {
+            cmd = rx.recv() => match cmd {
+                Some(cmd) => Some(cmd),
+                None => return,
+            },
+            _ = retry.tick() => None,
+        };
         match cmd {
-            Cmd::Session(next) => session = Some(next),
-            Cmd::Report(report) => {
-                let Some(session) = session.as_ref() else {
-                    warn!("listening: no session to report {} through", report.uri.to_uri());
+            Some(Cmd::Session(next)) => session = Some(next),
+            Some(Cmd::Report(report)) => {
+                let Some(current) = session.as_ref() else {
+                    warn!("listening: no session yet, keeping {} for later", report.uri.to_uri());
+                    store::push_outbox(&report);
                     continue;
                 };
-                let sent = tokio::time::timeout(Duration::from_secs(60), sender.send(session, &report)).await;
-                match sent {
-                    Ok(Ok(())) => info!(
-                        "listening: submitted {} ({} ms) from {}",
-                        report.uri.to_uri(),
-                        report.ms_played,
-                        report.context.as_deref().unwrap_or("no context"),
-                    ),
-                    Ok(Err(e)) => warn!("listening: report for {} failed: {e}", report.uri.to_uri()),
-                    Err(_) => warn!("listening: report for {} timed out", report.uri.to_uri()),
+                if !deliver(&mut sender, current, &report).await {
+                    store::push_outbox(&report);
+                    continue;
                 }
             }
+            None => {}
+        }
+        if let Some(current) = session.as_ref() {
+            for report in store::take_outbox() {
+                if !deliver(&mut sender, current, &report).await {
+                    store::push_outbox(&report);
+                }
+            }
+        }
+    }
+}
+
+/// true once Spotify has the listen (or rejected it for good, so it never loops).
+async fn deliver(sender: &mut EventSender, session: &Session, report: &Report) -> bool {
+    let sent = tokio::time::timeout(Duration::from_secs(60), sender.send(session, report)).await;
+    match sent {
+        Ok(Ok(())) => {
+            info!(
+                "listening: submitted {} ({} ms) from {}",
+                report.uri.to_uri(),
+                report.ms_played,
+                report.context.as_deref().unwrap_or("no context"),
+            );
+            true
+        }
+        Ok(Err(e)) if e.starts_with("event rejected") => {
+            warn!("listening: report for {} rejected for good: {e}", report.uri.to_uri());
+            true
+        }
+        Ok(Err(e)) => {
+            warn!("listening: report for {} failed, will retry: {e}", report.uri.to_uri());
+            false
+        }
+        Err(_) => {
+            warn!("listening: report for {} timed out, will retry", report.uri.to_uri());
+            false
+        }
+    }
+}
+
+/// Listens that are not delivered yet, kept in the app's files dir.
+mod store {
+    use super::{Report, millis};
+    use librespot_core::{FileId, SpotifyUri};
+    use librespot_metadata::audio::AudioFileFormat;
+    use serde::{Deserialize, Serialize};
+    use std::io::Write;
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    const OUTBOX: &str = "listen_outbox.jsonl";
+    const CHECKPOINT: &str = "listen_current.json";
+    /// Spotify ignores very old listens anyway; never let the outbox grow forever.
+    const MAX_OUTBOX: usize = 2000;
+    static LOCK: Mutex<()> = Mutex::new(());
+
+    #[derive(Serialize, Deserialize)]
+    struct Stored {
+        uri: String,
+        context: Option<String>,
+        file: Option<(String, u8)>,
+        reason_start: String,
+        reason_end: String,
+        started_ms: i64,
+        ended_ms: i64,
+        ms_played: u32,
+    }
+
+    fn path(name: &str) -> Option<PathBuf> {
+        crate::FILES_DIR.get().map(|dir| dir.join(name))
+    }
+
+    fn format_code(format: AudioFileFormat) -> u8 {
+        use AudioFileFormat::*;
+        match format {
+            OGG_VORBIS_96 => 0,
+            OGG_VORBIS_160 => 1,
+            MP3_256 => 3,
+            MP3_320 => 4,
+            MP3_160 => 5,
+            MP3_96 => 6,
+            _ => 2,
+        }
+    }
+
+    fn reason(value: &str) -> &'static str {
+        match value {
+            "trackdone" => "trackdone",
+            "endplay" => "endplay",
+            _ => "playbtn",
+        }
+    }
+
+    fn time(ms: i64) -> SystemTime {
+        UNIX_EPOCH + Duration::from_millis(ms.max(0) as u64)
+    }
+
+    fn encode(report: &Report) -> Option<String> {
+        serde_json::to_string(&Stored {
+            uri: report.uri.to_uri(),
+            context: report.context.clone(),
+            file: report.file.map(|(id, f)| (super::hex_encode(&id.0), format_code(f))),
+            reason_start: report.reason_start.to_owned(),
+            reason_end: report.reason_end.to_owned(),
+            started_ms: millis(report.started_at),
+            ended_ms: millis(report.ended_at),
+            ms_played: report.ms_played,
+        })
+        .ok()
+    }
+
+    fn decode(line: &str) -> Option<Report> {
+        let s: Stored = serde_json::from_str(line).ok()?;
+        let file = s.file.and_then(|(hex, code)| {
+            let bytes: [u8; 20] = super::hex_decode(&hex)?.try_into().ok()?;
+            let format = AudioFileFormat::try_from(code as i32).ok()?;
+            Some((FileId(bytes), format))
+        });
+        Some(Report {
+            uri: SpotifyUri::from_uri(&s.uri).ok()?,
+            context: s.context,
+            file,
+            reason_start: reason(&s.reason_start),
+            reason_end: reason(&s.reason_end),
+            started_at: time(s.started_ms),
+            ended_at: time(s.ended_ms),
+            ms_played: s.ms_played,
+        })
+    }
+
+    pub fn push_outbox(report: &Report) {
+        let (Some(path), Some(line)) = (path(OUTBOX), encode(report)) else { return };
+        let _guard = LOCK.lock().unwrap();
+        let count = std::fs::read_to_string(&path).map(|s| s.lines().count()).unwrap_or(0);
+        if count >= MAX_OUTBOX {
+            warn!("listening: outbox full, dropping {}", report.uri.to_uri());
+            return;
+        }
+        let written = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .and_then(|mut f| writeln!(f, "{line}"));
+        if let Err(e) = written {
+            warn!("listening: cannot keep {} for later: {e}", report.uri.to_uri());
+        }
+    }
+
+    pub fn take_outbox() -> Vec<Report> {
+        let Some(path) = path(OUTBOX) else { return Vec::new() };
+        let _guard = LOCK.lock().unwrap();
+        let Ok(text) = std::fs::read_to_string(&path) else { return Vec::new() };
+        let _ = std::fs::remove_file(&path);
+        let reports: Vec<Report> = text.lines().filter_map(decode).collect();
+        if !reports.is_empty() {
+            info!("listening: retrying {} undelivered listens", reports.len());
+        }
+        reports
+    }
+
+    pub fn write_checkpoint(report: &Report) {
+        let (Some(path), Some(line)) = (path(CHECKPOINT), encode(report)) else { return };
+        let tmp = path.with_extension("tmp");
+        if std::fs::write(&tmp, line).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    }
+
+    pub fn clear_checkpoint() {
+        if let Some(path) = path(CHECKPOINT) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    pub fn recover_checkpoint() {
+        let Some(path) = path(CHECKPOINT) else { return };
+        let Ok(text) = std::fs::read_to_string(&path) else { return };
+        let _ = std::fs::remove_file(&path);
+        if let Some(report) = decode(&text) {
+            info!("listening: recovered {} ({} ms) from a killed session", report.uri.to_uri(), report.ms_played);
+            push_outbox(&report);
         }
     }
 }
