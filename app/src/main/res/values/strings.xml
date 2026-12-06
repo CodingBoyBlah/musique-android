@@ -393,6 +393,8 @@
     <string name="settings_bitrate_desc">Choose your preferred streaming quality</string>
     <string name="settings_normalize_desc">Every track will be the same loudness</string>
     <string name="settings_gapless_desc">Smooth playback without gaps</string>
+    <string name="settings_autoplay">Autoplay</string>
+    <string name="settings_autoplay_desc">Keep playing similar songs when your music ends. Applies after a restart</string>
     <string name="settings_crossfade_desc">Length of fading and overlap in between tracks</string>
     <string name="settings_restart_spirc_desc">Required to apply playback related settings. Full app restart is advised</string>
     <string name="settings_resurrect_desc">Allow resurrection from notification</string>
