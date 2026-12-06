@@ -95,6 +95,7 @@ fun TrackInfoBottomSheet(
     onCopyUri: (() -> Unit)? = null,
     onScrollToLiked: (() -> Unit)? = null,
     onAddToWidget: (() -> Unit)? = null,
+    onRemoveFromPlaylist: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -190,6 +191,18 @@ fun TrackInfoBottomSheet(
                         onDismiss()
                     }
                 )
+                if (onRemoveFromPlaylist != null) {
+                    SheetDivider()
+                    SheetActionRow(
+                        label = stringResource(R.string.playlist_remove_from_this),
+                        icon = Icons.Rounded.RemoveCircleOutline,
+                        destructive = true,
+                        onClick = {
+                            onRemoveFromPlaylist()
+                            onDismiss()
+                        }
+                    )
+                }
                 SheetDivider()
                 SheetActionRow(
                     label = stringResource(

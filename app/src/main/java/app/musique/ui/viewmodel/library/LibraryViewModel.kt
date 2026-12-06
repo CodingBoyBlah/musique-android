@@ -84,6 +84,20 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch {
             metadata.syncLikedPlaylists()
         }
+        // Created, followed and deleted playlists show up (or go) at once, new ones on top.
+        viewModelScope.launch {
+            app.musique.data.repository.PlaylistLibraryChanges.changes.collect { change ->
+                val uri = change.uri
+                val updated = when (change) {
+                    is app.musique.data.repository.PlaylistLibraryChanges.Added ->
+                        listOf(uri) + playlistUris.value.filterNot { it.substringAfterLast(":") == uri.substringAfterLast(":") }
+                    is app.musique.data.repository.PlaylistLibraryChanges.Removed ->
+                        playlistUris.value.filterNot { it.substringAfterLast(":") == uri.substringAfterLast(":") }
+                }
+                playlistUris.value = updated
+                settingsRepository.saveCachedUris(updated)
+            }
+        }
     }
 
     private val _headerArtwork = mutableStateOf<String?>(null)

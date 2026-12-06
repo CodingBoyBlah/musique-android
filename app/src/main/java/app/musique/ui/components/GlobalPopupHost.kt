@@ -124,7 +124,8 @@ fun GlobalPopupHost(
                         scope.launch {
                             GlobalPopupController.show(PopupSpec.AddToWidgetInfo(popup.track))
                         }
-                    }
+                    },
+                    onRemoveFromPlaylist = popup.onRemoveFromPlaylist,
                 )
             }
 
@@ -227,7 +228,10 @@ fun GlobalPopupHost(
                     onDismiss = {
                         GlobalPopupController.dismiss(popup.id)
                     },
-                    onCreated = { },
+                    onCreated = { id ->
+                        if (popup.openAfterCreate) backStack.add(Route.PlaylistScreen("spotify:playlist:$id"))
+                    },
+                    trackUris = popup.trackUris,
                 )
             }
 

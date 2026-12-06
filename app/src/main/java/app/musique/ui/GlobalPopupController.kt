@@ -43,6 +43,8 @@ sealed class PopupSpec(
         val action: (() -> Unit)? = null,
         val likedTrackIndex: Int? = null,
         val isLiked: Boolean = false,
+        /** Set when opened from a playlist you can edit: shows "Remove from this playlist". */
+        val onRemoveFromPlaylist: (() -> Unit)? = null,
         override val id: String = UUID.randomUUID().toString(),
     ) : PopupSpec(id)
 
@@ -85,6 +87,10 @@ sealed class PopupSpec(
     ) : PopupSpec(id)
 
     data class CreatePlaylist(
+        /** Songs to put in the new playlist ("New playlist" from the add-to-playlist sheet). */
+        val trackUris: List<String> = emptyList(),
+        /** Open the new playlist once created, as Spotify does from Your Library. */
+        val openAfterCreate: Boolean = true,
         override val id: String = UUID.randomUUID().toString(),
     ) : PopupSpec(id)
 

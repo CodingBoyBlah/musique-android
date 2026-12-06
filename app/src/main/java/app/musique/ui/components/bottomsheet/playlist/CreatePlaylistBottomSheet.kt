@@ -62,13 +62,17 @@ fun CreatePlaylistBottomSheet(
     initialDescription: String = "",
     initialPublic: Boolean = true,
     initialCollaborative: Boolean = false,
+    /** Songs the new playlist starts with ("New playlist" from the add-to-playlist sheet). */
+    trackUris: List<String> = emptyList(),
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     val coroutineScope = rememberCoroutineScope()
     val isEditMode = playlistId != null
 
-    var name by remember(playlistId) { mutableStateOf(initialName) }
+    var name by remember(playlistId) {
+        mutableStateOf(initialName.ifEmpty { if (playlistId == null) context.getString(R.string.playlist_default_name) else "" })
+    }
     var description by remember(playlistId) { mutableStateOf(initialDescription) }
     var isPublic by remember(playlistId) { mutableStateOf(initialPublic) }
     var isCollaborative by remember(playlistId) { mutableStateOf(initialCollaborative) }
@@ -79,9 +83,16 @@ fun CreatePlaylistBottomSheet(
             isSaving = false
             result.fold(
                 onSuccess = { id ->
-                    if (isEditMode) {
-                        InAppNotificationController.show(context.getString(R.string.toast_playlist_updated), durationMillis = 2000L)
-                    }
+                    InAppNotificationController.show(
+                        context.getString(
+                            when {
+                                isEditMode -> R.string.toast_playlist_updated
+                                trackUris.isNotEmpty() -> R.string.playlist_created_with_songs
+                                else -> R.string.playlist_created
+                            }
+                        ),
+                        durationMillis = 2000L,
+                    )
                     onDismiss()
                     onCreated(id)
                 },
@@ -177,6 +188,7 @@ fun CreatePlaylistBottomSheet(
                             description = description.trim().ifEmpty { "" },
                             isPublic = isPublic,
                             isCollaborative = isCollaborative,
+                            trackUris = trackUris,
                         )
                     }
                 },
