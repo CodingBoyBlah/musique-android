@@ -28,7 +28,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Album
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -90,7 +89,6 @@ fun TrackInfoBottomSheet(
     onPlayNext: (() -> Unit)? = null,
     onAddToPlaylist: (() -> Unit)? = null,
     onToggleLike: (() -> Unit)? = null,
-    onUseAsRecommendationSeed: (() -> Unit)? = null,
     onStartRadio: (() -> Unit)? = null,
     onOpenRadio: (() -> Unit)? = null,
     onShare: (() -> Unit)? = null,
@@ -281,15 +279,6 @@ fun TrackInfoBottomSheet(
                     icon = Icons.Rounded.Podcasts,
                     onClick = {
                         onOpenRadio?.invoke()
-                        onDismiss()
-                    }
-                )
-                SheetDivider()
-                SheetActionRow(
-                    label = stringResource(R.string.menu_recommendation_seed),
-                    icon = Icons.Rounded.AutoAwesome,
-                    onClick = {
-                        onUseAsRecommendationSeed?.invoke()
                         onDismiss()
                     }
                 )

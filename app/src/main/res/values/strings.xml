@@ -238,9 +238,8 @@
     <string name="menu_save_to_playlist">Save to a playlist</string>
     <string name="menu_start_radio">Start Radio</string>
     <string name="menu_play_similar">Play similar tracks</string>
-    <string name="menu_recommendation_seed">Use as Recommendation Seed</string>
     <string name="menu_discover_tracks">Discover tracks using this song</string>
-    <string name="menu_open_radio">Open Radio</string>
+    <string name="menu_open_radio">Go to song radio</string>
     <string name="menu_view_radio_playlist">View radio playlist</string>
     <string name="menu_open_playlist">Open Playlist</string>
     <string name="menu_browse_tracks">Browse tracks</string>
@@ -460,6 +459,7 @@
     <string name="toast_added_to_queue">Added to queue</string>
     <string name="toast_inserted_to_queue">Inserted to queue</string>
     <string name="toast_radio_started">Radio started</string>
+    <string name="toast_radio_unavailable">Spotify has no song radio for this track</string>
     <string name="bitrate_very_high">Very high</string>
     <string name="bitrate_high">High</string>
     <string name="bitrate_normal">Normal</string>

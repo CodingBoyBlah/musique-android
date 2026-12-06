@@ -23,7 +23,6 @@ import app.musique.R
 import app.musique.core.model.OutifyUri
 import app.musique.core.model.Track
 import app.musique.core.model.toOutifyUri
-import app.musique.reccobeats.PendingRecommendation
 import app.musique.ui.GlobalPopupController
 import app.musique.ui.PopupSpec
 import app.musique.ui.components.bottomsheet.account.AuthResultBottomSheet
@@ -37,7 +36,6 @@ import app.musique.ui.components.bottomsheet.playback.PlaybackDevicesBottomSheet
 import app.musique.ui.components.bottomsheet.playlist.AddToPlaylistBottomSheet
 import app.musique.ui.components.bottomsheet.playlist.CreatePlaylistBottomSheet
 import app.musique.ui.components.bottomsheet.playlist.PlaylistInfoBottomSheet
-import app.musique.ui.components.bottomsheet.recommendation.RecommendationConfigBottomSheet
 import app.musique.ui.components.bottomsheet.track.TrackInfoBottomSheet
 import app.musique.ui.components.bottomsheet.widget.AddToWidgetBottomSheet
 import app.musique.ui.components.navigation.Route
@@ -107,11 +105,6 @@ fun GlobalPopupHost(
                     onAddToPlaylist = { addToPlaylist(popup.track) },
                     onToggleLike = { toggleLike(popup.track.toOutifyUri()) },
                     onStartRadio = { startRadio(popup.track) },
-                    onUseAsRecommendationSeed = {
-                        scope.launch {
-                            GlobalPopupController.show(PopupSpec.TrackRecommendation(listOf(popup.track)))
-                        }
-                    },
                     onOpenRadio = {
                         openRadio(popup.track)
                         popup.action?.invoke()
@@ -152,19 +145,6 @@ fun GlobalPopupHost(
                     onSeekToTimestamp = { timestamp ->
                         lyricsViewModel.seekTo(timestamp)
                     },
-                )
-            }
-
-            is PopupSpec.TrackRecommendation -> {
-                RecommendationConfigBottomSheet(
-                    seeds = popup.seed,
-                    onSubmit = { config ->
-                        PendingRecommendation.config = config
-                        PendingRecommendation.seedIds = popup.seed.map { it.id }
-                        GlobalPopupController.dismiss(popup.id)
-                        backStack.add(Route.RecommendationsScreen)
-                    },
-                    onDismiss = { GlobalPopupController.dismiss(popup.id) },
                 )
             }
 

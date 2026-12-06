@@ -143,7 +143,25 @@ class MainViewModel @Inject constructor(
         )
     }
 
-    fun getRadioUri(track: Track): String? {
+    /** Spotify's song radio playlist for [track]; the blocking lookup stays off the main thread. */
+    fun openRadio(track: Track, onReady: (String) -> Unit) {
+        viewModelScope.launch {
+            val uri = withContext(Dispatchers.IO) {
+                runCatching { getRadioUri(track) }.getOrNull()
+            }
+            if (uri != null) onReady(uri)
+            else {
+                val message = getApplication<Application>().getString(R.string.toast_radio_unavailable)
+                InAppNotificationController.show(
+                    message,
+                    { Icon(Icons.Default.Radio, contentDescription = message) },
+                    1500L
+                )
+            }
+        }
+    }
+
+    private fun getRadioUri(track: Track): String? {
         val jsonResult = spClient.getRadioForTrack(track.uri) ?: return null
         val result: RadioResult = json.decodeFromString(jsonResult)
 

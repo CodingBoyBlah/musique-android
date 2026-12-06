@@ -25,8 +25,6 @@ import app.musique.data.repository.CollectionSessionState
 import app.musique.data.repository.SearchRepository
 import app.musique.data.repository.SettingsRepository
 import app.musique.playback.PlaybackStateHolder
-import app.musique.reccobeats.RecommendationConfig
-import app.musique.reccobeats.Recommendations
 import app.musique.ui.model.search.SearchHistoryItem
 import app.musique.ui.model.search.SearchResultType
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -66,7 +64,6 @@ class SearchViewModel @Inject constructor(
     private val repository: SearchRepository,
     private val playbackStateHolder: PlaybackStateHolder,
     private val settingsRepository: SettingsRepository,
-    private val recommendations: Recommendations,
     private val likedDao: LikedDao,
     private val json: Json,
     private val userProfile: UserProfile,
@@ -415,22 +412,6 @@ class SearchViewModel @Inject constructor(
 
     fun onQueryChange(query: String) {
         queryFlow.value = query
-    }
-
-    fun fetchRecommendations(seedIds: List<String>, config: RecommendationConfig) {
-        viewModelScope.launch {
-            _isLoading.value = true
-            val trackIds = recommendations.fetchRecommendations(50, seedIds.toTypedArray(), config)
-            if (trackIds.isEmpty()) {
-                _isLoading.value = false
-                return@launch
-            }
-            val uris = trackIds.map { "spotify:track:$it" }
-            val tracks = withContext(Dispatchers.IO) {
-                metadata.getTrackMetadata(uris)
-            }
-            loadTrackResults(tracks)
-        }
     }
 
     fun loadTrackResults(tracks: List<Track>) {

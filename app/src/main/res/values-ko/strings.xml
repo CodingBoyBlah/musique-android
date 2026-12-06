@@ -189,7 +189,6 @@
     <string name="menu_save_to_playlist">플레이리스트에 저장하기</string>
     <string name="menu_start_radio">라디오 시작하기</string>
     <string name="menu_play_similar">유사한 곡 재생하기</string>
-    <string name="menu_recommendation_seed">추천 시드로 사용하기</string>
     <string name="menu_discover_tracks">이 곡으로 새로운 곡 발견하기</string>
     <string name="menu_open_radio">라디오 열기</string>
     <string name="menu_view_radio_playlist">라디오 플레이리스트 보기</string>

@@ -27,7 +27,6 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.scene.Scene
 import androidx.navigation3.ui.NavDisplay
-import app.musique.reccobeats.PendingRecommendation
 import app.musique.ui.GlobalPopupController
 import app.musique.ui.PopupSpec
 import app.musique.ui.theme.MusiqueMotion
@@ -142,21 +141,6 @@ fun SharedTransitionScope.NavigationRoot(
             entry<Route.SearchScreen>(metadata = navRank(2)) {
                 val viewModel = hiltViewModel<SearchViewModel>()
                 SearchScreen(backStack, viewModel)
-            }
-
-            entry<Route.RecommendationsScreen> {
-                val viewModel = hiltViewModel<SearchViewModel>()
-                LaunchedEffect(Unit) {
-                    val pending = PendingRecommendation
-                    val seedIds = pending.seedIds
-                    val config = pending.config
-                    if (seedIds != null && config != null) {
-                        viewModel.fetchRecommendations(seedIds, config)
-                    }
-                    pending.seedIds = null
-                    pending.config = null
-                }
-                SearchScreen(backStack, viewModel, showSearchUi = false)
             }
 
             entry<Route.TrackScreen>(metadata = EntryScopedViewModels + navRank(4)) {

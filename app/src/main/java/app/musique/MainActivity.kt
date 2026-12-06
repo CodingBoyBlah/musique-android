@@ -288,7 +288,7 @@ class MainActivity : ComponentActivity() {
         val selectedId = when (currentRoute) {
             Route.HomeScreen -> "home"
             Route.LibraryScreen, is Route.LikedScreen -> "library"
-            Route.SearchScreen, Route.RecommendationsScreen -> "search"
+            Route.SearchScreen -> "search"
             is Route.ArtistScreen -> "detail_artist"
             is Route.AlbumScreen, is Route.TrackScreen -> "detail_album"
             is Route.PlaylistScreen -> "detail_playlist"
@@ -503,10 +503,9 @@ class MainActivity : ComponentActivity() {
                                             playNext = { viewModel.playNext(it.toUriString()) },
                                             startRadio = { viewModel.startRadio(it) },
                                             openRadio = {
-                                                val uri =
-                                                    viewModel.getRadioUri(it)
-                                                        ?: return@GlobalPopupHost
-                                                backStack.add(Route.PlaylistScreen(uri))
+                                                viewModel.openRadio(it) { uri ->
+                                                    backStack.add(Route.PlaylistScreen(uri))
+                                                }
                                             },
                                             addToPlaylist = { viewModel.addToPlaylist(it) },
                                             toggleLike = { viewModel.favorite(it.toUriString()) },
