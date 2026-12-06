@@ -625,37 +625,44 @@ private fun LazyListScope.allResults(
         }
     }
 
-    val order = results.chips.mapNotNull { if (it == "EPISODES") null else SearchFilter.fromChip(it) }.distinct()
+    val order = results.chips.mapNotNull { if (it == "EPISODES") SearchFilter.PODCASTS else SearchFilter.fromChip(it) }
+        .distinct()
         .ifEmpty { SearchFilter.entries }
     order.forEach { filter ->
         val items = results.section(filter).items.filter { it.uri !in shown }
-        if (items.isEmpty()) return@forEach
-        item(key = "all_header_${filter.name}") {
-            SearchSectionHeader(
-                text = filterLabel(filter).let { if (filter == SearchFilter.PODCASTS) stringResource(R.string.search_section_podcasts) else it },
-                trailing = { SearchHeaderAction(text = stringResource(R.string.search_see_all), onClick = { onSeeAll(filter) }) },
-            )
-        }
-        when (filter) {
-            SearchFilter.SONGS -> itemsIndexed(items.take(ALL_ROWS), key = { _, item -> "all_song_${item.uri}" }) { _, item -> resultRow(item) }
-            SearchFilter.GENRES -> browseCategoryGrid(
-                tiles = items.take(ALL_ROWS).map { browseTileItem(it.title, it.imageUrl, it.color, it.uri) },
-                keyPrefix = "all_genres",
-            ) { tile -> items.firstOrNull { it.uri == tile.uri }?.let(onGenre) }
-            else -> item(key = "all_row_${filter.name}") {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = MusiqueDimens.screenPadding),
-                    horizontalArrangement = Arrangement.spacedBy(MusiqueDimens.cardSpacing),
-                ) {
-                    itemsIndexed(items, key = { i, item -> "${i}_${item.uri}" }) { _, item -> card(item) }
+        if (items.isNotEmpty()) {
+            item(key = "all_header_${filter.name}") {
+                SearchSectionHeader(
+                    text = if (filter == SearchFilter.PODCASTS) stringResource(R.string.search_section_podcasts) else filterLabel(filter),
+                    trailing = { SearchHeaderAction(text = stringResource(R.string.search_see_all), onClick = { onSeeAll(filter) }) },
+                )
+            }
+            when (filter) {
+                SearchFilter.SONGS -> itemsIndexed(items.take(ALL_ROWS), key = { _, item -> "all_song_${item.uri}" }) { _, item -> resultRow(item) }
+                SearchFilter.GENRES -> browseCategoryGrid(
+                    tiles = items.take(ALL_ROWS).map { browseTileItem(it.title, it.imageUrl, it.color, it.uri) },
+                    keyPrefix = "all_genres",
+                ) { tile -> items.firstOrNull { it.uri == tile.uri }?.let(onGenre) }
+                else -> item(key = "all_row_${filter.name}") {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = MusiqueDimens.screenPadding),
+                        horizontalArrangement = Arrangement.spacedBy(MusiqueDimens.cardSpacing),
+                    ) {
+                        itemsIndexed(items, key = { i, item -> "${i}_${item.uri}" }) { _, item -> card(item) }
+                    }
                 }
             }
         }
-        // Spotify keeps episodes with podcasts: list a few under the shows.
+        // Spotify keeps episodes with podcasts: a few rows under the shows.
         if (filter == SearchFilter.PODCASTS) {
             val episodes = results.episodes.items.filter { it.uri !in shown }.take(ALL_ROWS - 1)
             if (episodes.isNotEmpty()) {
-                item(key = "all_episodes_header") { SearchSectionHeader(text = stringResource(R.string.search_section_episodes)) }
+                item(key = "all_episodes_header") {
+                    SearchSectionHeader(
+                        text = stringResource(R.string.search_section_episodes),
+                        trailing = { SearchHeaderAction(text = stringResource(R.string.search_see_all), onClick = { onSeeAll(filter) }) },
+                    )
+                }
                 itemsIndexed(episodes, key = { _, item -> "all_episode_${item.uri}" }) { _, item -> resultRow(item) }
             }
         }

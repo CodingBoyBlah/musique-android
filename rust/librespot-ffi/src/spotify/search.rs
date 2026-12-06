@@ -688,12 +688,16 @@ pub(crate) fn entity(wrapper: &Value) -> Option<SearchItem> {
         "Genre" => "genre",
         _ => return None,
     };
-    let uri = normalize_uri(
-        entity
-            .get("uri")
-            .or_else(|| wrapper.get("uri"))
-            .and_then(Value::as_str)?,
-    );
+    let raw_uri = entity
+        .get("uri")
+        .or_else(|| wrapper.get("uri"))
+        .and_then(Value::as_str)?;
+    // Search sometimes gives a genre as its bare page id (the web player adds the prefix too).
+    let uri = if kind == "genre" && !raw_uri.starts_with("spotify:") {
+        format!("spotify:page:{raw_uri}")
+    } else {
+        normalize_uri(raw_uri)
+    };
     let parts: Vec<&str> = uri.split(':').collect();
     let valid = match (kind, parts.as_slice()) {
         ("user", ["spotify", "user", name]) => !name.is_empty(),
