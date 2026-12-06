@@ -1,5 +1,10 @@
 package app.musique.core.spirc
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.util.Log
 import app.musique.core.Session
 import app.musique.core.SessionCallback
@@ -12,6 +17,8 @@ import app.musique.playback.model.getSpeed
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,6 +28,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
+import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.time.Duration.Companion.milliseconds
@@ -41,6 +49,7 @@ class SpircController @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val jam: JamClient,
     private val collectionSync: CollectionSyncCoordinator,
+    @ApplicationContext private val context: Context,
 ) {
     private val _state = MutableStateFlow(SpircState.Stopped)
 
@@ -54,8 +63,47 @@ class SpircController @Inject constructor(
 
     private var bufferCallbacksRegistered = false
     private var transferPreferencesJob: Job? = null
+    private var recoveryJob: Job? = null
+
+    /**
+     * A rebuild that gave up (no network, Spotify unreachable) used to leave playback dead until
+     * the app was restarted. Keep retrying with backoff, and right away when a network comes
+     * back; the native side resumes what was playing.
+     */
+    private fun startRecovery() {
+        if (recoveryJob != null) return
+        recoveryJob = spirc.scope.launch {
+            var attempt = 0
+            state.collectLatest { current ->
+                if (current == SpircState.Ready) attempt = 0
+                if (current != SpircState.Failed) return@collectLatest
+                val wait = (5_000L shl attempt.coerceAtMost(4)).coerceAtMost(60_000L)
+                attempt++
+                Log.w(TAG, "runtime failed, retrying in ${wait / 1000} s")
+                delay(wait)
+                restart("auto recovery")
+            }
+        }
+        val connectivity = context.getSystemService(ConnectivityManager::class.java) ?: return
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        try {
+            connectivity.registerNetworkCallback(request, object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    if (_state.value == SpircState.Failed) {
+                        Log.i(TAG, "network is back, rebuilding the failed runtime")
+                        restart("network available")
+                    }
+                }
+            })
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "Cannot watch the network for recovery", error)
+        }
+    }
 
     fun start() {
+        startRecovery()
         if (transferPreferencesJob == null) {
             transferPreferencesJob = spirc.scope.launch {
                 settingsRepository.playbackSettings

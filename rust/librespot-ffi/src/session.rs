@@ -20,7 +20,14 @@ static LAST_ATTEMPTS_USED: AtomicU32 = AtomicU32::new(0);
 static USERNAME: OnceCell<Mutex<Option<String>>> = OnceCell::new();
 
 /// How often a rebuild is attempted before giving up.
-const MAX_REBUILD_ATTEMPTS: u32 = 3;
+const MAX_REBUILD_ATTEMPTS: u32 = 5;
+
+/// What was playing when a rebuild gave up (no network, Spotify down). The app keeps retrying,
+/// and the rebuild that finally works picks the song back up, instead of every later attempt
+/// seeing a stopped player and leaving the music off for good.
+static INTERRUPTED: std::sync::Mutex<Option<(bool, bool, std::time::Instant)>> = std::sync::Mutex::new(None);
+/// Past this, coming back online does not start music on its own.
+const RESUME_WINDOW: Duration = Duration::from_secs(15 * 60);
 
 pub fn init_session_container() {
     SESSION.get_or_init(|| RwLock::new(None));
@@ -87,6 +94,11 @@ pub async fn initialize_session() -> Result<(), librespot_core::Error> {
     // device: transfers to the old id came back 410 Gone and other clients
     // (Musique desktop included) kept pointing at a device that had vanished.
     session_config.device_id = stable_device_id(&os_files_dir, &session_config.device_id);
+    // Keep playing similar songs when an album or playlist runs out, like the Spotify app's
+    // Autoplay. librespot otherwise reads it from an account attribute that is often missing,
+    // and playback just stopped at the end of every context. The app's setting writes the
+    // opt-out file.
+    session_config.autoplay = Some(!os_files_dir.join("autoplay_off").exists());
     let session = Session::with_handle(session_config, Some(cache), handle);
 
     crate::collection::start(&session).await;
@@ -183,8 +195,14 @@ pub async fn rebuild_all(reason: &str) -> Result<(), String> {
 
     // Teardown emits Stopped; preserve whether this was an interruption, while
     // the independent pause intent can still veto restoration during the rebuild.
-    let was_playing = crate::spirc::is_playing();
-    let was_active = crate::spirc::is_local_active();
+    let mut was_playing = crate::spirc::is_playing();
+    let mut was_active = crate::spirc::is_local_active();
+    if let Some((playing, active, at)) = INTERRUPTED.lock().unwrap().take() {
+        if at.elapsed() < RESUME_WINDOW {
+            was_playing |= playing;
+            was_active |= active;
+        }
+    }
 
     crate::spirc::set_state(crate::spirc::SpircState::Rebuilding);
     notify_callback("onRestarting");
@@ -238,6 +256,7 @@ pub async fn rebuild_all(reason: &str) -> Result<(), String> {
     if let Some(tracker) = crate::listening::tracker() {
         tracker.end_handover();
     }
+    *INTERRUPTED.lock().unwrap() = Some((was_playing, was_active, std::time::Instant::now()));
     crate::spirc::set_state(crate::spirc::SpircState::Failed);
     error!("rebuild failed after {MAX_REBUILD_ATTEMPTS} attempts: {last_error}");
     notify_callback_with_arg("onFailed", &last_error);
