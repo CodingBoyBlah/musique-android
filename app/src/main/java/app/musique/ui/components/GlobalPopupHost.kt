@@ -129,6 +129,12 @@ fun GlobalPopupHost(
                     onSleepTimer = if (popup.nowPlaying) {
                         { GlobalPopupController.show(PopupSpec.SleepTimer()) }
                     } else null,
+                    onViewCredits = if (popup.track.uri.startsWith("spotify:track:")) {
+                        {
+                            backStack.add(Route.TrackCreditsScreen(popup.track.uri))
+                            popup.action?.invoke()
+                        }
+                    } else null,
                 )
             }
 

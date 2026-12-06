@@ -98,6 +98,7 @@ fun TrackInfoBottomSheet(
     onAddToWidget: (() -> Unit)? = null,
     onRemoveFromPlaylist: (() -> Unit)? = null,
     onSleepTimer: (() -> Unit)? = null,
+    onViewCredits: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -265,6 +266,17 @@ fun TrackInfoBottomSheet(
                         onDismiss()
                     }
                 )
+                if (onViewCredits != null) {
+                    SheetDivider()
+                    SheetActionRow(
+                        label = stringResource(R.string.track_view_credits),
+                        icon = Icons.Rounded.Info,
+                        onClick = {
+                            onViewCredits()
+                            onDismiss()
+                        }
+                    )
+                }
                 if (likedTrackIndex != null && likedTrackIndex >= 0) {
                     SheetDivider()
                     SheetActionRow(
