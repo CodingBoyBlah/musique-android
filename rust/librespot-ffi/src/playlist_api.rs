@@ -350,10 +350,45 @@ pub async fn create(
     let raw = post(session, &expected, "/playlist/v2/playlist", &ops).await?;
     let reply = CreateListReply::parse_from_bytes(&raw)?;
     let uri = playlist_uri(reply.uri())?;
-    set_saved(session, &[uri.clone()], true).await?;
+    save_at_top(session, &expected, &uri).await?;
     let id = uri.trim_start_matches("spotify:playlist:").to_owned();
     visibility(session, &expected, &id, public).await?;
     Ok(id)
+}
+
+/// New and newly followed playlists go to the top of the library, as in Spotify's own apps.
+async fn save_at_top(
+    session: &Session,
+    expected: &CollectionSession,
+    uri: &str,
+) -> Result<(), Error> {
+    let path = rootlist_path(expected);
+    let content = snapshot(session, expected, &path).await?;
+    let present = content
+        .contents
+        .items
+        .iter()
+        .any(|item| playlist_uri(item.uri()).ok().as_deref() == Some(uri));
+    if present {
+        return Ok(());
+    }
+    let mut op = add(&[uri.to_owned()]);
+    let insert = op.add.mut_or_insert_default();
+    insert.set_add_last(false);
+    insert.set_add_first(true);
+    edit(session, expected, &path, &content, vec![op]).await
+}
+
+/// Follow (save to library) or unfollow one playlist. Deleting your own playlist is the same
+/// unfollow: Spotify keeps the list but it leaves your library and profile.
+pub async fn follow(session: &Session, id: &str, saved: bool) -> Result<(), Error> {
+    let uri = format!("spotify:playlist:{}", playlist_id(id)?);
+    if saved {
+        let expected = collection_session::identity(session)?;
+        save_at_top(session, &expected, &uri).await
+    } else {
+        set_saved(session, &[uri], false).await
+    }
 }
 
 pub async fn modify(

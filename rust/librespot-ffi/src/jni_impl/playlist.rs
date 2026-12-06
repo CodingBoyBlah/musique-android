@@ -180,9 +180,8 @@ pub extern "system" fn set_in_library(
 ) {
     let result = (|| {
         let id = string(&mut env, &id)?;
-        let uri = format!("spotify:playlist:{}", playlist_api::playlist_id(&id)?);
         let session = session()?;
-        block(playlist_api::set_saved(&session, &[uri], saved != 0))
+        block(playlist_api::follow(&session, &id, saved != 0))
     })();
     unit(&mut env, result);
 }
