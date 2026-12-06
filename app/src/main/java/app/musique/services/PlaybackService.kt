@@ -335,7 +335,10 @@ class PlaybackService : MediaLibraryService(),
     }
 
     private fun toggleShuffle() {
-        if (!playbackStateHolder.localPlaybackAllowed) return
+        if (!playbackStateHolder.localPlaybackAllowed) {
+            spirc.shuffle(!playbackStateHolder.state.value.shuffleEnabled)
+            return
+        }
         scope.launch {
             // Read after the preceding toggle was saved, so rapid taps alternate
             // instead of both applying the same stale notification snapshot.

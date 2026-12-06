@@ -144,7 +144,10 @@ class QueueViewModel @Inject constructor(
 
     fun toggleShuffle() {
         viewModelScope.launch {
-            if (!playbackStateHolder.localPlaybackAllowed) return@launch
+            if (!playbackStateHolder.localPlaybackAllowed) {
+                spirc.shuffle(!playbackStateHolder.state.value.shuffleEnabled)
+                return@launch
+            }
             val newValue = !isShuffling.value
             settingsRepository.setShuffle(newValue)
             spirc.shuffle(newValue)
@@ -154,7 +157,11 @@ class QueueViewModel @Inject constructor(
 
     fun toggleRepeat() {
         viewModelScope.launch {
-            if (!playbackStateHolder.localPlaybackAllowed) return@launch
+            if (!playbackStateHolder.localPlaybackAllowed) {
+                val next = playbackStateHolder.state.value.repeatMode.next()
+                spirc.repeat(next.repeat, next.repeatTrack)
+                return@launch
+            }
             val current = settingsRepository.repeatMode.first()
             val next = current.next()
             settingsRepository.setRepeat(next.repeat)

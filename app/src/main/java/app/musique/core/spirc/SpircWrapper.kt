@@ -101,9 +101,9 @@ class SpircWrapper @Inject constructor(
     }
 
     /** null selects the local branch; false rejects unknown/restricted ownership. */
-    private fun routeRemote(action: String, value: Long? = null): Boolean? {
+    private fun routeRemote(action: String, value: Long? = null, uri: String? = null): Boolean? {
         val snapshot = connectPlayback.snapshot.value
-        return when (val route = playbackRoute(playbackStateHolder.localPlaybackAllowed, snapshot, action, value)) {
+        return when (val route = playbackRoute(playbackStateHolder.localPlaybackAllowed, snapshot, action, value, uri)) {
             PlaybackRoute.Local -> null
             PlaybackRoute.Unavailable -> {
                 Log.w("PlaybackTrace", "remote $action refused: allowed=${snapshot?.allowed} device=${snapshot?.deviceName}")
@@ -312,7 +312,8 @@ class SpircWrapper @Inject constructor(
      * @return <code>true</code> if success
      */
     override fun shuffle(enabled: Boolean): Boolean {
-        if (!playbackStateHolder.localPlaybackAllowed) return false
+        // Another device plays: toggle its shuffle over Connect, like the Spotify app does.
+        if (!playbackStateHolder.localPlaybackAllowed) return routeRemote("set_shuffling_context", if (enabled) 1 else 0) == true
         scope.launch {
             savedQueueRepository.setActiveQueueId(null)
             settingsRepository.setShuffle(enabled)
@@ -329,7 +330,15 @@ class SpircWrapper @Inject constructor(
      * @return <code>true</code> if success
      */
     override fun repeat(repeat: Boolean, repeatTrack: Boolean): Boolean {
-        if (!playbackStateHolder.localPlaybackAllowed) return false
+        if (!playbackStateHolder.localPlaybackAllowed) {
+            val snapshot = connectPlayback.snapshot.value ?: return false
+            // Spotify cycles off -> context -> track; send only the options that change.
+            var sent = true
+            if (snapshot.repeatTrack != repeatTrack && !repeatTrack) sent = routeRemote("set_repeating_track", 0) == true
+            if (snapshot.repeatContext != repeat) sent = routeRemote("set_repeating_context", if (repeat) 1 else 0) == true && sent
+            if (snapshot.repeatTrack != repeatTrack && repeatTrack) sent = routeRemote("set_repeating_track", 1) == true && sent
+            return sent
+        }
         scope.launch {
             settingsRepository.setRepeatMode(repeat, repeatTrack)
         }
@@ -370,7 +379,9 @@ class SpircWrapper @Inject constructor(
      * @return `true` if loaded successfully
      */
     override fun addToQueue(spotifyUri: String?): Boolean {
-        if (!playbackStateHolder.localPlaybackAllowed) return false
+        if (!playbackStateHolder.localPlaybackAllowed) {
+            return spotifyUri != null && routeRemote("add_to_queue", uri = spotifyUri) == true
+        }
         if (!requireReady("addToQueue")) return false
 
         // TODO: cache in kotlin, so we can have faster UX

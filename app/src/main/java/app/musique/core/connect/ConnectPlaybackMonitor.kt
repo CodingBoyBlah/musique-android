@@ -120,7 +120,7 @@ class ConnectPlaybackMonitor @Inject constructor(
         val current = snapshot.value ?: return false
         val validCommand = if (command.action == "play") {
             command.play != null && playbackLoadRoute(current, command.play) is PlaybackRoute.Remote
-        } else remoteCommand(current, command.action, command.value) != null
+        } else remoteCommand(current, command.action, command.value, command.uri) != null
         if (current.target != command.target || !current.isRemote
             || sessions.current.value?.session != command.target.session
             || !validCommand) return false

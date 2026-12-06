@@ -51,7 +51,12 @@ data class ConnectCommand(
     val action: String,
     val value: Long? = null,
     val play: ConnectPlay? = null,
+    /** Track or episode for `add_to_queue`. */
+    val uri: String? = null,
 )
+
+/** Remote option toggles; their value is 0 or 1. */
+val ConnectToggleActions = setOf("set_shuffling_context", "set_repeating_context", "set_repeating_track")
 
 sealed interface PlaybackRoute {
     data object Local : PlaybackRoute
@@ -59,19 +64,27 @@ sealed interface PlaybackRoute {
     data class Remote(val command: ConnectCommand) : PlaybackRoute
 }
 
-fun playbackRoute(localAllowed: Boolean, snapshot: ConnectPlayback?, action: String, value: Long? = null): PlaybackRoute {
+fun playbackRoute(
+    localAllowed: Boolean,
+    snapshot: ConnectPlayback?,
+    action: String,
+    value: Long? = null,
+    uri: String? = null,
+): PlaybackRoute {
     if (localAllowed && snapshot?.isLocal == true) return PlaybackRoute.Local
     if (localAllowed) return PlaybackRoute.Unavailable
-    return remoteCommand(snapshot, action, value)?.let { PlaybackRoute.Remote(it) } ?: PlaybackRoute.Unavailable
+    return remoteCommand(snapshot, action, value, uri)?.let { PlaybackRoute.Remote(it) } ?: PlaybackRoute.Unavailable
 }
 
 /** Capture the target at the gesture, before any dispatcher/debounce delay. */
-fun remoteCommand(snapshot: ConnectPlayback?, action: String, value: Long? = null): ConnectCommand? {
+fun remoteCommand(snapshot: ConnectPlayback?, action: String, value: Long? = null, uri: String? = null): ConnectCommand? {
     if (snapshot?.isRemote != true || action !in snapshot.allowed) return null
     if (action == "play") return null // Requires a validated context, not a transport-only command.
     if (action == "volume" && (value == null || value !in 0L..65535L)) return null
     if (action == "seek_to" && (value == null || value !in 0L..snapshot.durationMs)) return null
-    return ConnectCommand(snapshot.target, action, value)
+    if (action in ConnectToggleActions && value != 0L && value != 1L) return null
+    if ((action == "add_to_queue") != (uri != null)) return null
+    return ConnectCommand(snapshot.target, action, value, uri = uri)
 }
 
 /** Track/context selection follows known ownership; it is never an implicit transfer. */

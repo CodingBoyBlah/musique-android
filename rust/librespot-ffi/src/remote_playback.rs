@@ -30,7 +30,17 @@ pub struct Command {
     pub action: String,
     pub value: Option<i64>,
     pub play: Option<Play>,
+    /// Track or episode for `add_to_queue`.
+    #[serde(default)]
+    pub uri: Option<String>,
 }
+
+/// Boolean option toggles; `value` carries 0 or 1.
+const TOGGLES: [&str; 3] = [
+    "set_shuffling_context",
+    "set_repeating_context",
+    "set_repeating_track",
+];
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -97,6 +107,10 @@ fn allowed(roster: &ConnectDevices, action: &str) -> bool {
             "skip_next" => &r.disallow_skipping_next_reasons,
             "skip_prev" => &r.disallow_skipping_prev_reasons,
             "seek_to" => &r.disallow_seeking_reasons,
+            "set_shuffling_context" => &r.disallow_toggling_shuffle_reasons,
+            "set_repeating_context" => &r.disallow_toggling_repeat_context_reasons,
+            "set_repeating_track" => &r.disallow_toggling_repeat_track_reasons,
+            "add_to_queue" => &r.disallow_add_to_queue_reasons,
             "volume" => {
                 if info.capabilities.disable_volume || info.capabilities.volume_steps <= 0 {
                     return false;
@@ -176,6 +190,10 @@ pub fn snapshot(
             "skip_prev",
             "seek_to",
             "volume",
+            "set_shuffling_context",
+            "set_repeating_context",
+            "set_repeating_track",
+            "add_to_queue",
         ]
         .into_iter()
         .filter(|a| allowed(roster, a))
@@ -242,6 +260,19 @@ pub fn validate(roster: &ConnectDevices, command: &Command, local: &str) -> Resu
     }
     if command.action == "volume" && !command.value.is_some_and(|v| (0..=65535).contains(&v)) {
         return Err(Error::invalid_argument("Invalid volume"));
+    }
+    if TOGGLES.contains(&command.action.as_str()) && !command.value.is_some_and(|v| v == 0 || v == 1)
+    {
+        return Err(Error::invalid_argument("Invalid toggle value"));
+    }
+    if command.action == "add_to_queue" {
+        let uri = command
+            .uri
+            .as_deref()
+            .ok_or_else(|| Error::invalid_argument("Missing queue item"))?;
+        catalog_uri(uri, &command.target.session.account_id, true)?;
+    } else if command.uri.is_some() {
+        return Err(Error::invalid_argument("Unexpected queue item"));
     }
     Ok(())
 }
@@ -335,6 +366,21 @@ pub fn wire(command: &Command, local: &str) -> Result<(http::Method, String, Vec
         if command.action == "seek_to" {
             payload["value"] = serde_json::json!(command.value);
         }
+        if TOGGLES.contains(&command.action.as_str()) {
+            payload["value"] = serde_json::json!(command.value == Some(1));
+        }
+        if command.action == "add_to_queue" {
+            let uri = catalog_uri(
+                command.uri.as_deref().unwrap_or_default(),
+                &command.target.session.account_id,
+                true,
+            )?;
+            payload["track"] = serde_json::json!({
+                "uri": uri,
+                "metadata": {"is_queued": "true"},
+                "provider": "queue",
+            });
+        }
         (
             http::Method::POST,
             format!("/connect-state/v1/player/command/from/{local}/to/{target}"),
@@ -407,6 +453,7 @@ mod tests {
                 action: "seek_to".into(),
                 value: Some(90000),
                 play: None,
+                uri: None,
             },
         )
     }
@@ -567,6 +614,30 @@ mod tests {
             shuffle,
         });
         (roster, command)
+    }
+
+    #[test]
+    fn shuffle_repeat_and_queue_toggle_the_remote_player() {
+        let (roster, mut command) = fixture();
+        command.action = "set_shuffling_context".into();
+        command.value = Some(1);
+        assert!(validate(&roster, &command, "local").is_ok());
+        let (_, _, body) = wire(&command, "local").unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["command"]["endpoint"], "set_shuffling_context");
+        assert_eq!(body["command"]["value"], true);
+        command.value = Some(2);
+        assert!(validate(&roster, &command, "local").is_err());
+
+        command.action = "add_to_queue".into();
+        command.value = None;
+        command.uri = Some("spotify:track:4cOdK2wGLETKBW3PvgPWqT".into());
+        assert!(validate(&roster, &command, "local").is_ok());
+        let (_, _, body) = wire(&command, "local").unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["command"]["track"]["uri"], "spotify:track:4cOdK2wGLETKBW3PvgPWqT");
+        command.uri = Some("https://example.com".into());
+        assert!(validate(&roster, &command, "local").is_err());
     }
 
     #[test]
