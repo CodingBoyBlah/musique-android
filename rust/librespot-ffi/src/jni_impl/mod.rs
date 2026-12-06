@@ -2,6 +2,7 @@
 
 mod metadata;
 mod home;
+mod search;
 mod catalog;
 mod canvas;
 mod jam;

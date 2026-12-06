@@ -52,11 +52,12 @@ async fn hash(operation: &str, rejected: Option<&str>) -> Result<String, Error> 
         .as_str();
     let script = public_text(&public, url).await?;
     let mut hashes = parse_hashes(&script);
-    let route = if operation.starts_with("search") {
+    let route = if operation.starts_with("search") || operation == "browseAll" {
+        // The Search tab's landing page (browseAll) ships in the search route too.
         Some("xpui-routes-search")
     } else if operation == "home" {
         Some("xpui-routes-home")
-    } else if operation == "browsePage" {
+    } else if operation == "browsePage" || operation == "browseSection" {
         Some("browse-v2")
     } else if operation.starts_with("queryArtist") || operation.starts_with("ArtistConcerts") {
         // Discography, appears on, related, featuring and playlists live in the artist route.
