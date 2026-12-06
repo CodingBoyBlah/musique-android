@@ -46,16 +46,21 @@ class HomeFeedCoordinator(
     private val facet = MutableStateFlow("")
     /** Chips stay on screen while another facet loads; Spotify sends them with every feed. */
     private var lastChips: List<HomeChip> = emptyList()
+    /** The (revision, facet) already on screen after Spotify fell back from an unknown facet. */
+    private var served: Pair<Long, String>? = null
 
     init {
         scope.launch {
             sessions.current.onEach { lease ->
                 // Clear before collectLatest waits for a blocking old JNI call to unwind.
                 lastChips = emptyList()
+                served = null
                 _state.value = HomeFeedState(lease = lease, facet = facet.value, refreshing = lease != null)
             }.collectLatest { lease ->
                 if (lease == null) return@collectLatest
                 combine(refreshes, facet) { revision, chip -> revision to chip }.collectLatest refresh@{ (revision, chip) ->
+                    // Spotify already served this facet for this revision; do not fetch it twice.
+                    if (served == (revision to chip)) return@refresh
                     publish(lease) {
                         if (it.facet == chip) it.copy(refreshing = true, error = null)
                         // A different chip replaces the shelves instead of showing the old facet under it.
@@ -80,7 +85,10 @@ class HomeFeedCoordinator(
                                 sections = feed.sections,
                                 partial = feed.warnings.isNotEmpty(),
                             ) }
-                            if (feed.facet != chip) facet.value = feed.facet
+                            if (feed.facet != chip) {
+                                served = revision to feed.facet
+                                facet.value = feed.facet
+                            }
                             break
                         } catch (cancelled: CancellationException) { throw cancelled }
                         catch (error: Exception) {
