@@ -278,7 +278,6 @@ fun GlobalPopupHost(
 
             is PopupSpec.Jam -> {
                 JamManageBottomSheet(
-                    viewModel = playbackDevicesViewModel,
                     onDismiss = { GlobalPopupController.dismiss(popup.id) },
                 )
             }

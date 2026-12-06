@@ -1,9 +1,10 @@
 package app.musique.ui.components.bottomsheet.jam
 
-import app.musique.ui.components.bottomsheet.MusiqueModalSheet
 import android.content.ClipData
+import android.content.Intent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,34 +18,32 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ExitToApp
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.Group
-import androidx.compose.material.icons.filled.GroupAdd
-import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.automirrored.rounded.ExitToApp
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.PersonRemove
+import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LoadingIndicator
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -59,23 +58,32 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import app.musique.R
-import app.musique.ui.theme.MusiqueColors
 import app.musique.core.jam.Jam
+import app.musique.core.jam.JamMember
 import app.musique.data.setting.LocalUiSettings
-import app.musique.ui.components.SmartImage
-import app.musique.ui.viewmodel.bottomsheet.JamAction
-import app.musique.ui.viewmodel.bottomsheet.PlaybackDevicesViewModel
+import app.musique.ui.GlobalPopupController
+import app.musique.ui.PopupSpec
+import app.musique.ui.components.bottomsheet.MusiqueModalSheet
+import app.musique.ui.components.bottomsheet.MusiqueSheetDefaults
+import app.musique.ui.components.jam.JamAvatar
+import app.musique.ui.components.jam.JamFacepile
+import app.musique.ui.components.jam.jamTitle
+import app.musique.ui.theme.MusiqueColors
+import app.musique.ui.theme.MusiqueType
+import app.musique.ui.viewmodel.jam.JamBusy
+import app.musique.ui.viewmodel.jam.JamViewModel
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
@@ -91,494 +99,292 @@ data class JamMemberUi(
     val isYou: Boolean,
 )
 
-data class JamSessionUi(
-    val members: List<JamMemberUi>,
-    val isHost: Boolean,
-)
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+/**
+ * The Jam sheet, as on Spotify mobile. Outside a Jam: start one, or join one from a link or code.
+ * Inside: who is in it, inviting (share, copy, QR), the host's settings and removing people,
+ * and ending or leaving the Jam.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun JamManageBottomSheet(
-    viewModel: PlaybackDevicesViewModel,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    viewModel: JamViewModel = hiltViewModel(),
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val scope = rememberCoroutineScope()
-
     val jam by viewModel.jam.collectAsState()
-    val action by viewModel.jamAction.collectAsState()
-    val error by viewModel.jamError.collectAsState()
-    val available by viewModel.jamAvailable.collectAsState(initial = false)
+    val busy by viewModel.busy.collectAsState()
+    val error by viewModel.error.collectAsState()
+    val available by viewModel.available.collectAsState()
 
-    val session = jam.toUi()
-    val screenshotMode = LocalUiSettings.current.screenshotMode
-    val developerName = stringResource(R.string.screenshot_mode_username)
-    val members = remember(session?.members, screenshotMode, developerName) {
-        session?.members.orEmpty().map { member ->
-            if (screenshotMode && member.isYou) member.copy(name = developerName, imageUrl = "")
-            else member
-        }.sortedByDescending { it.isHost }
-    }
-    var inviteUrl by remember { mutableStateOf<String?>(null) }
+    var showJoin by remember { mutableStateOf(false) }
+    var showCode by remember { mutableStateOf(false) }
+    var confirmEnd by remember { mutableStateOf(false) }
+    var confirmRemove by remember { mutableStateOf<JamMember?>(null) }
 
     LaunchedEffect(available) {
-        if (available) viewModel.refreshJam()
+        if (available) viewModel.refresh()
     }
 
-    MusiqueModalSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        modifier = modifier,
-    ) {
+    MusiqueModalSheet(onDismissRequest = onDismiss, sheetState = sheetState, modifier = modifier) {
         LazyColumn(
             modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(start = 24.dp, top = 8.dp, end = 24.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            contentPadding = PaddingValues(
+                start = MusiqueSheetDefaults.horizontalPadding,
+                end = MusiqueSheetDefaults.horizontalPadding,
+                top = 4.dp,
+                bottom = 28.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item(key = "header") {
-                JamHeader(
-                    members = members,
-                    memberCount = session?.members?.size,
-                )
+            val current = jam
+            item(key = "header") { JamSheetHeader(current) }
+
+            error?.let { message ->
+                item(key = "error") { JamErrorBanner(message) }
             }
 
-            if (error != null) {
-                item(key = "error") {
-                    JamErrorBanner(message = error.orEmpty())
-                }
-            }
-
-            if (session == null) {
+            if (current == null) {
                 item(key = "start") {
-                    JamStartCard(
-                        starting = action == JamAction.Starting,
-                        enabled = available && action == null,
+                    JamIdleActions(
                         available = available,
-                        onStart = viewModel::startJam,
+                        starting = busy == JamBusy.Starting,
+                        enabled = available && busy == null,
+                        onStart = viewModel::start,
+                        onJoin = { showJoin = true },
                     )
                 }
             } else {
-                items(members.size, key = { "member_${members[it].id}" }) { index ->
-                    val member = members[index]
-                    JamMemberRow(
-                        member = member,
-                        shape = segmentShape(index, members.size),
-                        canKick = session.isHost && !member.isYou,
-                        onKick = { viewModel.kickMember(member) },
+                if (current.owner && !current.link.isNullOrBlank()) {
+                    item(key = "invite") {
+                        JamInviteActions(
+                            link = current.link,
+                            onShowCode = { showCode = true },
+                        )
+                    }
+                }
+                if (!current.owner) {
+                    item(key = "guest") { JamGuestInfo(current) }
+                }
+                item(key = "people_label") { JamSectionLabel(stringResource(R.string.jam_participants)) }
+                item(key = "people") {
+                    JamParticipants(
+                        jam = current,
+                        removing = busy == JamBusy.Kicking,
+                        onRemove = { confirmRemove = it },
                     )
                 }
-                item(key = "actions") {
-                    JamActions(
-                        isHost = session.isHost,
-                        action = action,
-                        onInvite = {
-                            scope.launch { inviteUrl = viewModel.inviteToJam() }
-                        },
-                        onLeave = viewModel::leaveJam,
+                if (current.owner) {
+                    item(key = "settings_label") { JamSectionLabel(stringResource(R.string.jam_settings)) }
+                    item(key = "settings") {
+                        JamHostSettings(
+                            jam = current,
+                            enabled = busy == null,
+                            onGuestsCanControl = viewModel::setGuestsCanControl,
+                            onVolumeControl = viewModel::setGuestVolumeControl,
+                        )
+                    }
+                }
+                item(key = "end") {
+                    JamEndButton(
+                        isHost = current.owner,
+                        busy = busy == JamBusy.Leaving,
+                        enabled = busy == null,
+                        onClick = { confirmEnd = true },
                     )
                 }
             }
         }
     }
 
-    inviteUrl?.let { url ->
-        JamInviteDialog(url = url, onDismiss = { inviteUrl = null })
+    if (showJoin) {
+        JamJoinLinkDialog(
+            viewModel = viewModel,
+            onDismiss = { showJoin = false },
+            onToken = { token ->
+                showJoin = false
+                onDismiss()
+                GlobalPopupController.show(PopupSpec.JamJoin(token))
+            },
+        )
+    }
+
+    val link = jam?.link
+    if (showCode && link != null) {
+        JamCodeDialog(url = link, onDismiss = { showCode = false })
+    }
+
+    confirmRemove?.let { member ->
+        JamConfirmDialog(
+            title = stringResource(R.string.jam_remove_title, member.name),
+            body = stringResource(R.string.jam_remove_body),
+            confirm = stringResource(R.string.jam_remove),
+            onConfirm = {
+                confirmRemove = null
+                viewModel.kick(member.id)
+            },
+            onDismiss = { confirmRemove = null },
+        )
+    }
+
+    if (confirmEnd) {
+        val host = jam?.owner == true
+        JamConfirmDialog(
+            title = stringResource(if (host) R.string.jam_end_title else R.string.jam_leave_title),
+            body = stringResource(if (host) R.string.jam_end_body else R.string.jam_leave_body),
+            confirm = stringResource(if (host) R.string.jam_end else R.string.jam_leave_confirm),
+            onConfirm = {
+                confirmEnd = false
+                viewModel.leave()
+            },
+            onDismiss = { confirmEnd = false },
+        )
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun JamHeader(
-    members: List<JamMemberUi>,
-    memberCount: Int?,
-) {
+private fun JamSheetHeader(jam: Jam?) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 20.dp),
+            .padding(top = 4.dp, bottom = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        if (members.isEmpty()) {
+        if (jam == null || jam.members.isEmpty()) {
             Box(
                 modifier = Modifier
-                    .size(88.dp)
-                    .clip(RoundedCornerShape(26.dp))
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                    .size(76.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    Icons.Default.Group,
+                    Icons.Rounded.Groups,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(40.dp),
+                    modifier = Modifier.size(38.dp),
                 )
             }
         } else {
-            JamAvatarCluster(members = members)
-        }
-
-        Spacer(Modifier.height(20.dp))
-
-        Text(
-            text = stringResource(R.string.jam_title),
-            style = app.musique.ui.theme.MusiqueType.heroTitle,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = if (memberCount == null)
-                stringResource(R.string.jam_not_in_jam)
-            else
-                pluralStringResource(R.plurals.jam_listeners, memberCount, memberCount),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-    }
-}
-
-/** Overlapping avatars: host is a cookie, everyone else a circle. */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun JamAvatarCluster(
-    members: List<JamMemberUi>,
-    maxVisible: Int = 4,
-    avatarSize: Dp = 92.dp,
-) {
-    val ring = MaterialTheme.colorScheme.surfaceContainerLow
-    val visible = members.take(maxVisible)
-    val extra = members.size - visible.size
-
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy((-18).dp),
-    ) {
-        visible.forEach { member ->
-            JamAvatar(
-                name = member.name,
-                imageUrl = member.imageUrl,
-                isHost = member.isHost,
-                size = avatarSize,
-                shape = if (member.isHost) MaterialShapes.Cookie9Sided.toShape() else CircleShape,
-                ringColor = ring,
-                ringWidth = 4.dp,
+            JamFacepile(
+                members = jam.members,
+                maxVisible = 4,
+                avatarSize = 68.dp,
+                ringColor = MusiqueColors.cardRaised,
             )
         }
-        if (extra > 0) {
-            Box(
-                modifier = Modifier
-                    .size(avatarSize)
-                    .background(ring, CircleShape)
-                    .padding(4.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "+$extra",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = if (jam == null) stringResource(R.string.jam_title) else jamTitle(jam),
+            style = MusiqueType.heroTitle,
+            color = MusiqueColors.textPrimary,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = if (jam == null) stringResource(R.string.jam_start_body)
+            else pluralStringResource(R.plurals.jam_listeners, jam.members.size, jam.members.size),
+            style = MusiqueType.body,
+            color = MusiqueColors.textSecondary,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 12.dp),
+        )
     }
 }
 
 @Composable
-private fun JamAvatar(
-    name: String,
-    imageUrl: String,
-    isHost: Boolean,
-    size: Dp,
-    shape: Shape,
-    ringColor: Color,
-    ringWidth: Dp,
-) {
-    val container = if (isHost) MaterialTheme.colorScheme.primaryContainer
-    else MaterialTheme.colorScheme.secondaryContainer
-    val content = if (isHost) MaterialTheme.colorScheme.onPrimaryContainer
-    else MaterialTheme.colorScheme.onSecondaryContainer
-
-    Box(
-        modifier = Modifier
-            .size(size)
-            .background(ringColor, shape)
-            .padding(ringWidth)
-            .clip(shape)
-            .background(container),
-        contentAlignment = Alignment.Center,
-    ) {
-        // Initial shows while loading / when there is no picture
-        Text(
-            text = name.take(1).uppercase().ifEmpty { "?" },
-            style = if (size >= 64.dp) MaterialTheme.typography.headlineMedium
-            else MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = content,
-        )
-        if (imageUrl.isNotEmpty()) {
-            SmartImage(
-                url = imageUrl,
-                imageSize = size - ringWidth * 2,
-                shape = shape,
-            )
-        }
-    }
+private fun JamSectionLabel(text: String) {
+    Text(
+        text = text,
+        style = MusiqueType.sectionTitle.copy(fontWeight = FontWeight.Bold),
+        color = MusiqueColors.textPrimary,
+        modifier = Modifier.padding(top = 8.dp, start = 2.dp),
+    )
 }
-
-/* Error */
 
 @Composable
 private fun JamErrorBanner(message: String) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.errorContainer,
         contentColor = MaterialTheme.colorScheme.onErrorContainer,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Icon(Icons.Default.ErrorOutline, contentDescription = null, modifier = Modifier.size(20.dp))
-            Text(message, style = MaterialTheme.typography.bodyMedium)
+            Icon(Icons.Rounded.ErrorOutline, contentDescription = null, modifier = Modifier.size(20.dp))
+            Text(message, style = MusiqueType.rowSubtitle)
         }
     }
 }
 
 /* Not in a Jam */
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun JamStartCard(
+private fun JamIdleActions(
+    available: Boolean,
     starting: Boolean,
     enabled: Boolean,
-    available: Boolean,
     onStart: () -> Unit,
+    onJoin: () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = app.musique.ui.components.bottomsheet.MusiqueSheetDefaults.groupColor,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.jam_start_headline),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = stringResource(
-                        if (available) R.string.jam_start_body else R.string.jam_unavailable
-                    ),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Button(
             onClick = onStart,
             enabled = enabled,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = ButtonDefaults.LargeContainerHeight),
-            contentPadding = ButtonDefaults.contentPaddingFor(ButtonDefaults.LargeContainerHeight),
-        ) {
-            if (starting) {
-                LoadingIndicator(
-                    modifier = Modifier.size(28.dp),
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
-                )
-            } else {
-                Icon(Icons.Default.GroupAdd, contentDescription = null, modifier = Modifier.size(24.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = stringResource(R.string.jam_start),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-        }
-    }
-}
-
-/* In a Jam */
-
-/** Large outer corners on the first/last row, small inner corners in between. */
-private fun segmentShape(index: Int, count: Int): Shape {
-    val big = 24.dp
-    val small = 6.dp
-    val top = if (index == 0) big else small
-    val bottom = if (index == count - 1) big else small
-    return RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun JamMemberRow(
-    member: JamMemberUi,
-    shape: Shape,
-    canKick: Boolean,
-    onKick: () -> Unit,
-) {
-    val container = if (member.isYou) MaterialTheme.colorScheme.primaryContainer
-    else MaterialTheme.colorScheme.surfaceContainerHigh
-    val content = if (member.isYou) MaterialTheme.colorScheme.onPrimaryContainer
-    else MaterialTheme.colorScheme.onSurface
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = shape,
-        color = container,
-        contentColor = content,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            JamAvatar(
-                name = member.name,
-                imageUrl = member.imageUrl,
-                isHost = member.isHost,
-                size = 48.dp,
-                shape = if (member.isHost) MaterialShapes.Cookie9Sided.toShape() else CircleShape,
-                ringColor = Color.Transparent,
-                ringWidth = 0.dp,
-            )
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = member.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (member.isYou) {
-                    Text(
-                        text = stringResource(R.string.jam_you),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = content.copy(alpha = 0.7f),
-                    )
-                }
-            }
-
-            if (member.isHost) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                ) {
-                    Text(
-                        text = stringResource(R.string.jam_host),
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                    )
-                }
-            } else if (canKick) {
-                IconButton(onClick = onKick) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = stringResource(R.string.jam_kick_member, member.name),
-                    )
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun JamActions(
-    isHost: Boolean,
-    action: JamAction?,
-    onInvite: () -> Unit,
-    onLeave: () -> Unit,
-) {
-    val busy = action != null
-    val height = ButtonDefaults.MediumContainerHeight
-    val padding = ButtonDefaults.contentPaddingFor(height)
-    val iconSize = ButtonDefaults.iconSizeFor(height)
-    val iconSpacing = ButtonDefaults.iconSpacingFor(height)
-    val textStyle = ButtonDefaults.textStyleFor(height)
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 20.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        if (isHost) {
-            FilledTonalButton(
-                onClick = onInvite,
-                enabled = !busy,
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = height),
-                contentPadding = padding,
-            ) {
-                if (action == JamAction.Inviting) {
-                    LoadingIndicator(modifier = Modifier.size(iconSize + 4.dp))
-                } else {
-                    Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(iconSize))
-                    Spacer(Modifier.width(iconSpacing))
-                    Text(
-                        text = stringResource(R.string.jam_invite),
-                        style = textStyle,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-
-        Button(
-            onClick = onLeave,
-            enabled = !busy,
             colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.error,
-                contentColor = MaterialTheme.colorScheme.onError,
+                containerColor = MusiqueColors.pillSelected,
+                contentColor = MusiqueColors.onPillSelected,
             ),
             modifier = Modifier
-                .weight(1f)
-                .heightIn(min = height),
-            contentPadding = padding,
+                .fillMaxWidth()
+                .heightIn(min = 52.dp),
         ) {
-            if (action == JamAction.Leaving) {
-                LoadingIndicator(modifier = Modifier.size(iconSize + 4.dp))
-            } else {
-                Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null, modifier = Modifier.size(iconSize))
-                Spacer(Modifier.width(iconSpacing))
-                Text(
-                    text = stringResource(if (isHost) R.string.jam_end else R.string.jam_leave),
-                    style = textStyle,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            if (starting) {
+                CircularProgressIndicator(
+                    strokeWidth = 2.dp,
+                    color = MusiqueColors.onPillSelected,
+                    modifier = Modifier.size(20.dp),
                 )
+            } else {
+                Icon(Icons.Rounded.Groups, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.jam_start), style = MusiqueType.button)
             }
+        }
+        JamGroup {
+            JamActionRow(
+                icon = Icons.Rounded.QrCode2,
+                title = stringResource(R.string.jam_join_existing),
+                subtitle = stringResource(R.string.jam_join_body),
+                onClick = onJoin,
+            )
+        }
+        if (!available) {
+            Text(
+                stringResource(R.string.jam_unavailable),
+                style = MusiqueType.caption,
+                color = MusiqueColors.textTertiary,
+                modifier = Modifier.padding(start = 2.dp),
+            )
         }
     }
 }
 
-/* Invite popup */
+/* Inviting */
 
 @Composable
-private fun JamInviteDialog(url: String, onDismiss: () -> Unit) {
+private fun JamInviteActions(link: String, onShowCode: () -> Unit) {
+    val context = LocalContext.current
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     var copied by remember { mutableStateOf(false) }
+    val shareText = stringResource(R.string.jam_share_invite_text, link)
+    val chooserTitle = stringResource(R.string.jam_share_chooser)
 
     LaunchedEffect(copied) {
         if (copied) {
@@ -587,6 +393,304 @@ private fun JamInviteDialog(url: String, onDismiss: () -> Unit) {
         }
     }
 
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        JamPillButton(
+            icon = Icons.Rounded.Share,
+            label = stringResource(R.string.jam_share_link),
+            modifier = Modifier.weight(1f),
+        ) {
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, shareText)
+            }
+            context.startActivity(Intent.createChooser(send, chooserTitle).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        JamPillButton(
+            icon = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+            label = stringResource(if (copied) R.string.jam_copied else R.string.jam_copy_link),
+            modifier = Modifier.weight(1f),
+        ) {
+            scope.launch {
+                clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("Jam link", link)))
+                copied = true
+            }
+        }
+        JamPillButton(
+            icon = Icons.Rounded.QrCode2,
+            label = stringResource(R.string.jam_show_code),
+            modifier = Modifier.weight(1f),
+            onClick = onShowCode,
+        )
+    }
+}
+
+@Composable
+private fun JamPillButton(
+    icon: ImageVector,
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(MusiqueSheetDefaults.groupColor)
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp, horizontal = 6.dp),
+    ) {
+        Icon(icon, contentDescription = null, tint = MusiqueColors.textPrimary, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.height(6.dp))
+        Text(
+            label,
+            style = MusiqueType.caption.copy(fontWeight = FontWeight.SemiBold),
+            color = MusiqueColors.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/* Guests */
+
+@Composable
+private fun JamGuestInfo(jam: Jam) {
+    JamGroup {
+        JamActionRow(
+            icon = Icons.Rounded.QueueMusic,
+            title = stringResource(R.string.jam_add_songs),
+            subtitle = when {
+                jam.paused -> stringResource(R.string.jam_paused_by_host)
+                jam.queueOnly -> stringResource(R.string.jam_guest_queue_only)
+                else -> stringResource(R.string.jam_add_songs_desc)
+            },
+            onClick = null,
+        )
+    }
+}
+
+/* People */
+
+@Composable
+private fun JamParticipants(
+    jam: Jam,
+    removing: Boolean,
+    onRemove: (JamMember) -> Unit,
+) {
+    val screenshotMode = LocalUiSettings.current.screenshotMode
+    val developerName = stringResource(R.string.screenshot_mode_username)
+    val members = remember(jam.members) { jam.members.sortedWith(compareByDescending<JamMember> { it.host }.thenByDescending { it.you }) }
+    JamGroup {
+        members.forEachIndexed { index, member ->
+            if (index > 0) JamDivider()
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                JamAvatar(member, size = 40.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = if (screenshotMode && member.you) developerName else member.name,
+                        style = MusiqueType.rowTitle,
+                        color = MusiqueColors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val tags = buildList {
+                        if (member.host) add(stringResource(R.string.jam_host))
+                        if (member.you) add(stringResource(R.string.jam_you))
+                        add(stringResource(if (member.listening || member.host) R.string.jam_listening else R.string.jam_controlling))
+                    }
+                    Text(
+                        text = tags.joinToString(" · "),
+                        style = MusiqueType.cardSubtitle,
+                        color = MusiqueColors.textTertiary,
+                        maxLines = 1,
+                    )
+                }
+                if (jam.owner && !member.you && !member.host) {
+                    TextButton(onClick = { onRemove(member) }, enabled = !removing) {
+                        Icon(
+                            Icons.Rounded.PersonRemove,
+                            contentDescription = stringResource(R.string.jam_kick_member, member.name),
+                            tint = MusiqueColors.textSecondary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* Host settings */
+
+@Composable
+private fun JamHostSettings(
+    jam: Jam,
+    enabled: Boolean,
+    onGuestsCanControl: (Boolean) -> Unit,
+    onVolumeControl: (Boolean) -> Unit,
+) {
+    JamGroup {
+        JamSwitchRow(
+            title = stringResource(R.string.jam_setting_control),
+            subtitle = stringResource(R.string.jam_setting_control_desc),
+            checked = jam.guestsCanControl,
+            enabled = enabled,
+            onChange = onGuestsCanControl,
+        )
+        JamDivider()
+        JamSwitchRow(
+            title = stringResource(R.string.jam_setting_volume),
+            subtitle = stringResource(R.string.jam_setting_volume_desc),
+            checked = jam.volumeControl,
+            enabled = enabled,
+            onChange = onVolumeControl,
+        )
+    }
+}
+
+@Composable
+private fun JamSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    enabled: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled) { onChange(!checked) }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MusiqueType.rowTitle, color = MusiqueColors.textPrimary)
+            Text(subtitle, style = MusiqueType.cardSubtitle, color = MusiqueColors.textTertiary)
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            enabled = enabled,
+            colors = SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.primary),
+        )
+    }
+}
+
+/* End / leave */
+
+@Composable
+private fun JamEndButton(isHost: Boolean, busy: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = MusiqueSheetDefaults.groupColor,
+            contentColor = MaterialTheme.colorScheme.error,
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp)
+            .heightIn(min = 52.dp),
+    ) {
+        if (busy) {
+            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+        } else {
+            Icon(Icons.AutoMirrored.Rounded.ExitToApp, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(if (isHost) R.string.jam_end else R.string.jam_leave_confirm), style = MusiqueType.button)
+        }
+    }
+}
+
+/* Building blocks */
+
+@Composable
+private fun JamGroup(content: @Composable () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(MusiqueSheetDefaults.groupColor),
+    ) { content() }
+}
+
+@Composable
+private fun JamDivider() {
+    Box(
+        Modifier
+            .padding(start = 14.dp)
+            .fillMaxWidth()
+            .height(0.5.dp)
+            .background(MusiqueColors.hairline),
+    )
+}
+
+@Composable
+private fun JamActionRow(icon: ImageVector, title: String, subtitle: String, onClick: (() -> Unit)?) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.1f)),
+        ) {
+            Icon(icon, contentDescription = null, tint = MusiqueColors.textPrimary, modifier = Modifier.size(20.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MusiqueType.rowTitle, color = MusiqueColors.textPrimary)
+            Text(subtitle, style = MusiqueType.cardSubtitle, color = MusiqueColors.textTertiary)
+        }
+    }
+}
+
+@Composable
+internal fun JamConfirmDialog(
+    title: String,
+    body: String,
+    confirm: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(28.dp),
+        containerColor = MusiqueColors.cardRaised,
+        titleContentColor = MusiqueColors.textPrimary,
+        textContentColor = MusiqueColors.textSecondary,
+        title = { Text(title) },
+        text = { Text(body) },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text(confirm, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.jam_cancel), color = MusiqueColors.textPrimary)
+            }
+        },
+    )
+}
+
+/* QR code */
+
+@Composable
+private fun JamCodeDialog(url: String, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(28.dp),
@@ -594,7 +698,7 @@ private fun JamInviteDialog(url: String, onDismiss: () -> Unit) {
         iconContentColor = MusiqueColors.textPrimary,
         titleContentColor = MusiqueColors.textPrimary,
         textContentColor = MusiqueColors.textSecondary,
-        icon = { Icon(Icons.Default.QrCode2, contentDescription = null) },
+        icon = { Icon(Icons.Rounded.QrCode2, contentDescription = null) },
         title = { Text(stringResource(R.string.jam_invite_title)) },
         text = {
             Column(
@@ -604,47 +708,21 @@ private fun JamInviteDialog(url: String, onDismiss: () -> Unit) {
             ) {
                 Text(
                     text = stringResource(R.string.jam_invite_body),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MusiqueType.body,
                     textAlign = TextAlign.Center,
                 )
-                // QR codes need a light background + quiet zone to scan reliably,
-                // regardless of the app theme.
+                // A light background and quiet zone keep the code scannable in any theme.
                 Surface(shape = RoundedCornerShape(24.dp), color = Color.White) {
-                    QrCode(
-                        content = url,
-                        modifier = Modifier
-                            .padding(16.dp)
-                            .size(220.dp),
-                    )
+                    QrCode(content = url, modifier = Modifier.padding(16.dp).size(220.dp))
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(url, style = MusiqueType.caption, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         },
         confirmButton = {
-            Button(
-                onClick = {
-                    scope.launch {
-                        clipboard.setClipEntry(
-                            ClipEntry(ClipData.newPlainText("Jam link", url))
-                        )
-                        copied = true
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MusiqueColors.pillSelected,
-                    contentColor = MusiqueColors.onPillSelected,
-                ),
-            ) {
-                Icon(
-                    if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(if (copied) R.string.jam_copied else R.string.jam_copy_link))
-            }
-        },
-        dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text(stringResource(R.string.common_close), color = MusiqueColors.textPrimary)
             }
@@ -666,7 +744,6 @@ private fun QrCode(content: String, modifier: Modifier = Modifier) {
             ),
         )
     }
-
     Canvas(modifier = modifier) {
         val cell = size.width / matrix.width
         for (x in 0 until matrix.width) {
@@ -682,19 +759,4 @@ private fun QrCode(content: String, modifier: Modifier = Modifier) {
             }
         }
     }
-}
-
-private fun Jam?.toUi(): JamSessionUi? = this?.let { jam ->
-    JamSessionUi(
-        isHost = jam.owner,
-        members = jam.members.map { m ->
-            JamMemberUi(
-                id = m.id,
-                name = m.name,
-                imageUrl = m.image ?: "",
-                isHost = m.host,
-                isYou = m.you,
-            )
-        },
-    )
 }
