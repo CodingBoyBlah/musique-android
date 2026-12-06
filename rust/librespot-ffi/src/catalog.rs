@@ -25,6 +25,9 @@ const QUERIES: &[(&str, &[&str])] = &[
     ("getAlbum", &["uri", "locale", "offset", "limit"]),
     ("getTrack", &["uri"]),
     ("similarAlbumsBasedOnThisTrack", &["uri", "limit", "albumsOnly"]),
+    // Podcast show / episode pages.
+    ("getEpisodeOrChapter", &["uri"]),
+    ("queryPodcastEpisodes", &["uri", "offset", "limit"]),
 ];
 
 fn checked_variables(operation: &str, variables: &str) -> Result<Value, Error> {

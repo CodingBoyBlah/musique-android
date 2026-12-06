@@ -4,6 +4,7 @@ mod metadata;
 mod home;
 mod search;
 mod catalog;
+mod library;
 mod canvas;
 mod jam;
 mod oauth;

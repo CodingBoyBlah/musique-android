@@ -32,6 +32,7 @@ mod pathfinder;
 mod home;
 mod browse;
 mod catalog;
+mod library_v3;
 mod podcast_api;
 mod social_api;
 

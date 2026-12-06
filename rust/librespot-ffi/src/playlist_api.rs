@@ -34,7 +34,7 @@ pub fn playlist_uri(uri: &str) -> Result<String, Error> {
     }
 }
 
-fn rootlist_path(expected: &CollectionSession) -> String {
+pub(crate) fn rootlist_path(expected: &CollectionSession) -> String {
     format!(
         "/playlist/v2/user/{}/rootlist",
         native_request::component(&expected.account_id)
@@ -46,7 +46,7 @@ pub async fn rootlist(session: &Session) -> Result<SelectedListContent, Error> {
     snapshot(session, &expected, &rootlist_path(&expected)).await
 }
 
-async fn snapshot(
+pub(crate) async fn snapshot(
     session: &Session,
     expected: &CollectionSession,
     path: &str,
@@ -134,7 +134,7 @@ fn changes(revision: &[u8], ops: Vec<Op>) -> ListChanges {
     changes
 }
 
-fn item(uri: &str) -> Item {
+pub(crate) fn item(uri: &str) -> Item {
     let mut item = Item::new();
     item.set_uri(uri.to_owned());
     item
@@ -174,7 +174,7 @@ fn removals(content: &SelectedListContent, wanted: &HashSet<String>) -> Vec<Op> 
         .collect()
 }
 
-async fn edit(
+pub(crate) async fn edit(
     session: &Session,
     expected: &CollectionSession,
     path: &str,
