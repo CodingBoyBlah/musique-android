@@ -8,11 +8,11 @@ import app.musique.core.model.Playlist
 import app.musique.core.model.Track
 import app.musique.core.model.getCover
 import app.musique.data.dao.PlaylistDao
-import app.musique.data.database.playlist.PlaylistItemEntity
 import app.musique.data.database.playlist.canModify
 import app.musique.data.database.playlist.toDomain
 import app.musique.data.metadata.Metadata
-import app.musique.data.repository.CollectionSessionState
+import app.musique.data.repository.PlaylistEditor
+import app.musique.ui.notifications.InAppNotificationController
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
@@ -21,9 +21,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @HiltViewModel
@@ -31,27 +28,36 @@ class AddToPlaylistViewModel @Inject constructor(
     private val playlistDao: PlaylistDao,
     private val spClient: SpClient,
     private val metadata: Metadata,
-    private val collectionSessions: CollectionSessionState,
+    private val editor: PlaylistEditor,
 ) : ViewModel() {
-    private val mutationMutex = Mutex()
     private val usernameFlow = flow {
         emit(spClient.username() ?: "no-username")
-    }.stateIn(
+    }.flowOn(Dispatchers.IO).stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5000),
         ""
     )
 
-    private val playlistsWithArtwork = playlistDao.getPlaylistsWithItemsFlow()
-        .combine(usernameFlow) { playlists, username ->
-            playlists
-                .filter { it.canModify(username) }
-                .map { entity ->
-                    val playlist = entity.toDomain()
-                    val artwork = playlist.getCover(metadata, CoverSize.MEDIUM)
-                    PlaylistUi(playlist = playlist, artworkUrl = artwork)
-                }
-        }
+    private val artworkCache = HashMap<String, String?>()
+
+    /** Playlists you can add to, liked-library ones only, most recently changed first. */
+    private val playlistsWithArtwork = combine(
+        playlistDao.getPlaylistsWithItemsFlow(),
+        usernameFlow,
+        metadata.observeLikedPlaylistUris(),
+    ) { playlists, username, libraryUris ->
+        val inLibrary = libraryUris.toSet()
+        playlists
+            .filter { it.canModify(username) && !it.playlist.isDeletedByOwner }
+            .filter { inLibrary.isEmpty() || it.playlist.uri in inLibrary }
+            .sortedByDescending { it.playlist.timestamp }
+            .map { entity ->
+                val playlist = entity.toDomain()
+                val key = "${playlist.id}:${playlist.attributes.pictureId}:${playlist.contents.firstOrNull()?.id}"
+                val artwork = artworkCache.getOrPut(key) { playlist.getCover(metadata, CoverSize.MEDIUM) }
+                PlaylistUi(playlist = playlist, artworkUrl = artwork)
+            }
+    }
         .flowOn(Dispatchers.Default)
         .stateIn(
             viewModelScope,
@@ -61,31 +67,15 @@ class AddToPlaylistViewModel @Inject constructor(
 
     val ownedPlaylists = playlistsWithArtwork
 
-    fun addToPlaylist(tracks: List<Track>, playlist: Playlist) {
+    /** Adds [tracks] (all of them, duplicates included) to the end of [playlist]. */
+    fun addToPlaylist(tracks: List<Track>, playlist: Playlist, notify: Boolean = true) {
+        val uris = tracks.map { it.uri }
         viewModelScope.launch {
-            mutationMutex.withLock {
-                val lease = collectionSessions.requireCurrent()
-                val trackUris = tracks.map { it.uri }
-                val success = withContext(Dispatchers.IO) {
-                    spClient.addToPlaylist(playlist.id, trackUris.toTypedArray())
+            runCatching { editor.addTracks(playlist.id, uris) }
+                .onSuccess {
+                    if (notify) toast("Added to ${playlist.attributes.name}")
                 }
-                collectionSessions.ensureCurrent(lease)
-                if (!success) return@withLock
-                val maxPosition = playlistDao.getMaxPosition(playlist.id)
-
-                val newItems = tracks.mapIndexed { index, track ->
-                    PlaylistItemEntity(
-                        playlistId = playlist.id,
-                        position = maxPosition + 1 + index,
-                        trackUri = track.uri,
-                        addedBy = lease.session.accountId,
-                        timestamp = System.currentTimeMillis(),
-                        seenAt = 0L,
-                        isPublic = false,
-                    )
-                }
-                playlistDao.insertItems(newItems)
-            }
+                .onFailure { toast(it.message ?: "Couldn't add to ${playlist.attributes.name}") }
         }
     }
 
@@ -93,22 +83,41 @@ class AddToPlaylistViewModel @Inject constructor(
         addToPlaylist(listOf(track), playlist)
     }
 
-    fun removeFromPlaylist(tracks: List<Track>, playlist: Playlist) {
+    fun removeFromPlaylist(tracks: List<Track>, playlist: Playlist, notify: Boolean = true) {
+        val uris = tracks.map { it.uri }
         viewModelScope.launch {
-            mutationMutex.withLock {
-                val lease = collectionSessions.requireCurrent()
-                val trackUris = tracks.map { it.uri }
-                val success = withContext(Dispatchers.IO) {
-                    spClient.deleteFromPlaylist(playlist.id, trackUris.toTypedArray())
+            runCatching { editor.removeTracks(playlist.id, uris) }
+                .onSuccess {
+                    if (notify) toast("Removed from ${playlist.attributes.name}")
                 }
-                collectionSessions.ensureCurrent(lease)
-                if (success) playlistDao.deleteItemsByUris(playlist.id, trackUris)
-            }
+                .onFailure { toast(it.message ?: "Couldn't remove from ${playlist.attributes.name}") }
         }
     }
 
     fun removeTrackFromPlaylist(track: Track, playlist: Playlist) {
         removeFromPlaylist(listOf(track), playlist)
+    }
+
+    /**
+     * Applies the checkmarks of the single-song sheet: adds to newly ticked playlists, removes from
+     * unticked ones, then one summary message like Spotify's "Saved to 2 playlists".
+     */
+    fun applySelection(track: Track, add: List<Playlist>, remove: List<Playlist>) {
+        if (add.isEmpty() && remove.isEmpty()) return
+        add.forEach { addToPlaylist(listOf(track), it, notify = false) }
+        remove.forEach { removeFromPlaylist(listOf(track), it, notify = false) }
+        val message = when {
+            remove.isEmpty() && add.size == 1 -> "Added to ${add.first().attributes.name}"
+            remove.isEmpty() -> "Added to ${add.size} playlists"
+            add.isEmpty() && remove.size == 1 -> "Removed from ${remove.first().attributes.name}"
+            add.isEmpty() -> "Removed from ${remove.size} playlists"
+            else -> "Saved changes to ${add.size + remove.size} playlists"
+        }
+        toast(message)
+    }
+
+    private fun toast(message: String) {
+        InAppNotificationController.show(message, durationMillis = 2000L)
     }
 
     data class PlaylistUi(

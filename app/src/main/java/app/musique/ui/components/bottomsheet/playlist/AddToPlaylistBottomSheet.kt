@@ -1,11 +1,8 @@
 package app.musique.ui.components.bottomsheet.playlist
 
-import app.musique.ui.components.bottomsheet.*
-import app.musique.ui.theme.MusiqueColors
-import app.musique.ui.theme.MusiqueType
 import androidx.compose.foundation.background
-import app.musique.ui.components.bottomsheet.MusiqueModalSheet
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,28 +17,25 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.outlined.MusicNote
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -49,8 +43,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.musique.ALBUM_COVER_URL
@@ -60,10 +54,25 @@ import app.musique.core.model.Playlist
 import app.musique.core.model.Track
 import app.musique.core.model.getCover
 import app.musique.data.setting.LocalUiSettings
+import app.musique.ui.GlobalPopupController
+import app.musique.ui.PopupSpec
 import app.musique.ui.components.SmartImage
+import app.musique.ui.components.bottomsheet.MusiqueModalSheet
+import app.musique.ui.components.bottomsheet.MusiqueSheetDefaults
+import app.musique.ui.components.bottomsheet.PillButton
+import app.musique.ui.components.bottomsheet.SheetTitle
+import app.musique.ui.components.bottomsheet.TonalPillButton
+import app.musique.ui.components.musique.CapsuleSearchField
+import app.musique.ui.theme.MusiqueColors
+import app.musique.ui.theme.MusiqueType
 import app.musique.ui.viewmodel.bottomsheet.AddToPlaylistViewModel
 import kotlinx.coroutines.launch
 
+/**
+ * Spotify's "Add to playlist": a New playlist button, a playlist filter and your playlists.
+ * One song gets checkmarks (ticked = already in it) applied with Done; several songs are added
+ * on tap, with the "Already added" question when some of them are in that playlist.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddToPlaylistBottomSheet(
@@ -72,121 +81,182 @@ fun AddToPlaylistBottomSheet(
     modifier: Modifier = Modifier,
     onDismiss: (() -> Unit)? = null,
 ) {
-    val sheetState = rememberModalBottomSheetState(
-        skipPartiallyExpanded = false,
-    )
-
-    val coroutineScope = rememberCoroutineScope()
-
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
     val playlists by viewModel.ownedPlaylists.collectAsState(initial = emptyList())
+    val trackUris = remember(tracks) { tracks.map { it.uri }.toSet() }
+    val single = tracks.size == 1
 
-    val trackIds = remember(tracks) { tracks.map { it.id }.toSet() }
+    var filter by remember { mutableStateOf("") }
+    /** Single-song mode: playlist id -> ticked, only for rows the user changed. */
+    val toggled = remember { mutableStateMapOf<String, Boolean>() }
+    var duplicateTarget by remember { mutableStateOf<Playlist?>(null) }
 
-    var selectedPlaylist by remember { mutableStateOf<Playlist?>(null) }
-    var isRemoveMode by remember { mutableStateOf(false) }
+    fun close() {
+        scope.launch {
+            sheetState.hide()
+            onDismiss?.invoke()
+        }
+    }
 
-    if (selectedPlaylist != null) {
-        TrackSelectionBottomSheet(
-            viewModel = viewModel,
-            tracks = tracks,
-            playlist = selectedPlaylist!!,
-            isRemoveMode = isRemoveMode,
-            onDismiss = { selectedPlaylist = null },
-            onConfirm = {
-                selectedPlaylist = null
-                onDismiss?.invoke()
-            }
-        )
-    } else {
-        MusiqueModalSheet(
-            onDismissRequest = {
-                coroutineScope.launch {
-                    sheetState.hide()
-                    onDismiss?.invoke()
-                }
-            },
-            sheetState = sheetState,
-            modifier = modifier,
+    val visible = remember(playlists, filter) {
+        if (filter.isBlank()) playlists
+        else playlists.filter { it.playlist.attributes.name.contains(filter.trim(), ignoreCase = true) }
+    }
+
+    MusiqueModalSheet(
+        onDismissRequest = { onDismiss?.invoke() },
+        sheetState = sheetState,
+        modifier = modifier,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = MusiqueSheetDefaults.horizontalPadding)
+                .padding(bottom = 16.dp)
         ) {
-            Column(
+            SheetTitle(text = stringResource(R.string.menu_add_to_playlist))
+            TrackInfoHeader(tracks = tracks)
+            Spacer(Modifier.height(14.dp))
+
+            TonalPillButton(
+                text = stringResource(R.string.playlist_new),
+                onClick = {
+                    GlobalPopupController.show(
+                        PopupSpec.CreatePlaylist(trackUris = tracks.map { it.uri }, openAfterCreate = false)
+                    )
+                    close()
+                },
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            )
+
+            Spacer(Modifier.height(12.dp))
+            CapsuleSearchField(
+                query = filter,
+                onQueryChange = { filter = it },
+                placeholder = stringResource(R.string.playlist_find),
+                containerColor = MusiqueSheetDefaults.groupColor,
+            )
+            Spacer(Modifier.height(8.dp))
+
+            LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 16.dp)
+                    .weight(1f, fill = false),
+                contentPadding = PaddingValues(vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                // Header with track info
-                TrackInfoHeader(tracks = tracks)
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // Action buttons
-                if (tracks.size == 1) {
-                    SheetSectionLabel(stringResource(R.string.queue_your_playlists))
-                } else {
-                    SheetSectionLabel(stringResource(R.string.count_tracks, tracks.size))
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // Playlist list
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false),
-                    contentPadding = PaddingValues(vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    items(
-                        items = playlists,
-                        key = { it.playlist.id }
-                    ) { playlistUi ->
-                        val playlist = playlistUi.playlist
-                        val existingCount = playlist.contents.count { it.id in trackIds }
-                        val isInPlaylist = existingCount > 0
-
-                        PlaylistItem(
-                            playlistName = playlist.attributes.name,
-                            artworkUrl = playlistUi.artworkUrl,
-                            trackCount = playlist.length,
-                            existingCount = existingCount,
-                            isInPlaylist = isInPlaylist,
-                            onAddClick = {
-                                if (tracks.size == 1) {
-                                    viewModel.addTrackToPlaylist(tracks.first(), playlist)
-                                    onDismiss?.invoke()
-                                } else {
-                                    isRemoveMode = false
-                                    selectedPlaylist = playlist
-                                }
-                            },
-                            onRemoveClick = {
-                                if (tracks.size == 1) {
-                                    viewModel.removeTrackFromPlaylist(tracks.first(), playlist)
-                                    onDismiss?.invoke()
-                                } else {
-                                    isRemoveMode = true
-                                    selectedPlaylist = playlist
-                                }
-                            }
+                if (visible.isEmpty()) {
+                    item(key = "empty") {
+                        Text(
+                            text = stringResource(
+                                if (playlists.isEmpty()) R.string.playlist_none_yet else R.string.playlist_none_match
+                            ),
+                            style = MusiqueType.cardSubtitle,
+                            color = MusiqueColors.textTertiary,
+                            modifier = Modifier.padding(vertical = 24.dp).fillMaxWidth(),
                         )
                     }
                 }
+                items(items = visible, key = { it.playlist.id }) { playlistUi ->
+                    val playlist = playlistUi.playlist
+                    val existing = playlist.contents.count { it.uri in trackUris }
+                    val containsAll = trackUris.isNotEmpty() &&
+                        trackUris.all { uri -> playlist.contents.any { it.uri == uri } }
+                    val ticked = toggled[playlist.id] ?: containsAll
+                    PlaylistItem(
+                        playlistName = playlist.attributes.name,
+                        artworkUrl = playlistUi.artworkUrl,
+                        subtitle = when {
+                            !single && existing > 0 ->
+                                stringResource(R.string.playlist_some_already_in, existing)
+                            else -> stringResource(R.string.count_tracks, playlist.length)
+                        },
+                        checkMode = single,
+                        ticked = ticked,
+                        onClick = {
+                            if (single) {
+                                val next = !ticked
+                                if (next == containsAll) toggled.remove(playlist.id) else toggled[playlist.id] = next
+                            } else if (existing > 0) {
+                                duplicateTarget = playlist
+                            } else {
+                                viewModel.addToPlaylist(tracks, playlist)
+                                close()
+                            }
+                        },
+                    )
+                }
+            }
+
+            if (single) {
+                Spacer(Modifier.height(12.dp))
+                PillButton(
+                    text = stringResource(R.string.common_done),
+                    onClick = {
+                        val byId = playlists.associateBy { it.playlist.id }
+                        val add = toggled.filterValues { it }.keys.mapNotNull { byId[it]?.playlist }
+                        val remove = toggled.filterValues { !it }.keys.mapNotNull { byId[it]?.playlist }
+                        viewModel.applySelection(tracks.first(), add, remove)
+                        close()
+                    },
+                )
             }
         }
+    }
+
+    duplicateTarget?.let { playlist ->
+        val missing = tracks.filter { track -> playlist.contents.none { it.uri == track.uri } }
+        val allPresent = missing.isEmpty()
+        AlertDialog(
+            onDismissRequest = { duplicateTarget = null },
+            containerColor = MusiqueColors.cardRaised,
+            title = { Text(stringResource(R.string.playlist_already_added), color = MusiqueColors.textPrimary) },
+            text = {
+                Text(
+                    stringResource(
+                        if (allPresent) R.string.playlist_already_added_all else R.string.playlist_already_added_some,
+                        playlist.attributes.name,
+                    ),
+                    color = MusiqueColors.textSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    duplicateTarget = null
+                    viewModel.addToPlaylist(if (allPresent) tracks else missing, playlist)
+                    close()
+                }) {
+                    Text(
+                        stringResource(if (allPresent) R.string.playlist_add_anyway else R.string.playlist_add_new_ones),
+                        color = MusiqueColors.textPrimary,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    duplicateTarget = null
+                    if (!allPresent) {
+                        viewModel.addToPlaylist(tracks, playlist)
+                        close()
+                    }
+                }) {
+                    Text(
+                        stringResource(if (allPresent) R.string.playlist_dont_add else R.string.playlist_add_all),
+                        color = MusiqueColors.textSecondary,
+                    )
+                }
+            },
+        )
     }
 }
 
 @Composable
 fun TrackInfoHeader(tracks: List<Track>) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-    ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         if (tracks.size == 1) {
             val track = tracks.first()
-            Row(
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     shape = RoundedCornerShape(8.dp),
@@ -222,10 +292,7 @@ fun TrackInfoHeader(tracks: List<Track>) {
                 }
             }
         } else {
-            // Multiple tracks - show preview
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 tracks.take(3).forEach { track ->
                     val artworkUrl = remember(track) {
                         ALBUM_COVER_URL + (track.album?.getCover(CoverSize.SMALL)?.uri ?: "")
@@ -243,10 +310,7 @@ fun TrackInfoHeader(tracks: List<Track>) {
                                 monochrome = LocalUiSettings.current.monochromeTracks
                             )
                         } else {
-                            Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center
-                            ) {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Outlined.MusicNote,
                                     contentDescription = null,
@@ -274,21 +338,18 @@ fun TrackInfoHeader(tracks: List<Track>) {
 private fun PlaylistItem(
     playlistName: String,
     artworkUrl: String?,
-    trackCount: Int,
-    existingCount: Int,
-    isInPlaylist: Boolean,
-    onAddClick: () -> Unit,
-    onRemoveClick: () -> Unit,
+    subtitle: String,
+    checkMode: Boolean,
+    ticked: Boolean,
+    onClick: () -> Unit,
 ) {
-    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val interaction = remember { MutableInteractionSource() }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .clickable(interactionSource = interaction, indication = null) {
-                if (isInPlaylist) onRemoveClick() else onAddClick()
-            }
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .padding(vertical = 6.dp)
     ) {
         Box(
@@ -326,7 +387,7 @@ private fun PlaylistItem(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = if (isInPlaylist) "$existingCount track${if (existingCount > 1) "s" else ""} in playlist" else "$trackCount tracks",
+                text = subtitle,
                 style = MusiqueType.rowSubtitle,
                 color = MusiqueColors.textTertiary,
                 maxLines = 1
@@ -335,11 +396,34 @@ private fun PlaylistItem(
 
         Spacer(Modifier.width(8.dp))
 
-        SheetRoundButton(
-            icon = if (isInPlaylist) Icons.Default.Remove else Icons.Default.Add,
-            contentDescription = stringResource(if (isInPlaylist) R.string.common_remove else R.string.common_add),
-            tint = if (isInPlaylist) MusiqueSheetDefaults.destructive else MaterialTheme.colorScheme.primary,
-            onClick = { if (isInPlaylist) onRemoveClick() else onAddClick() }
-        )
+        if (checkMode) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .background(if (ticked) MusiqueColors.textPrimary else Color.Transparent)
+                    .then(
+                        if (ticked) Modifier
+                        else Modifier.background(Color.White.copy(alpha = 0.12f), CircleShape)
+                    )
+            ) {
+                if (ticked) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = stringResource(R.string.in_playlist),
+                        tint = MusiqueColors.cardRaised,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        } else {
+            Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = stringResource(R.string.common_add),
+                tint = MusiqueColors.textPrimary,
+                modifier = Modifier.size(24.dp),
+            )
+        }
     }
 }
