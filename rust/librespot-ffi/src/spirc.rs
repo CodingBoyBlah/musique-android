@@ -373,6 +373,12 @@ impl SpircRuntime {
         let repeat = repeat_mode.eq(&RepeatMode::All);
         let repeat_track = repeat_mode.eq(&RepeatMode::Track);
 
+        // An explicit shuffle choice (the Shuffle buttons) wins over the current toggle; repeat
+        // always follows the user's saved mode.
+        let shuffle = match options.context_options {
+            Some(LoadContextOptions::Options(ref requested)) => requested.shuffle,
+            _ => shuffle,
+        };
         let context_options = LoadContextOptions::Options(Options {
             shuffle,
             repeat,
