@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sleep_timer">Sleep timer</string>
+    <string name="sleep_timer_end_of_track">End of track</string>
+    <string name="sleep_timer_off">Turn off timer</string>
+    <string name="sleep_timer_active_end_of_track">Music stops at the end of this track</string>
+    <plurals name="sleep_timer_minutes">
+        <item quantity="one">%d minute</item>
+        <item quantity="other">%d minutes</item>
+    </plurals>
+    <plurals name="sleep_timer_minutes_left">
+        <item quantity="one">Music stops in %d minute</item>
+        <item quantity="other">Music stops in %d minutes</item>
+    </plurals>
+</resources>

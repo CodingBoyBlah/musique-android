@@ -96,6 +96,7 @@ fun TrackInfoBottomSheet(
     onScrollToLiked: (() -> Unit)? = null,
     onAddToWidget: (() -> Unit)? = null,
     onRemoveFromPlaylist: (() -> Unit)? = null,
+    onSleepTimer: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -295,6 +296,19 @@ fun TrackInfoBottomSheet(
                         onDismiss()
                     }
                 )
+            }
+
+            if (onSleepTimer != null) {
+                SheetActionGroup {
+                    SheetActionRow(
+                        label = stringResource(R.string.sleep_timer),
+                        icon = Icons.Rounded.Bedtime,
+                        onClick = {
+                            onDismiss()
+                            onSleepTimer()
+                        }
+                    )
+                }
             }
         }
     }

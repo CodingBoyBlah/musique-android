@@ -126,6 +126,15 @@ fun GlobalPopupHost(
                         }
                     },
                     onRemoveFromPlaylist = popup.onRemoveFromPlaylist,
+                    onSleepTimer = if (popup.nowPlaying) {
+                        { GlobalPopupController.show(PopupSpec.SleepTimer()) }
+                    } else null,
+                )
+            }
+
+            is PopupSpec.SleepTimer -> {
+                app.musique.ui.components.bottomsheet.playback.SleepTimerBottomSheet(
+                    onDismiss = { GlobalPopupController.dismiss(popup.id) },
                 )
             }
 

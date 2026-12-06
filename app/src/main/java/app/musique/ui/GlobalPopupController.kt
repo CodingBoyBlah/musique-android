@@ -45,6 +45,12 @@ sealed class PopupSpec(
         val isLiked: Boolean = false,
         /** Set when opened from a playlist you can edit: shows "Remove from this playlist". */
         val onRemoveFromPlaylist: (() -> Unit)? = null,
+        /** Opened from now playing: adds the sleep timer, like Spotify's now playing menu. */
+        val nowPlaying: Boolean = false,
+        override val id: String = UUID.randomUUID().toString(),
+    ) : PopupSpec(id)
+
+    data class SleepTimer(
         override val id: String = UUID.randomUUID().toString(),
     ) : PopupSpec(id)
 
