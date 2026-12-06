@@ -8,6 +8,18 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.rounded.Album
+import app.musique.core.catalog.CatalogArtistRef
+import app.musique.ui.components.SmartImage
+import app.musique.ui.screens.library.artist.ShelfCard
+import app.musique.ui.screens.library.artist.cardShelf
+import app.musique.ui.screens.library.artist.formatCount
+import app.musique.ui.screens.library.artist.releaseTypeLabel
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
@@ -20,7 +32,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -89,6 +100,8 @@ fun SharedTransitionScope.AlbumDetailScreen(
     artistClick: (uri: String) -> Unit,
     artworkClick: (uri: String) -> Unit,
     highlightTrackUri: String? = null,
+    onOpenUri: (String) -> Unit = {},
+    onOpenDiscography: (artistUri: String) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
 
@@ -134,6 +147,10 @@ fun SharedTransitionScope.AlbumDetailScreen(
             val spirc = viewModel.spirc
             val likedTracksId by viewModel.likedTrackIds.collectAsState()
             val isSaved by viewModel.isSaved.collectAsState()
+            val page by viewModel.page.collectAsState()
+            val similar by viewModel.similar.collectAsState()
+            val pageTracks = remember(page) { page?.tracks.orEmpty().associateBy { it.uri } }
+            val multiDisc = (page?.discCount ?: 1) > 1
 
             val context = LocalContext.current
             val scope = rememberCoroutineScope()
@@ -148,12 +165,13 @@ fun SharedTransitionScope.AlbumDetailScreen(
                     highlightedUri = null
                 }
             }
-            LaunchedEffect(highlightTrackUri, tracks) {
+            LaunchedEffect(highlightTrackUri, tracks, multiDisc) {
                 if (highlightTrackUri != null && tracks.isNotEmpty()) {
                     val index = tracks.indexOfFirst { it.uri == highlightTrackUri }
                     if (index >= 0) {
-                        // Hero, action row and spacer come before the first track.
-                        lazyList.scrollToItem(index + 3)
+                        // Hero, action row and spacer come before the first track, plus one header per disc.
+                        val disc = pageTracks[highlightTrackUri]?.discNumber ?: 1
+                        lazyList.scrollToItem(index + 3 + if (multiDisc) disc else 0)
                     }
                 }
             }
@@ -168,13 +186,14 @@ fun SharedTransitionScope.AlbumDetailScreen(
             val albumArtistsLine = remember(album.artists) {
                 album.artists.joinToString(", ") { it.name }
             }
-            val artistAvatarUrls = remember(album.artists) {
-                album.artists.mapNotNull { artist ->
-                    artist.getCover(CoverSize.SMALL)?.uri?.let { ALBUM_COVER_URL + it }
-                }
+            val artistAvatarUrls = remember(album.artists, page) {
+                page?.artists?.mapNotNull { it.imageUrl }?.takeIf { it.isNotEmpty() }
+                    ?: album.artists.mapNotNull { artist ->
+                        artist.getCover(CoverSize.SMALL)?.uri?.let { ALBUM_COVER_URL + it }
+                    }
             }
             val yearText = album.date.takeIf { it.isSet() }?.year?.toString()
-            val albumTypeLabel = stringResource(R.string.detail_album_type)
+            val albumTypeLabel = page?.type?.let { releaseTypeLabel(it) } ?: stringResource(R.string.detail_album_type)
             val metadataLine = if (yearText != null) "$albumTypeLabel · $yearText" else albumTypeLabel
             val totalRuntimeMs = remember(tracks) { tracks.sumOf { it.duration } }
             val secondaryActionColor = Color.White.copy(alpha = 0.14f)
@@ -236,11 +255,36 @@ fun SharedTransitionScope.AlbumDetailScreen(
                         Spacer(modifier = Modifier.height(0.dp))
                     }
 
-                    itemsIndexed(
-                        items = tracks,
-                        key = { _, track -> "album_song_${track.uri}" },
-                        contentType = { _, _ -> "album_track" },
-                    ) { index, track ->
+                    tracks.forEachIndexed { index, track ->
+                        val disc = pageTracks[track.uri]?.discNumber ?: 1
+                        val previousDisc = tracks.getOrNull(index - 1)?.let { pageTracks[it.uri]?.discNumber ?: 1 }
+                        if (multiDisc && disc != previousDisc) {
+                            item(key = "album_disc_$disc", contentType = "album_disc") {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(
+                                        start = MusiqueDimens.screenPadding,
+                                        end = MusiqueDimens.screenPadding,
+                                        top = if (index == 0) 0.dp else 20.dp,
+                                        bottom = 8.dp,
+                                    ),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Album,
+                                        contentDescription = null,
+                                        tint = MusiqueColors.textSecondary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = stringResource(R.string.album_disc, disc),
+                                        style = MusiqueType.rowTitle,
+                                        color = MusiqueColors.textSecondary,
+                                    )
+                                }
+                            }
+                        }
+                        item(key = "album_song_${track.uri}", contentType = "album_track") {
                         val isHighlighted = track.uri == highlightedUri
                         val isCurrent = currentTrack?.uri == track.uri
                         val isLiked = track.id in likedTracksId
@@ -251,12 +295,19 @@ fun SharedTransitionScope.AlbumDetailScreen(
                             Color.White.copy(alpha = 0.07f)
                         }
 
-                        val trackArtists = remember(track.artists, albumArtistIds) {
+                        val pageTrack = pageTracks[track.uri]
+                        val trackArtists = remember(track.artists, albumArtistIds, pageTrack) {
                             val trackIds = track.artists.map { it.id }.toSet()
-                            if (trackIds.isNotEmpty() && trackIds != albumArtistIds) {
+                            val names = if (trackIds.isNotEmpty() && trackIds != albumArtistIds) {
                                 track.artists.joinToString(", ") { it.name }
                             } else null
+                            listOfNotNull(names, pageTrack?.playcount?.takeIf { it > 0 }?.let(::formatCount))
+                                .joinToString(" · ").ifEmpty { null }
                         }
+                        val discTracks = if (multiDisc) tracks.count { (pageTracks[it.uri]?.discNumber ?: 1) == disc } else tracks.size
+                        val discIndex = if (multiDisc) {
+                            tracks.take(index).count { (pageTracks[it.uri]?.discNumber ?: 1) == disc }
+                        } else index
 
                         val (startGestures, endGestures) = rememberTrackGestures(track, isLiked)
                         val longPressAction = remember(swipeSettings, track) {
@@ -264,8 +315,8 @@ fun SharedTransitionScope.AlbumDetailScreen(
                         }
 
                         GroupedTrackItemContainer(
-                            index = index,
-                            count = tracks.size,
+                            index = discIndex,
+                            count = discTracks,
                             containerColor = Color.Transparent,
                             dividerStartInset = 52.dp,
                         ) {
@@ -275,7 +326,7 @@ fun SharedTransitionScope.AlbumDetailScreen(
                                 containerColor = rowContainer,
                             ) {
                                 CiderDetailTrackRow(
-                                    trackIndex = index,
+                                    trackIndex = pageTrack?.trackNumber?.takeIf { it > 0 }?.minus(1) ?: discIndex,
                                     title = track.name,
                                     durationMs = track.duration,
                                     subtitle = trackArtists,
@@ -312,6 +363,7 @@ fun SharedTransitionScope.AlbumDetailScreen(
                                 )
                             }
                         }
+                        }
                     }
 
                     if (tracks.isNotEmpty()) {
@@ -343,6 +395,50 @@ fun SharedTransitionScope.AlbumDetailScreen(
                             )
                         }
                     }
+
+                    page?.let { albumPage ->
+                        items(albumPage.artists, key = { "album_artist_${it.uri}" }) { artist ->
+                            AlbumArtistRow(artist = artist, onClick = { artistClick(artist.uri) })
+                        }
+                        if (albumPage.copyrights.isNotEmpty() || albumPage.label != null) {
+                            item(key = "album_copyrights") {
+                                Column(
+                                    modifier = Modifier.padding(
+                                        horizontal = MusiqueDimens.screenPadding,
+                                        vertical = 12.dp,
+                                    ),
+                                ) {
+                                    val lines = albumPage.copyrights.map { copyrightLine(it.text, it.type) }
+                                        .ifEmpty { listOfNotNull(albumPage.label) }
+                                    lines.forEach { line ->
+                                        Text(
+                                            text = line,
+                                            style = MusiqueType.caption,
+                                            color = MusiqueColors.textTertiary,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        val primary = albumPage.artists.firstOrNull()
+                        if (primary != null) {
+                            cardShelf(
+                                key = "album_more_by",
+                                title = context.getString(R.string.album_more_by, primary.name),
+                                cards = albumPage.moreByArtist.map {
+                                    ShelfCard(it.uri, it.name, it.date?.year?.toString(), it.coverUrl)
+                                },
+                                onClick = { card -> onOpenUri(card.uri) },
+                                onShowAll = { onOpenDiscography(primary.uri) },
+                            )
+                        }
+                    }
+                    cardShelf(
+                        key = "album_similar",
+                        title = context.getString(R.string.album_you_might_like),
+                        cards = similar.map { ShelfCard(it.uri, it.name, it.artists.firstOrNull()?.name, it.coverUrl) },
+                        onClick = { card -> onOpenUri(card.uri) },
+                    )
                 }
 
                 DetailFloatingTopBar(
@@ -395,5 +491,39 @@ fun SharedTransitionScope.AlbumDetailScreen(
                 }
             }
         }
+    }
+}
+
+/** ℗ / © lines as Spotify prints them under an album, adding the symbol when the text lacks it. */
+private fun copyrightLine(text: String, type: String?): String {
+    val symbol = when (type?.uppercase()) {
+        "P" -> "℗"
+        "C" -> "©"
+        else -> return text
+    }
+    return if (text.startsWith(symbol) || text.startsWith("(${type})", ignoreCase = true)) text else "$symbol $text"
+}
+
+@Composable
+private fun AlbumArtistRow(artist: CatalogArtistRef, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = MusiqueDimens.screenPadding, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SmartImage(
+            url = artist.imageUrl,
+            imageSize = 48.dp,
+            shape = CircleShape,
+            monochrome = LocalUiSettings.current.monochromeArtists,
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = artist.name,
+            style = MusiqueType.rowTitle,
+            color = MusiqueColors.textPrimary,
+        )
     }
 }

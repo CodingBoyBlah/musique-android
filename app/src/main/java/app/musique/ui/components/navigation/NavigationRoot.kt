@@ -195,7 +195,9 @@ fun SharedTransitionScope.NavigationRoot(
                     },
                     artworkClick = { uri ->
                         backStack.add(Route.TrackScreen(uri))
-                    }
+                    },
+                    onOpenUri = { uri -> backStack.openCatalogUri(uri) },
+                    onOpenDiscography = { artistUri -> backStack.add(Route.DiscographyScreen(artistUri)) },
                 )
             }
 

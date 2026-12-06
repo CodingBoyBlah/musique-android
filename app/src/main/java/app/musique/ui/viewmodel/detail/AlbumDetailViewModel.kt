@@ -5,6 +5,9 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.musique.core.SpClient
+import app.musique.core.catalog.AlbumPage
+import app.musique.core.catalog.CatalogClient
+import app.musique.core.catalog.CatalogRelease
 import app.musique.core.model.PlayableAudio
 import app.musique.core.model.Track
 import app.musique.core.model.toPlayableAudio
@@ -43,7 +46,49 @@ class AlbumDetailViewModel @Inject constructor(
     val json: Json,
     val likedDao: LikedDao,
     private val savedStateHandle: SavedStateHandle,
+    private val catalog: CatalogClient,
 ) : ViewModel() {
+
+    private val _page = MutableStateFlow<AlbumPage?>(null)
+
+    /** Spotify's album page data: play counts, discs, label and copyrights, more by the artist. */
+    val page: StateFlow<AlbumPage?> = _page
+
+    private val _similar = MutableStateFlow<List<CatalogRelease>>(emptyList())
+
+    /** "You might also like", seeded from the album's first song. */
+    val similar: StateFlow<List<CatalogRelease>> = _similar
+
+    private fun loadPage(albumUri: String) {
+        if (_page.value?.uri == albumUri) return
+        viewModelScope.launch {
+            val page = try {
+                catalog.album(albumUri)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w("AlbumDetailViewModel", "Could not load the album page", error)
+                return@launch
+            }
+            if (_lastAlbumUri != albumUri) return@launch
+            _page.value = page
+            page.saved?.let { saved -> if (_uiState.value.album?.uri == albumUri) _isSaved.value = saved }
+            val seed = page.tracks.firstOrNull()?.uri ?: return@launch
+            val similar = try {
+                catalog.similarAlbums(seed)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w("AlbumDetailViewModel", "Could not load similar albums", error)
+                emptyList()
+            }
+            if (_lastAlbumUri == albumUri) {
+                val artistUris = page.artists.map { it.uri }.toSet()
+                _similar.value = similar.filter { it.uri != albumUri && it.artists.none { a -> a.uri in artistUris } }
+                    .ifEmpty { similar.filter { it.uri != albumUri } }
+            }
+        }
+    }
 
     private val _uiState = MutableStateFlow(
         savedStateHandle.get<String>(ALBUM_STATE_KEY)?.let {
@@ -138,6 +183,7 @@ class AlbumDetailViewModel @Inject constructor(
 
     suspend fun loadAlbum(albumUri: String) {
         _lastAlbumUri = albumUri
+        loadPage(albumUri)
         try {
             val album = withContext(Dispatchers.IO) {
                 metadata.getAlbumMetadata(albumUri)
@@ -167,7 +213,7 @@ class AlbumDetailViewModel @Inject constructor(
                 tracks = tracks,
             )
             _uiState.value = newState
-            _isSaved.value = false
+            _isSaved.value = _page.value?.takeIf { it.uri == albumUri }?.saved ?: false
             checkIsSaved(albumUri)
             saveState(newState)
         } catch (e: Exception) {
