@@ -84,6 +84,7 @@ import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.rememberNavBackStack
 import app.musique.MainActivity.MainActivity.LocalSharedTransitionScope
 import app.musique.core.AuthManager
+import app.musique.core.SpotifyLinkResolver
 import app.musique.core.jam.JamNative
 import app.musique.core.model.Episode
 import app.musique.core.spirc.VolumeController
@@ -756,14 +757,20 @@ class MainActivity : ComponentActivity() {
             val token = withContext(Dispatchers.IO) { JamNative.extractToken(uri.toString()) }
             if (!token.isNullOrBlank()) {
                 GlobalPopupController.show(PopupSpec.JamJoin(token))
+                return null
             }
-            return null
+            // Not a Jam: Blend invites and shared pages come as short links too.
+            val resolved = withContext(Dispatchers.IO) { SpotifyLinkResolver.resolve(uri.toString()) }
+            return resolved?.let { parseDeepLinkUriToNavKey(it.toUri()) }
         }
 
         // spotify:x:y (opaque)
         if (uri.scheme == "spotify" && uri.host == null) {
             val ssp = uri.schemeSpecificPart ?: return null
             val parts = ssp.split(":")
+            if (parts.firstOrNull() == "blend") {
+                return Route.BlendScreen(parts.drop(1).lastOrNull { it.isNotBlank() && it != "invitation" })
+            }
             if (parts.size == 2) {
                 val type = parts[0]
 
@@ -794,6 +801,9 @@ class MainActivity : ComponentActivity() {
 
         // https://open.spotify.com/x/y
         if (uri.scheme == "https" && uri.host == "open.spotify.com") {
+            if (uri.pathSegments.firstOrNull() == "blend") {
+                return Route.BlendScreen(SpotifyLinkResolver.blendInvitationId(uri))
+            }
             val segments = uri.pathSegments
             if (segments.size >= 2) {
                 val type = segments[0]

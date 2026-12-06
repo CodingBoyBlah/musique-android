@@ -39,6 +39,10 @@ sealed interface Route : NavKey {
     @Serializable
     data class ProfileFollowsScreen(val profileUri: String, val following: Boolean) : Route, NavKey
 
+    /** Create a Blend (no [invitationId]) or join one from an invite link; lists your Blends. */
+    @Serializable
+    data class BlendScreen(val invitationId: String? = null) : Route, NavKey
+
     /**
      * Screen for Podcast shows
      */

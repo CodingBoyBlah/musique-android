@@ -141,6 +141,7 @@ fun SharedTransitionScope.PlaylistScreen(
     onAuthorClick: (profile: Profile) -> Unit,
     onBack: () -> Unit,
     header: (@Composable (playlist: Playlist, artworkUrl: String?) -> Unit)? = null,
+    rowAccessory: (@Composable (trackUri: String) -> Unit)? = null,
 ) {
     val uiState by viewModel.uiState.collectAsState()
 
@@ -175,6 +176,7 @@ fun SharedTransitionScope.PlaylistScreen(
                 onAuthorClick = onAuthorClick,
                 onBack = onBack,
                 header = header,
+                rowAccessory = rowAccessory,
             )
         }
     }
@@ -189,6 +191,7 @@ private fun PlaylistContent(
     onAuthorClick: (profile: Profile) -> Unit,
     onBack: () -> Unit,
     header: (@Composable (playlist: Playlist, artworkUrl: String?) -> Unit)?,
+    rowAccessory: (@Composable (trackUri: String) -> Unit)? = null,
 ) {
     val tracks = playlist.contents
     val likedIds by viewModel.likedTrackIds.collectAsState(initial = emptySet())
@@ -543,7 +546,9 @@ private fun PlaylistContent(
                                         },
                                         onArtworkClick = { onArtworkClick(resolved) },
                                         onMoreClick = { openTrackMenu(resolved, row.index, isLiked) },
-                                        trailingAccessory = if (author != null && authors.size > 1) {
+                                        trailingAccessory = if (rowAccessory != null) {
+                                            { rowAccessory(row.trackUri) }
+                                        } else if (author != null && authors.size > 1) {
                                             {
                                                 UserChipAvatar(
                                                     artworkUrl = author.imageUrl,

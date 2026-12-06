@@ -37,7 +37,10 @@ import app.musique.ui.screens.library.LibraryScreen
 import app.musique.ui.screens.library.LikedScreen
 import app.musique.ui.screens.library.PlaylistScreen
 import app.musique.ui.screens.library.ProfileDetailScreen
+import app.musique.ui.screens.library.playlist.rememberSpecialPlaylistSlots
+import app.musique.ui.screens.library.playlist.BlendScreen
 import app.musique.ui.screens.library.ProfileFollowsScreen
+import app.musique.ui.viewmodel.library.BlendViewModel
 import app.musique.ui.viewmodel.library.ProfileFollowsViewModel
 import app.musique.ui.screens.library.album.AlbumDetailScreen
 import app.musique.ui.screens.library.artist.ArtistDetailScreen
@@ -221,8 +224,15 @@ fun SharedTransitionScope.NavigationRoot(
                 LaunchedEffect(it.playlistUri) {
                     viewModel.loadPlaylist(it.playlistUri, false)
                 }
+                val special = rememberSpecialPlaylistSlots(
+                    playlistUri = it.playlistUri,
+                    onProfileClick = { uri -> backStack.add(Route.ProfileScreen(uri)) },
+                    onLeft = { backStack.popKeepingRoot() },
+                )
                 PlaylistScreen(
                     viewModel = viewModel,
+                    header = special.header,
+                    rowAccessory = special.rowAccessory,
                     onBack = {
                         backStack.popKeepingRoot()
                     },
@@ -276,6 +286,15 @@ fun SharedTransitionScope.NavigationRoot(
                             if (card.isArtist) Route.ArtistScreen(card.uri) else Route.ProfileScreen(card.uri)
                         )
                     },
+                )
+            }
+
+            entry<Route.BlendScreen>(metadata = EntryScopedViewModels + navRank(4)) {
+                BlendScreen(
+                    viewModel = hiltViewModel<BlendViewModel>(),
+                    invitationId = it.invitationId,
+                    onBack = { backStack.popKeepingRoot() },
+                    onOpenPlaylist = { uri -> backStack.add(Route.PlaylistScreen(uri)) },
                 )
             }
 
