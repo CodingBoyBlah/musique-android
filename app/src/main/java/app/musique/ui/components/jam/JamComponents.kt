@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -47,6 +48,8 @@ import app.musique.ui.GlobalPopupController
 import app.musique.ui.PopupSpec
 import app.musique.ui.components.SmartImage
 import app.musique.ui.components.bottomsheet.MusiqueSheetDefaults
+import app.musique.ui.components.bottomsheet.SheetActionGroup
+import app.musique.ui.components.bottomsheet.SheetActionRow
 import app.musique.ui.theme.MusiqueColors
 import app.musique.ui.theme.MusiqueType
 import app.musique.ui.viewmodel.jam.JamViewModel
@@ -141,6 +144,7 @@ fun jamTitle(jam: Jam): String {
  */
 @Composable
 fun JamNowPlayingBanner(modifier: Modifier = Modifier) {
+    if (LocalInspectionMode.current) return
     val viewModel: JamViewModel = hiltViewModel()
     val jam by viewModel.jam.collectAsState()
     AnimatedVisibility(
@@ -191,6 +195,7 @@ fun JamNowPlayingBanner(modifier: Modifier = Modifier) {
 /** Mini player: a small Jam mark next to the title while in a Jam. Nothing otherwise. */
 @Composable
 fun JamMiniPlayerBadge(modifier: Modifier = Modifier) {
+    if (LocalInspectionMode.current) return
     val viewModel: JamViewModel = hiltViewModel()
     val jam by viewModel.jam.collectAsState()
     val current = jam ?: return
@@ -222,6 +227,7 @@ fun JamMiniPlayerBadge(modifier: Modifier = Modifier) {
  */
 @Composable
 fun JamDevicesEntry(modifier: Modifier = Modifier) {
+    if (LocalInspectionMode.current) return
     val viewModel: JamViewModel = hiltViewModel()
     val jam by viewModel.jam.collectAsState()
     val accent = MaterialTheme.colorScheme.primary
@@ -288,6 +294,7 @@ fun JamDevicesEntry(modifier: Modifier = Modifier) {
  */
 @Composable
 fun JamAddedByAvatar(trackUri: String, modifier: Modifier = Modifier, size: Dp = 22.dp) {
+    if (LocalInspectionMode.current) return
     val viewModel: JamViewModel = hiltViewModel()
     val jam by viewModel.jam.collectAsState()
     val adder = jam?.adderOf(trackUri) ?: return
@@ -297,4 +304,35 @@ fun JamAddedByAvatar(trackUri: String, modifier: Modifier = Modifier, size: Dp =
         size = size,
         modifier = modifier.semantics { contentDescription = description },
     )
+}
+
+/**
+ * Context menus: Spotify's "Start a Jam". Plays [contextUri] / [trackUri] here (when given), opens
+ * the Jam around it and shows the Jam sheet. Nothing while already in a Jam or before Spotify is
+ * connected. Leave both null to start the Jam around what is already playing.
+ */
+@Composable
+fun JamStartMenuGroup(
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    contextUri: String? = null,
+    trackUri: String? = null,
+) {
+    if (LocalInspectionMode.current) return
+    val viewModel: JamViewModel = hiltViewModel()
+    val jam by viewModel.jam.collectAsState()
+    val available by viewModel.available.collectAsState()
+    if (jam != null || !available) return
+    SheetActionGroup(modifier) {
+        SheetActionRow(
+            label = stringResource(R.string.jam_start_with_this),
+            supportingText = stringResource(R.string.jam_start_with_this_desc),
+            icon = Icons.Rounded.Groups,
+            onClick = {
+                onDismiss()
+                viewModel.startWith(contextUri, trackUri)
+                openJamSheet()
+            },
+        )
+    }
 }

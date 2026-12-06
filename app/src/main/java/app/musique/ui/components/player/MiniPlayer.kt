@@ -1,5 +1,6 @@
 package app.musique.ui.components.player
 
+import app.musique.ui.components.jam.JamMiniPlayerBadge
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -464,6 +465,8 @@ private fun MiniPlayerCard(
                     inactiveColor = MusiqueColors.trackInactive,
                 )
             }
+
+            JamMiniPlayerBadge(Modifier.padding(end = 6.dp))
 
             Surface(
                 modifier = Modifier

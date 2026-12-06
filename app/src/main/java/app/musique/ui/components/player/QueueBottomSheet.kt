@@ -1,5 +1,6 @@
 package app.musique.ui.components.player
 
+import app.musique.ui.components.jam.JamAddedByAvatar
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.layout.ColumnScope
@@ -837,6 +838,7 @@ private fun QueueTrackRow(
                 )
             }
         }
+        JamAddedByAvatar(audio.uri, Modifier.padding(start = 8.dp))
         if (audio.duration > 0) {
             Text(
                 text = formatPlayerTime(audio.duration),

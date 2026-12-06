@@ -1,5 +1,6 @@
 package app.musique.ui.components.bottomsheet.playlist
 
+import app.musique.ui.components.jam.JamStartMenuGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
@@ -185,6 +186,8 @@ fun PlaylistActionsSheet(
                     }
                 }
             }
+
+            JamStartMenuGroup(onDismiss = onDismiss, contextUri = playlist.uri)
 
             SheetActionGroup {
                 SheetActionRow(

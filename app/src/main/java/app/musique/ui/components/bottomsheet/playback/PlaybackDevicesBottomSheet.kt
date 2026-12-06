@@ -1,5 +1,6 @@
 package app.musique.ui.components.bottomsheet.playback
 
+import app.musique.ui.components.jam.JamDevicesEntry
 import app.musique.ui.components.bottomsheet.*
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -175,6 +176,8 @@ fun PlaybackDevicesBottomSheet(
                     )
                 }
             }
+
+            JamDevicesEntry()
 
             LazyColumn(
                 modifier = Modifier.weight(1f),

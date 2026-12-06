@@ -752,6 +752,13 @@ class MainActivity : ComponentActivity() {
     }
 
     suspend fun parseDeepLinkUriToNavKey(uri: Uri): NavKey? {
+        // Jam invites: open.spotify.com/(intl-xx/)socialsession/{token} and spotify:socialsession:{token}.
+        if (uri.toString().contains("socialsession", ignoreCase = true)) {
+            app.musique.core.jam.JamLinks.tokenIn(uri.toString())?.let { token ->
+                GlobalPopupController.show(PopupSpec.JamJoin(token))
+                return null
+            }
+        }
         // https://spotify.link/{shortcode} - resolve the invite to a Jam token.
         if (uri.host == "spotify.link" && (uri.scheme == "https" || uri.scheme == "http")) {
             val token = withContext(Dispatchers.IO) { JamNative.extractToken(uri.toString()) }

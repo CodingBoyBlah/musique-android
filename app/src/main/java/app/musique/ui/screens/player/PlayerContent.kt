@@ -1,5 +1,6 @@
 package app.musique.ui.screens.player
 
+import app.musique.ui.components.jam.JamNowPlayingBanner
 import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
@@ -140,18 +141,21 @@ fun PlayerContent(
 
     val chrome = PlayerChrome(
         titleRow = { compact, rowModifier ->
-            NowPlayingTitleRow(
-                audio = audio,
-                isLiked = isLiked,
-                isPlaying = isPlaying,
-                expansionFractionProvider = expansionFractionProvider,
-                onArtistClick = onArtistClick,
-                onShowClick = onShowClick,
-                onToggleFavorite = onToggleFavorite,
-                onMoreClick = onMoreClick,
-                compact = compact,
-                modifier = rowModifier,
-            )
+            Column(rowModifier) {
+                if (!compact) JamNowPlayingBanner(Modifier.padding(bottom = 10.dp))
+                NowPlayingTitleRow(
+                    audio = audio,
+                    isLiked = isLiked,
+                    isPlaying = isPlaying,
+                    expansionFractionProvider = expansionFractionProvider,
+                    onArtistClick = onArtistClick,
+                    onShowClick = onShowClick,
+                    onToggleFavorite = onToggleFavorite,
+                    onMoreClick = onMoreClick,
+                    compact = compact,
+                    modifier = Modifier,
+                )
+            }
         },
         speedControl = {
             if (isEpisode) {

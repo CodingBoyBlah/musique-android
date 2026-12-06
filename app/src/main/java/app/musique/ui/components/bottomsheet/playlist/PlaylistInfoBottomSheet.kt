@@ -1,5 +1,6 @@
 package app.musique.ui.components.bottomsheet.playlist
 
+import app.musique.ui.components.jam.JamStartMenuGroup
 import app.musique.ui.components.bottomsheet.*
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material.icons.automirrored.rounded.*
@@ -201,6 +202,8 @@ fun PlaylistInfoBottomSheet(
                     onClick = { defaultCopy() }
                 )
             }
+
+            JamStartMenuGroup(onDismiss = onDismiss, contextUri = playlist.uri)
 
             if (onRemoveFromLibrary != null) {
                 SheetActionGroup {

@@ -1,5 +1,6 @@
 package app.musique.ui.components.bottomsheet.track
 
+import app.musique.ui.components.jam.JamStartMenuGroup
 import app.musique.ui.components.bottomsheet.*
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material.icons.automirrored.rounded.*
@@ -297,6 +298,9 @@ fun TrackInfoBottomSheet(
                     }
                 )
             }
+
+            // From now playing (where the sleep timer shows) the Jam forms around what's playing.
+            JamStartMenuGroup(onDismiss = onDismiss, trackUri = track.uri.takeIf { onSleepTimer == null })
 
             if (onSleepTimer != null) {
                 SheetActionGroup {
