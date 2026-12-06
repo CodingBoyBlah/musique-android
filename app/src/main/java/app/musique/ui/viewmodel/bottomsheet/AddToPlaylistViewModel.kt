@@ -40,6 +40,18 @@ class AddToPlaylistViewModel @Inject constructor(
 
     private val artworkCache = HashMap<String, String?>()
 
+    /** Signed-in username, to tell your own playlists from followed ones. */
+    val username = usernameFlow
+
+    /** "Remove from Your Library", or "Delete playlist" for your own. */
+    fun removeFromLibrary(playlist: Playlist, deleting: Boolean) {
+        viewModelScope.launch {
+            runCatching { editor.setInLibrary(playlist.id, false) }
+                .onSuccess { toast(if (deleting) "Playlist deleted" else "Removed from Your Library") }
+                .onFailure { toast(it.message ?: "Couldn't update Your Library") }
+        }
+    }
+
     /** Playlists you can add to, liked-library ones only, most recently changed first. */
     private val playlistsWithArtwork = combine(
         playlistDao.getPlaylistsWithItemsFlow(),

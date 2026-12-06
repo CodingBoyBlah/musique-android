@@ -46,7 +46,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,7 +83,11 @@ fun PlaylistInfoBottomSheet(
     onAddToQueue: (() -> Unit)? = null,
     onPlayNext: (() -> Unit)? = null,
     onToggleLike: (() -> Unit)? = null,
+    /** Your own playlist: the destructive row reads "Delete playlist" and asks first. */
+    isOwner: Boolean = false,
+    onRemoveFromLibrary: (() -> Unit)? = null,
 ) {
+    var confirmDelete by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val clipboardManager = LocalClipboard.current
@@ -191,6 +201,52 @@ fun PlaylistInfoBottomSheet(
                     onClick = { defaultCopy() }
                 )
             }
+
+            if (onRemoveFromLibrary != null) {
+                SheetActionGroup {
+                    SheetActionRow(
+                        label = stringResource(
+                            if (isOwner) R.string.playlist_delete else R.string.playlist_remove_from_library
+                        ),
+                        icon = Icons.Rounded.DeleteOutline,
+                        destructive = true,
+                        onClick = {
+                            if (isOwner) {
+                                confirmDelete = true
+                            } else {
+                                onRemoveFromLibrary()
+                                onDismiss()
+                            }
+                        }
+                    )
+                }
+            }
         }
+    }
+
+    if (confirmDelete && onRemoveFromLibrary != null) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            containerColor = MusiqueColors.cardRaised,
+            title = { Text(stringResource(R.string.playlist_delete_confirm_title), color = MusiqueColors.textPrimary) },
+            text = {
+                Text(
+                    stringResource(R.string.playlist_delete_confirm_body, playlist.attributes.name),
+                    color = MusiqueColors.textSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    onRemoveFromLibrary()
+                    onDismiss()
+                }) { Text(stringResource(R.string.playlist_delete_action), color = MusiqueSheetDefaults.destructive) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) {
+                    Text(stringResource(R.string.common_cancel), color = MusiqueColors.textPrimary)
+                }
+            },
+        )
     }
 }

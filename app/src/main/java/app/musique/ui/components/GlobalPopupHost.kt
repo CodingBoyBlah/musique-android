@@ -158,7 +158,15 @@ fun GlobalPopupHost(
             }
 
             is PopupSpec.PlaylistInfo -> {
+                val username by addToPlaylistViewModel.username.collectAsState()
                 PlaylistInfoBottomSheet(
+                    isOwner = username.isNotBlank() && popup.playlist.ownerUsername == username,
+                    onRemoveFromLibrary = {
+                        addToPlaylistViewModel.removeFromLibrary(
+                            popup.playlist,
+                            deleting = popup.playlist.ownerUsername == username,
+                        )
+                    },
                     playlist = popup.playlist,
                     artworkUrl = popup.artworkUrl,
                     onDismiss = { GlobalPopupController.dismiss(popup.id) },
