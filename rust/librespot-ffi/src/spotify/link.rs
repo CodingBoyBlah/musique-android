@@ -28,12 +28,24 @@ impl SpotifyClient {
             return None;
         }
 
-        let segments: Vec<_> = resolved.path_segments()?.collect();
+        // Localised links put a locale first: /intl-de/socialsession/<token>
+        let segments: Vec<_> = resolved
+            .path_segments()?
+            .skip_while(|segment| segment.starts_with("intl-"))
+            .collect();
 
         if segments.first()? != &"socialsession" {
             return None;
         }
 
-        Some(segments.get(1)?.to_string())
+        segments
+            .get(1)
+            .filter(|token| {
+                !token.is_empty()
+                    && token
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            })
+            .map(|token| token.to_string())
     }
 }

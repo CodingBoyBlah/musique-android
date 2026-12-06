@@ -1,6 +1,7 @@
 //! Session-scoped Jam state, request serialization, and JNI notifications.
 
 use std::{
+    collections::BTreeMap,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -13,7 +14,7 @@ use tokio::{
 };
 
 use crate::{
-    jam::{self, Jam, JoinMode},
+    jam::{self, Event, Jam, JoinMode, Setting},
     jni_utils::jni_bridge::{self, BridgeArg, JavaCallback},
 };
 
@@ -28,6 +29,10 @@ pub enum Operation {
     Kick(String),
     Info(String),
     Join(String, JoinMode),
+    /// Host: turn a Jam setting on or off
+    Setting(Setting, bool),
+    /// Guest: a Connect player command (JSON) redirected to the Jam
+    Command(String),
 }
 
 // Startup/reconnect may restore membership, but must never create a social
@@ -43,6 +48,8 @@ impl Operation {
             Self::Kick(_) => "Kick",
             Self::Info(_) => "Info",
             Self::Join(_, _) => "Join",
+            Self::Setting(_, _) => "Setting",
+            Self::Command(_) => "Command",
         }
     }
 
@@ -70,6 +77,10 @@ impl Operation {
             }
             Self::Info(token) => info(token).await.map(Some),
             Self::Join(token, join_mode) => join(token, join_mode.clone()).await.map(Some),
+            // Run by `perform` itself; they need more than these callbacks.
+            Self::Setting(_, _) | Self::Command(_) => {
+                Err(Error::unimplemented("not a basic Jam operation"))
+            }
         }
     }
 }
@@ -93,6 +104,8 @@ struct Manager {
     generation: u64,
     revision: u64,
     jam: Option<Jam>,
+    /// Who added each queued track, from Connect cluster pushes
+    added_by: BTreeMap<String, String>,
     runtime: Option<Runtime>,
     listener: Option<Arc<JavaCallback>>,
 }
@@ -114,9 +127,37 @@ impl Manager {
         }
     }
 
-    fn publish(&mut self, generation: u64, revision: Option<u64>, jam: Option<Jam>) -> bool {
+    fn ended(&self, reason: String) {
+        if let Some(listener) = &self.listener {
+            jni_bridge::dispatch(listener.clone(), 2, vec![BridgeArg::Str(reason)]);
+        }
+    }
+
+    /// New queue attribution. Not a membership change, so it does not
+    /// advance the revision that guards in-flight request results.
+    fn set_adders(&mut self, generation: u64, added_by: BTreeMap<String, String>) {
+        if self.generation != generation || self.added_by == added_by {
+            return;
+        }
+        self.added_by = added_by;
+        let changed = match &mut self.jam {
+            Some(jam) if jam.added_by != self.added_by => {
+                jam.added_by = self.added_by.clone();
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            self.notify();
+        }
+    }
+
+    fn publish(&mut self, generation: u64, revision: Option<u64>, mut jam: Option<Jam>) -> bool {
         if self.generation != generation || revision.is_some_and(|r| r != self.revision) {
             return false;
+        }
+        if let Some(jam) = &mut jam {
+            jam.added_by = self.added_by.clone();
         }
         if self.jam != jam {
             match &jam {
@@ -144,9 +185,10 @@ impl Manager {
         if self.generation != generation {
             return Err("Jam session was replaced or shut down".into());
         }
-        // Invitation previews belong only to the request callback, not the
-        // active membership or its listener. Do not advance its revision either.
-        if !matches!(operation, Operation::Info(_)) {
+        // Invitation previews and guest commands belong only to the request
+        // callback, not the active membership or its listener. Do not advance
+        // its revision either.
+        if !matches!(operation, Operation::Info(_) | Operation::Command(_)) {
             // A successful leave is authoritative even if someone joined while
             // it was pending. Reads/starts must not overwrite newer dealer state.
             let revision = if matches!(operation, Operation::Leave) {
@@ -167,6 +209,7 @@ impl Manager {
             let _ = runtime.cancel.send(true);
             runtime.task.abort();
         }
+        self.added_by.clear();
         self.publish(self.generation, None, None);
     }
 }
@@ -215,8 +258,21 @@ pub fn initialize(session: &Session) -> Result<(), Error> {
                 _ = cancelled.changed() => break None,
                 _ = shutdown.changed() => break None,
                 update = updates.recv() => match update {
-                    Some(jam) => {
-                        MANAGER.lock().unwrap().publish(task_context.generation, None, jam);
+                    Some(Event::Changed(jam)) => {
+                        MANAGER.lock().unwrap().publish(task_context.generation, None, Some(jam));
+                    }
+                    Some(Event::Ended(reason)) => {
+                        let mut manager = MANAGER.lock().unwrap();
+                        let was_in = manager.jam.is_some();
+                        if manager.publish(task_context.generation, None, None)
+                            && was_in
+                            && let Some(reason) = reason
+                        {
+                            manager.ended(reason);
+                        }
+                    }
+                    Some(Event::Queue(added_by)) => {
+                        MANAGER.lock().unwrap().set_adders(task_context.generation, added_by);
                     }
                     None => break Some("Jam update channel closed".to_string()),
                 },
@@ -313,14 +369,26 @@ async fn perform(mut context: Context, operation: Operation) -> Result<Option<Ja
                 }
                 manager.revision
             };
-            let jam = operation.execute(
-                jam::start(&context.session),
-                jam::current(&context.session),
-                jam::leave(&context.session),
-                |member_id| jam::kick(&context.session, member_id),
-                |token| jam::info(&context.session, token),
-                |token, join_mode| jam::join(&context.session, token, join_mode),
-            ).await.map_err(|error| error.to_string())?;
+            let jam = match &operation {
+                Operation::Setting(setting, enabled) => {
+                    jam::set_setting(&context.session, *setting, *enabled).await
+                }
+                Operation::Command(command) => {
+                    let command = serde_json::from_str(command)
+                        .map_err(|error| format!("invalid Jam command: {error}"))?;
+                    jam::command(&context.session, command).await.map(|()| {
+                        MANAGER.lock().unwrap().jam.clone()
+                    })
+                }
+                _ => operation.execute(
+                    jam::start(&context.session),
+                    jam::current(&context.session),
+                    jam::leave(&context.session),
+                    |member_id| jam::kick(&context.session, member_id),
+                    |token| jam::info(&context.session, token),
+                    |token, join_mode| jam::join(&context.session, token, join_mode),
+                ).await,
+            }.map_err(|error| error.to_string())?;
             let mut manager = MANAGER.lock().unwrap();
             manager.complete_request(context.generation, revision, &operation, jam)
         }) => result.unwrap_or_else(|_| Err("Jam request timed out".into())),

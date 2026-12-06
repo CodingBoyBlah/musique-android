@@ -2,11 +2,18 @@ package app.musique.core.jam
 
 import app.musique.ui.components.bottomsheet.jam.JamListenTarget
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -20,15 +27,24 @@ import javax.inject.Singleton
 class JamClient internal constructor(
     private val json: Json,
     private val backend: JamBackend,
+    private val observer: JamObserver = JamObserver.None,
 ) {
     @Inject
-    constructor(json: Json) : this(json, JamNative)
+    constructor(json: Json, notifier: JamNotifier) : this(json, JamNative, notifier)
 
     private val _state = MutableStateFlow<Jam?>(null)
     val state: StateFlow<Jam?> = _state.asStateFlow()
 
     private val _lastError = MutableStateFlow<String?>(null)
     val lastError: StateFlow<String?> = _lastError.asStateFlow()
+
+    private val _ended = MutableSharedFlow<JamEndReason>(
+        extraBufferCapacity = 4,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
+    /** Fires when Spotify ends the Jam for this account (host ended it, you were removed...). */
+    val ended: SharedFlow<JamEndReason> = _ended.asSharedFlow()
 
     private var listener: JamCallback? = null
 
@@ -44,8 +60,11 @@ class JamClient internal constructor(
                 synchronized(this@JamClient) {
                     if (listener !== this) return
                     try {
-                        _state.value = this@JamClient.json.decodeFromString<Jam?>(json)
+                        val previous = _state.value
+                        val next = this@JamClient.json.decodeFromString<Jam?>(json)
+                        _state.value = next
                         _lastError.value = null
+                        observer.onChanged(previous, next)
                     } catch (error: Exception) {
                         _lastError.value = "Cannot decode Jam state: ${error.message}"
                     }
@@ -55,6 +74,15 @@ class JamClient internal constructor(
             override fun onError(reason: String) {
                 synchronized(this@JamClient) {
                     if (listener === this) _lastError.value = reason
+                }
+            }
+
+            override fun onEnded(reason: String) {
+                synchronized(this@JamClient) {
+                    if (listener !== this) return
+                    val ended = JamEndReason.of(reason) ?: return
+                    _ended.tryEmit(ended)
+                    observer.onEnded(ended)
                 }
             }
         }
@@ -95,6 +123,56 @@ class JamClient internal constructor(
     /** Host kicks member with given ID */
     suspend fun kick(id: String) {
         request { callback -> backend.kick(id, callback) }
+    }
+
+    /** Host: changes a Jam setting; returns the updated Jam. */
+    suspend fun setSetting(setting: JamSetting, enabled: Boolean): Jam? =
+        request { callback -> backend.setSetting(setting.nativeName, enabled, callback) }
+
+    /** Host: lets guests play, skip and pause (true) or only add songs (false). */
+    suspend fun setGuestsCanControl(enabled: Boolean): Jam? = setSetting(JamSetting.QueueOnly, !enabled)
+
+    /** Host: lets guests change the volume of the device the Jam plays on. */
+    suspend fun setGuestVolumeControl(enabled: Boolean): Jam? = setSetting(JamSetting.VolumeControl, enabled)
+
+    /** True when this account is a guest in a Jam (its player commands belong to the Jam). */
+    val isGuest: Boolean get() = _state.value?.let { !it.owner } ?: false
+
+    /** Guest: adds a track or episode to the Jam's queue, credited to you. */
+    suspend fun addToQueue(uri: String) {
+        command("add_to_queue") {
+            putJsonObject("track") {
+                put("uri", uri)
+                putJsonObject("metadata") { put("is_queued", "true") }
+                put("provider", "queue")
+            }
+        }
+    }
+
+    /** Guest: skips to the next song in the Jam. */
+    suspend fun skipNext() = command("skip_next")
+
+    /** Guest: goes back to the previous song in the Jam. */
+    suspend fun skipPrevious() = command("skip_prev")
+
+    /** Guest: pauses the Jam for everyone (when the host allows it). */
+    suspend fun pause() = command("pause")
+
+    /** Guest: resumes the Jam for everyone (when the host allows it). */
+    suspend fun resume() = command("resume")
+
+    /** Guest: seeks the Jam's current song. */
+    suspend fun seekTo(positionMs: Long) = command("seek_to") { put("value", positionMs) }
+
+    private suspend fun command(
+        endpoint: String,
+        extra: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit = {},
+    ) {
+        val body = buildJsonObject {
+            put("endpoint", endpoint)
+            extra()
+        }
+        request { callback -> backend.command(body.toString(), callback) }
     }
 
     /** Reads an invitation without joining it; null on failure, with details in [lastError]. */
@@ -165,5 +243,16 @@ class JamClient internal constructor(
     private fun failure(message: String, cause: Throwable? = null): JamException {
         _lastError.value = message
         return JamException(message, cause)
+    }
+}
+
+/** Sees every Jam change on the native callback thread; must not block. */
+interface JamObserver {
+    fun onChanged(previous: Jam?, next: Jam?)
+    fun onEnded(reason: JamEndReason)
+
+    object None : JamObserver {
+        override fun onChanged(previous: Jam?, next: Jam?) = Unit
+        override fun onEnded(reason: JamEndReason) = Unit
     }
 }

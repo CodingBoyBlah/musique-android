@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Jam notifications -->
+    <string name="jam_notification_channel">Jam</string>
+    <string name="jam_notification_channel_desc">When people join or leave your Jam, or a Jam ends</string>
+    <string name="jam_event_joined">%1$s joined the Jam</string>
+    <string name="jam_event_left">%1$s left the Jam</string>
+    <string name="jam_event_ended">The host ended the Jam</string>
+    <string name="jam_event_kicked">You were removed from the Jam</string>
+    <string name="jam_event_now_host">You\'re now the host of the Jam</string>
+
+    <!-- Manage sheet -->
+    <string name="jam_hosted_by">%1$s\'s Jam</string>
+    <string name="jam_your_jam">Your Jam</string>
+    <string name="jam_participants">Participants</string>
+    <string name="jam_listening">Listening</string>
+    <string name="jam_controlling">Controlling</string>
+    <string name="jam_share_link">Share link</string>
+    <string name="jam_show_code">Show code</string>
+    <string name="jam_settings">Jam settings</string>
+    <string name="jam_setting_control">Let others change what\'s playing</string>
+    <string name="jam_setting_control_desc">When off, guests can only add songs to the queue</string>
+    <string name="jam_setting_volume">Let others change volume</string>
+    <string name="jam_setting_volume_desc">Guests can change the volume on supported devices</string>
+    <string name="jam_remove">Remove</string>
+    <string name="jam_remove_title">Remove %1$s?</string>
+    <string name="jam_remove_body">They will leave the Jam and stop hearing what\'s playing.</string>
+    <string name="jam_end_title">End the Jam?</string>
+    <string name="jam_end_body">Everyone will be removed and the Jam will stop for all participants.</string>
+    <string name="jam_leave_title">Leave the Jam?</string>
+    <string name="jam_leave_body">You will stop listening along. You can rejoin with the invite link.</string>
+    <string name="jam_leave_confirm">Leave Jam</string>
+    <string name="jam_cancel">Cancel</string>
+    <string name="jam_add_songs">Add songs</string>
+    <string name="jam_add_songs_desc">Anyone in the Jam can add songs to the queue</string>
+    <string name="jam_guest_queue_only">The host lets guests add songs only</string>
+    <string name="jam_paused_by_host">The host paused the Jam</string>
+    <string name="jam_share_invite_text">Join my Jam on Spotify: %1$s</string>
+    <string name="jam_share_chooser">Invite to Jam</string>
+
+    <!-- Join with a link or code -->
+    <string name="jam_join_title">Join a Jam</string>
+    <string name="jam_join_body">Paste a Jam invite link, or scan a Jam code.</string>
+    <string name="jam_join_link_hint">Invite link</string>
+    <string name="jam_join_continue">Continue</string>
+    <string name="jam_scan_camera">Scan with camera</string>
+    <string name="jam_scan_photo">Scan from photo</string>
+    <string name="jam_scan_tip">Tip: your phone\'s camera app can also scan a Jam code and open it here.</string>
+    <string name="jam_scan_failed">No Jam code found in that picture</string>
+    <string name="jam_link_invalid">That isn\'t a Jam invite link</string>
+    <string name="jam_link_resolving">Opening invite…</string>
+    <string name="jam_join_existing">Join a Jam</string>
+
+    <!-- Banners and entry points -->
+    <string name="jam_banner_host">Your Jam</string>
+    <string name="jam_banner_guest">%1$s\'s Jam</string>
+    <string name="jam_banner_count">%1$d in Jam</string>
+    <string name="jam_start_with_this">Start a Jam</string>
+    <string name="jam_start_with_this_desc">Listen together with friends</string>
+    <string name="jam_added_by">Added by %1$s</string>
+    <string name="jam_queue_added">Added to the Jam queue</string>
+    <string name="jam_devices_entry_idle">Start a Jam</string>
+    <string name="jam_devices_entry_idle_desc">Listen together, anywhere</string>
+    <string name="jam_devices_entry_active">In a Jam</string>
+</resources>

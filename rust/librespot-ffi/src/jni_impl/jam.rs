@@ -7,7 +7,7 @@ use jni::{
 };
 
 use crate::{
-    jam::JoinMode,
+    jam::{JoinMode, Setting},
     jam_runtime::{self, Operation},
     jni_utils::{
         guard,
@@ -15,9 +15,10 @@ use crate::{
     },
 };
 
-const LISTENER_METHODS: [(&str, &str); 2] = [
+const LISTENER_METHODS: [(&str, &str); 3] = [
     ("onChanged", "(Ljava/lang/String;)V"),
     ("onError", "(Ljava/lang/String;)V"),
+    ("onEnded", "(Ljava/lang/String;)V"),
 ];
 const REQUEST_METHODS: [(&str, &str); 2] = [
     ("onSuccess", "(Ljava/lang/String;)V"),
@@ -184,6 +185,52 @@ pub extern "system" fn Java_app_musique_core_jam_JamNative_join(
         };
 
         request(env, callback, Operation::Join(token, join_mode))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_musique_core_jam_JamNative_setSetting(
+    mut env: JNIEnv,
+    _this: JClass,
+    setting: JString,
+    enabled: jboolean,
+    callback: JObject,
+) -> jboolean {
+    guard("Jam.setSetting", JNI_FALSE, || {
+        let setting: String = match env.get_string(&setting) {
+            Ok(value) => value.into(),
+            Err(error) => {
+                error!("cannot read Jam setting: {error}");
+                return JNI_FALSE;
+            }
+        };
+        let setting = match Setting::from_str(&setting) {
+            Ok(setting) => setting,
+            Err(error) => {
+                error!("{error}");
+                return JNI_FALSE;
+            }
+        };
+        request(env, callback, Operation::Setting(setting, enabled != JNI_FALSE))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_musique_core_jam_JamNative_command(
+    mut env: JNIEnv,
+    _this: JClass,
+    command: JString,
+    callback: JObject,
+) -> jboolean {
+    guard("Jam.command", JNI_FALSE, || {
+        let command: String = match env.get_string(&command) {
+            Ok(value) => value.into(),
+            Err(error) => {
+                error!("cannot read Jam command: {error}");
+                return JNI_FALSE;
+            }
+        };
+        request(env, callback, Operation::Command(command))
     })
 }
 

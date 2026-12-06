@@ -7,6 +7,7 @@ import app.musique.ui.components.bottomsheet.jam.JamListenTarget
 internal interface JamCallback {
     fun onChanged(json: String)
     fun onError(reason: String)
+    fun onEnded(reason: String)
 }
 
 internal interface JamRequestCallback {
@@ -23,6 +24,8 @@ internal interface JamBackend {
     fun kick(id: String, callback: JamRequestCallback): Boolean
     fun info(token: String, callback: JamRequestCallback): Boolean
     fun join(token: String, joinModeRust: String, callback: JamRequestCallback): Boolean
+    fun setSetting(setting: String, enabled: Boolean, callback: JamRequestCallback): Boolean
+    fun command(command: String, callback: JamRequestCallback): Boolean
 }
 
 internal object JamNative : JamBackend {
@@ -34,6 +37,8 @@ internal object JamNative : JamBackend {
     external override fun kick(id: String, callback: JamRequestCallback): Boolean
     external override fun info(token: String, callback: JamRequestCallback): Boolean
     external override fun join(token: String, joinModeRust: String, callback: JamRequestCallback): Boolean
+    external override fun setSetting(setting: String, enabled: Boolean, callback: JamRequestCallback): Boolean
+    external override fun command(command: String, callback: JamRequestCallback): Boolean
 
     /** Extracts the Jam session token from a Spotify social-session invite link. */
     external fun extractToken(link: String): String?

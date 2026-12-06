@@ -1,6 +1,6 @@
 // Shoutout to Tu2525 - https://github.com/Tu2525/spotifast/blob/5fca13cea72e64ecda9f15eac61b54fcf71a9989/src/jam.rs
 
-use std::str::FromStr;
+use std::{collections::BTreeMap, str::FromStr};
 
 use futures_util::StreamExt as _;
 use librespot_core::{
@@ -8,11 +8,15 @@ use librespot_core::{
     dealer::protocol::{Message, PayloadValue},
     error::ErrorKind,
 };
-use librespot_protocol::social_connect_v2::{Session as SocialSession, SessionType};
+use librespot_protocol::{
+    connect::ClusterUpdate,
+    player::ProvidedTrack,
+    social_connect_v2::{Session as SocialSession, SessionType},
+};
 use protobuf::Message as _;
 use reqwest::{
     Method,
-    header::{CONTENT_LENGTH, HeaderMap, HeaderValue},
+    header::{CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderValue},
 };
 use serde::Serialize;
 use tokio::sync::mpsc;
@@ -25,26 +29,66 @@ const CURRENT: &str = "/social-connect/v2/sessions/current";
 const START: &str = "/social-connect/v2/sessions/current_or_new";
 const END: &str = "/social-connect/v3/sessions";
 const REMOVE_MEMBER: &str = "/social-connect/v3/sessions";
+const COMMANDS: &str = "/social-connect/v2/sessions";
+/// Connect cluster pushes: the queue Spotify plays, with who added each song.
+const CLUSTER: &str = "hm://connect-state/v1/cluster";
+/// Track metadata keys Spotify uses to say who queued a song in a Jam.
+const ADDER_KEYS: [&str; 5] = [
+    "queued_by",
+    "added_by_username",
+    "added_by",
+    "adder",
+    "added_by_name",
+];
+/// Player commands a guest may send to the Jam (redirected, not played locally).
+const GUEST_COMMANDS: [&str; 8] = [
+    "add_to_queue",
+    "skip_next",
+    "skip_prev",
+    "play",
+    "pause",
+    "resume",
+    "seek_to",
+    "set_queue",
+];
 
 // One person in a Jam
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct JamMember {
     pub id: String,
+    /// Spotify username; what queued tracks name as their adder
+    pub username: String,
     pub name: String,
     pub image: Option<String>,
     // Do they own the Jam
     pub host: bool,
     // Is it you
     pub you: bool,
+    /// Listening on their own device (not just controlling)
+    pub listening: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Jam {
+    /// Social-connect session id; never shown, needed for host/guest calls
+    #[serde(skip)]
+    pub session_id: String,
     pub members: Vec<JamMember>,
     // Is this account the owner
     pub owner: bool,
     // Invite link, only for owner
     pub link: Option<String>,
+    /// Guests may only add songs; playing, skipping and pausing stay with the host
+    pub queue_only: bool,
+    /// Guests may change the volume of the host's device
+    pub volume_control: bool,
+    /// The host paused the Jam for everyone
+    pub paused: bool,
+    /// The Connect device the Jam plays on
+    pub host_device_id: Option<String>,
+    /// Track URI to the username of whoever added it, from the Connect queue.
+    /// Filled by the runtime from cluster pushes, not by session reads.
+    pub added_by: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -70,6 +114,36 @@ impl JoinMode {
         match self {
             Self::CONTROL => "CONTROL",
             Self::ListenAndControl => "LISTEN_AND_CONTROL",
+        }
+    }
+}
+
+/// A host setting of the current Jam.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setting {
+    /// Guests can only add songs ("Let others change what's playing" off)
+    QueueOnly,
+    /// Guests can change the volume ("Let others change volume")
+    VolumeControl,
+}
+
+impl FromStr for Setting {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "queue_only" => Ok(Self::QueueOnly),
+            "volume_control" => Ok(Self::VolumeControl),
+            _ => Err(format!("Invalid Jam setting: {s}")),
+        }
+    }
+}
+
+impl Setting {
+    fn path(self) -> &'static str {
+        match self {
+            Self::QueueOnly => "queue_only_mode",
+            Self::VolumeControl => "volume_control",
         }
     }
 }
@@ -142,6 +216,12 @@ async fn current_read(session: &Session) -> Result<Option<Read>, Error> {
             format!("cannot read the Jam: {error}"),
         )),
     }
+}
+
+async fn require_current(session: &Session) -> Result<Read, Error> {
+    current_read(session)
+        .await?
+        .ok_or_else(|| Error::failed_precondition("you are not in a Jam"))
 }
 
 pub async fn leave(session: &Session) -> Result<(), Error> {
@@ -219,51 +299,190 @@ async fn invitation_or_owned_current(
     }
 }
 
-/// Kick member from Jam. Host only
+/// Kick member from Jam. Host only. `member_id` is the member's id (or,
+/// for members Spotify lists without one, their username).
 pub async fn kick(session: &Session, member_id: &str) -> Result<(), Error> {
+    if !is_path_id(member_id) {
+        return Err(Error::invalid_argument("invalid Jam member"));
+    }
+    let read = require_current(session).await?;
+    if !read.jam.owner {
+        return Err(Error::permission_denied("only the Jam host can remove people"));
+    }
+    if !is_path_id(&read.id) {
+        return Err(Error::data_loss("the Jam has an invalid session id"));
+    }
+    // The member list names people by id; older members only by username,
+    // which the official client kicks through /member/user/.
+    let by_username = read
+        .jam
+        .members
+        .iter()
+        .any(|member| member.id == member_id && member.id == member.username);
+    let mut paths = vec![format!("member/{member_id}/kick")];
+    if by_username {
+        paths.push(format!("member/user/{member_id}/kick"));
+    }
+    let mut last = None;
+    for path in paths {
+        let endpoint = format!(
+            "{REMOVE_MEMBER}/{}/{path}?local_device_id={}",
+            read.id,
+            session.device_id()
+        );
+        match session
+            .spclient()
+            .request(&Method::POST, &endpoint, Some(headers(session, true)), None)
+            .await
+        {
+            Ok(_) => return Ok(()),
+            Err(error) => last = Some(error),
+        }
+    }
+    let error = last.unwrap_or_else(|| Error::unknown("no kick request was sent"));
+    Err(Error::new(
+        error.kind,
+        format!("failed to remove the member: {error}"),
+    ))
+}
+
+/// Host: turns a Jam setting on or off, returning the updated Jam.
+pub async fn set_setting(
+    session: &Session,
+    setting: Setting,
+    enabled: bool,
+) -> Result<Option<Jam>, Error> {
+    let state = if enabled { "enabled" } else { "disabled" };
     let endpoint = format!(
-        "{REMOVE_MEMBER}/{}/member/{}/kick?local_device_id={}",
-        session.session_id(),
-        member_id,
+        "{CURRENT}/{}/{state}?local_device_id={}",
+        setting.path(),
         session.device_id()
     );
+    // The official client PUTs these; an empty JSON body keeps the frontend
+    // from rejecting a bodyless write (411).
+    let mut answer = session
+        .spclient()
+        .request(
+            &Method::PUT,
+            &endpoint,
+            Some(json_headers(session)),
+            Some(b"{}"),
+        )
+        .await;
+    if let Err(error) = &answer
+        && error.kind == ErrorKind::InvalidArgument
+    {
+        answer = session
+            .spclient()
+            .request(
+                &Method::POST,
+                &endpoint,
+                Some(json_headers(session)),
+                Some(b"{}"),
+            )
+            .await;
+    }
+    let body = answer.map_err(|e| {
+        Error::new(
+            e.kind,
+            format!("cannot change the Jam setting {}: {e}", setting.path()),
+        )
+    })?;
+    match read_session(&body, &session.username()) {
+        Some(read) if !read.background => Ok(Some(read.jam)),
+        _ => current(session).await,
+    }
+}
+
+/// Guest: sends a player command (Connect command JSON such as
+/// `{"endpoint": "add_to_queue", "track": {"uri": ...}}`) to the Jam instead
+/// of this device's player, the way the official client redirects it.
+pub async fn command(session: &Session, mut command: serde_json::Value) -> Result<(), Error> {
+    let endpoint_name = command
+        .get("endpoint")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    if !GUEST_COMMANDS.contains(&endpoint_name.as_str()) {
+        return Err(Error::invalid_argument(format!(
+            "not a Jam command: {endpoint_name}"
+        )));
+    }
+    let read = require_current(session).await?;
+    if !is_path_id(&read.id) {
+        return Err(Error::data_loss("the Jam has an invalid session id"));
+    }
+    let device = session.device_id().to_owned();
+    if let Some(object) = command.as_object_mut() {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as i64;
+        let command_id: String = (0..16)
+            .map(|_| format!("{:02x}", rand::random::<u8>()))
+            .collect();
+        object
+            .entry("logging_params")
+            .or_insert(serde_json::json!({
+                "command_initiated_time": now,
+                "device_identifier": device,
+                "command_id": command_id,
+            }));
+    }
+    let body = serde_json::json!({ "command": command }).to_string();
+    let endpoint = format!("{COMMANDS}/{}/commands/from/{device}", read.id);
     session
         .spclient()
-        .request(&Method::POST, &endpoint, Some(headers(session, true)), None)
+        .request(
+            &Method::POST,
+            &endpoint,
+            Some(json_headers(session)),
+            Some(body.as_bytes()),
+        )
         .await
-        .map_err(|e| Error::new(e.kind, format!("failed to kick member {member_id}: {e}")))?;
+        .map_err(|e| Error::new(e.kind, format!("the Jam did not take the command: {e}")))?;
     Ok(())
 }
 
-/// Emits snapshots (`Some`) or a cleared Jam (`None`) for the JNI layer to forward.
-/// Tokio wakes the receiver; no frontend-specific event or waker is needed.
+/// Emits snapshots (`Some`) or a cleared Jam (`None`, with the reason it
+/// ended) for the JNI layer to forward. Tokio wakes the receiver; no
+/// frontend-specific event or waker is needed.
 /// Subscribes synchronously, before Spirc launches the dealer, to avoid missing
 /// updates during startup. The returned future ends when either channel closes.
 pub fn watch(
     session: Session,
-    events: mpsc::UnboundedSender<Option<Jam>>,
+    events: mpsc::UnboundedSender<Event>,
 ) -> Result<impl Future<Output = ()> + Send, Error> {
     let mut updates = session.dealer().listen_for(TOPIC, Ok)?;
+    let mut cluster = session.dealer().listen_for(CLUSTER, Ok)?;
     let own = session.username();
     Ok(async move {
         loop {
-            let message = tokio::select! {
+            let event = tokio::select! {
                 _ = events.closed() => break,
                 message = updates.next() => match message {
-                    Some(Ok(message)) => message,
+                    Some(Ok(message)) => match update_of(&message, &own) {
+                        Update::Ended(reason) => Event::Ended(reason),
+                        Update::Changed(jam) => Event::Changed(jam),
+                        Update::Nothing => continue,
+                    },
                     Some(Err(error)) => {
                         warn!("jam: cannot read update: {error}");
                         continue;
                     }
                     None => break,
                 },
+                message = cluster.next() => match message {
+                    Some(Ok(message)) => match adders_of(&message) {
+                        Some(adders) => Event::Queue(adders),
+                        None => continue,
+                    },
+                    Some(Err(_)) => continue,
+                    // Cluster pushes are only an extra; the Jam still works without them.
+                    None => futures_util::future::pending().await,
+                },
             };
-            let jam = match update_of(&message, &own) {
-                Update::Ended => None,
-                Update::Changed(jam) => Some(jam),
-                Update::Nothing => continue,
-            };
-            if events.send(jam).is_err() {
+            if events.send(event).is_err() {
                 break;
             }
         }
@@ -271,8 +490,18 @@ pub fn watch(
 }
 
 #[derive(Debug, PartialEq, Eq)]
+pub enum Event {
+    /// The Jam changed (someone joined, left, a setting changed...)
+    Changed(Jam),
+    /// The Jam is over for this account: the reason Spotify gave, if any
+    Ended(Option<String>),
+    /// The Connect queue's adders (track URI to username)
+    Queue(BTreeMap<String, String>),
+}
+
+#[derive(Debug, PartialEq, Eq)]
 enum Update {
-    Ended,
+    Ended(Option<String>),
     Changed(Jam),
     Nothing,
 }
@@ -291,11 +520,8 @@ fn update_of(message: &Message, own: &str) -> Update {
 fn update_in(json: &serde_json::Value, own: &str) -> Update {
     let reason = json.get("reason").and_then(serde_json::Value::as_str);
     debug!("jam: update {reason:?}");
-    if matches!(
-        reason,
-        Some("SESSION_DELETED" | "YOU_LEFT" | "YOU_WERE_KICKED")
-    ) {
-        return Update::Ended;
+    if let Some(reason @ ("SESSION_DELETED" | "YOU_LEFT" | "YOU_WERE_KICKED")) = reason {
+        return Update::Ended(Some(reason.to_owned()));
     }
 
     let Some(session) = json.get("session") else {
@@ -304,11 +530,39 @@ fn update_in(json: &serde_json::Value, own: &str) -> Update {
     match session_of(json, own) {
         Some(jam) if background_session_of(session, &jam) => {
             info!("jam: ignoring inactive/background update; no active Jam");
-            Update::Ended
+            Update::Ended(None)
         }
         Some(jam) => Update::Changed(jam),
         None => Update::Nothing,
     }
+}
+
+/// Who added each song in a cluster push's queue; `None` if the push holds
+/// no player state at all (so the last known attribution stays).
+fn adders_of(message: &Message) -> Option<BTreeMap<String, String>> {
+    let PayloadValue::Raw(bytes) = &message.payload else {
+        return None;
+    };
+    let update = ClusterUpdate::parse_from_bytes(bytes).ok()?;
+    let player = update.cluster.player_state.as_ref()?;
+    Some(adders_in(
+        std::iter::once(player.track.as_ref())
+            .flatten()
+            .chain(player.next_tracks.iter())
+            .chain(player.prev_tracks.iter()),
+    ))
+}
+
+fn adders_in<'a>(tracks: impl Iterator<Item = &'a ProvidedTrack>) -> BTreeMap<String, String> {
+    tracks
+        .filter(|track| !track.uri.is_empty() && track.uri != "spotify:delimiter")
+        .filter_map(|track| {
+            let adder = ADDER_KEYS
+                .iter()
+                .find_map(|key| track.metadata.get(*key).filter(|v| !v.is_empty()))?;
+            Some((track.uri.clone(), adder.clone()))
+        })
+        .collect()
 }
 
 fn headers(session: &Session, post: bool) -> HeaderMap {
@@ -321,6 +575,12 @@ fn headers(session: &Session, post: bool) -> HeaderMap {
     {
         headers.insert("spotify-connection-id", id);
     }
+    headers
+}
+
+fn json_headers(session: &Session) -> HeaderMap {
+    let mut headers = headers(session, false);
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
     headers
 }
 
@@ -355,11 +615,10 @@ fn read_session(body: &[u8], own: &str) -> Option<Read> {
         let jam = session_of(&json, own)?;
         return Some(Read {
             background: background_session_of(session, &jam),
+            id: jam.session_id.clone(),
             jam,
-            id: key_of(session, ["session_id", "sessionId"])?
-                .as_str()?
-                .to_owned(),
-        });
+        })
+        .filter(|read| !read.id.is_empty());
     }
     let session = SocialSession::parse_from_bytes(body).ok()?;
     if session.session_id.is_empty() {
@@ -378,12 +637,15 @@ fn read_session(body: &[u8], own: &str) -> Option<Read> {
         .is_session_owner
         .then(|| invite(&session.join_session_url))
         .flatten();
-    let listed = session.session_members.iter().map(|member| {
-        let image = match member.image_url.is_empty() {
+    let listed = session.session_members.iter().map(|member| Listed {
+        id: &member.id,
+        username: &member.username,
+        name: &member.display_name,
+        image: match member.image_url.is_empty() {
             true => &member.large_image_url,
             false => &member.image_url,
-        };
-        [&member.id, &member.username, &member.display_name, image].map(String::as_str)
+        },
+        listening: member.is_listening,
     });
     Some(Read {
         background: is_background_session(
@@ -393,6 +655,7 @@ fn read_session(body: &[u8], own: &str) -> Option<Read> {
             session.is_discoverable,
         ),
         jam: Jam {
+            session_id: session.session_id.clone(),
             members: members_of(
                 listed,
                 &session.session_owner_id,
@@ -401,6 +664,8 @@ fn read_session(body: &[u8], own: &str) -> Option<Read> {
             ),
             owner: session.is_session_owner,
             link,
+            host_device_id: session.host_active_device_id.clone().filter(|id| !id.is_empty()),
+            ..Default::default()
         },
         id: session.session_id,
     })
@@ -426,17 +691,34 @@ fn background_session_of(session: &serde_json::Value, jam: &Jam) -> bool {
     is_background_session(jam.owner, jam.members.len(), in_person, discoverable)
 }
 
+/// One member as Spotify lists them, before deciding who is host and you.
+struct Listed<'a> {
+    id: &'a str,
+    username: &'a str,
+    name: &'a str,
+    image: &'a str,
+    listening: bool,
+}
+
 fn members_of<'a>(
-    listed: impl Iterator<Item = [&'a str; 4]>,
+    listed: impl Iterator<Item = Listed<'a>>,
     owner: &str,
     owned: bool,
     own: &str,
 ) -> Vec<JamMember> {
     let mut members = listed
-        .filter_map(|[id, username, name, image]| {
+        .filter_map(|member| {
+            let Listed {
+                id,
+                username,
+                name,
+                image,
+                listening,
+            } = member;
             let id = [id, username].into_iter().find(|id| !id.is_empty())?;
             Some(JamMember {
                 id: id.to_owned(),
+                username: if username.is_empty() { id } else { username }.to_owned(),
                 name: [name, username, id]
                     .into_iter()
                     .find(|name| !name.is_empty())?
@@ -444,6 +726,7 @@ fn members_of<'a>(
                 image: image_of(image),
                 host: !owner.is_empty() && (id == owner || username == owner),
                 you: id == own || username == own,
+                listening,
             })
         })
         .collect::<Vec<_>>();
@@ -465,15 +748,31 @@ fn image_of(image: &str) -> Option<String> {
 
 /// The value under the first of `keys` a JSON object has, since the case of
 /// the keys varies.
-fn key_of<'a>(object: &'a serde_json::Value, keys: [&str; 2]) -> Option<&'a serde_json::Value> {
+fn key_of<'a, const N: usize>(
+    object: &'a serde_json::Value,
+    keys: [&str; N],
+) -> Option<&'a serde_json::Value> {
     keys.into_iter().find_map(|key| object.get(key))
 }
 
 /// The text under the first of `keys` in a JSON object, or nothing.
-fn text_of<'a>(object: &'a serde_json::Value, keys: [&str; 2]) -> &'a str {
+fn text_of<'a, const N: usize>(object: &'a serde_json::Value, keys: [&str; N]) -> &'a str {
     key_of(object, keys)
         .and_then(serde_json::Value::as_str)
         .unwrap_or_default()
+}
+
+/// A flag Spotify sends as a bool, or as text such as "ENABLED".
+fn flag_of<const N: usize>(object: &serde_json::Value, keys: [&str; N]) -> Option<bool> {
+    match key_of(object, keys)? {
+        serde_json::Value::Bool(value) => Some(*value),
+        serde_json::Value::String(text) => {
+            let text = text.to_ascii_lowercase();
+            Some(matches!(text.as_str(), "enabled" | "true" | "on" | "1"))
+        }
+        serde_json::Value::Number(number) => Some(number.as_i64().unwrap_or(0) != 0),
+        _ => None,
+    }
 }
 
 /// The Jam in a JSON `Session`, or in a `SessionUpdate` holding one,
@@ -508,20 +807,25 @@ fn session_of(json: &serde_json::Value, own: &str) -> Option<Jam> {
     let link = key_of(session, ["join_session_url", "joinSessionUrl"])
         .and_then(serde_json::Value::as_str)
         .filter(|_| owned)
-        .and_then(invite);
-    let listed = members.iter().map(|member| {
-        let image = match text_of(member, ["image_url", "imageUrl"]) {
+        .and_then(invite)
+        .or_else(|| {
+            // Some replies carry only the token.
+            let token = text_of(session, ["join_session_token", "joinSessionToken"]);
+            (owned && is_path_id(token)).then(|| format!("{INVITE}{token}"))
+        });
+    let listed = members.iter().map(|member| Listed {
+        id: text_of(member, ["id"]),
+        username: text_of(member, ["username"]),
+        name: text_of(member, ["display_name", "displayName"]),
+        image: match text_of(member, ["image_url", "imageUrl"]) {
             "" => text_of(member, ["large_image_url", "largeImageUrl"]),
             image => image,
-        };
-        [
-            text_of(member, ["id", "id"]),
-            text_of(member, ["username", "username"]),
-            text_of(member, ["display_name", "displayName"]),
-            image,
-        ]
+        },
+        listening: flag_of(member, ["is_listening", "isListening"]).unwrap_or(false),
     });
+    let host_device_id = text_of(session, ["host_active_device_id", "hostActiveDeviceId"]);
     Some(Jam {
+        session_id: text_of(session, ["session_id", "sessionId"]).to_owned(),
         members: members_of(
             listed,
             text_of(session, ["session_owner_id", "sessionOwnerId"]),
@@ -530,6 +834,20 @@ fn session_of(json: &serde_json::Value, own: &str) -> Option<Jam> {
         ),
         owner: owned,
         link,
+        queue_only: flag_of(session, ["queue_only_mode", "queueOnlyMode"]).unwrap_or(false),
+        volume_control: flag_of(
+            session,
+            [
+                "volume_control",
+                "volumeControl",
+                "volume_control_enabled",
+                "volumeControlEnabled",
+            ],
+        )
+        .unwrap_or(false),
+        paused: flag_of(session, ["is_jam_paused", "isJamPaused"]).unwrap_or(false),
+        host_device_id: (!host_device_id.is_empty()).then(|| host_device_id.to_owned()),
+        added_by: BTreeMap::new(),
     })
 }
 
@@ -537,6 +855,16 @@ fn session_of(json: &serde_json::Value, own: &str) -> Option<Jam> {
 mod tests {
     use super::*;
     use librespot_protocol::social_connect_v2::SessionMember;
+
+    fn listed_of([id, username, name]: [&'static str; 3]) -> Listed<'static> {
+        Listed {
+            id,
+            username,
+            name,
+            image: "",
+            listening: false,
+        }
+    }
 
     fn member(id: &str, username: &str, name: &str, image: &str) -> SessionMember {
         SessionMember {
@@ -555,18 +883,28 @@ mod tests {
             link: Some("https://open.spotify.com/socialsession/Tok9".into()),
             members: vec![JamMember {
                 id: "me".into(),
+                username: "me".into(),
                 name: "Me".into(),
                 image: None,
                 host: true,
                 you: true,
+                listening: true,
             }],
+            session_id: "secret".into(),
+            ..Default::default()
         };
         assert_eq!(
             serde_json::to_value(Some(jam)).unwrap(),
             serde_json::json!({
                 "owner": true,
                 "link": "https://open.spotify.com/socialsession/Tok9",
-                "members": [{"id": "me", "name": "Me", "image": null, "host": true, "you": true}]
+                "members": [{"id": "me", "username": "me", "name": "Me", "image": null,
+                             "host": true, "you": true, "listening": true}],
+                "queue_only": false,
+                "volume_control": false,
+                "paused": false,
+                "host_device_id": null,
+                "added_by": {}
             })
         );
         assert_eq!(serde_json::to_string(&None::<Jam>).unwrap(), "null");
@@ -620,7 +958,7 @@ mod tests {
                 &message(PayloadValue::Json(r#"{"reason":"YOU_LEFT"}"#.into())),
                 "me",
             ),
-            Update::Ended
+            Update::Ended(Some("YOU_LEFT".into()))
         );
         assert_eq!(
             update_of(
@@ -746,7 +1084,7 @@ mod tests {
                 &serde_json::json!({"session": session, "reason": "NEW_SESSION"}),
                 "me"
             ),
-            Update::Ended
+            Update::Ended(None)
         );
     }
 
@@ -838,25 +1176,29 @@ mod tests {
 
     #[test]
     fn the_owner_is_the_host_when_no_id_names_one() {
-        let listed = [["me", "me", "Me", ""], ["guest", "guest", "Guest", ""]];
-        let members = members_of(listed.into_iter(), "", true, "me");
+        let listed = || {
+            [["me", "me", "Me"], ["guest", "guest", "Guest"]]
+                .into_iter()
+                .map(listed_of)
+        };
+        let members = members_of(listed(), "", true, "me");
         assert!(members[0].host && members[0].you);
         assert!(!members[1].host);
-        let members = members_of(listed.into_iter(), "", false, "me");
+        let members = members_of(listed(), "", false, "me");
         assert!(!members.iter().any(|member| member.host));
     }
 
     #[test]
     fn a_member_with_no_id_or_username_is_left_out() {
-        let listed = [["", "", "Ghost", ""]];
-        assert!(members_of(listed.into_iter(), "", false, "me").is_empty());
+        let listed = [["", "", "Ghost"]].into_iter().map(listed_of);
+        assert!(members_of(listed, "", false, "me").is_empty());
     }
 
     #[test]
     fn an_update_that_ends_the_jam_clears_it() {
         for reason in ["SESSION_DELETED", "YOU_LEFT", "YOU_WERE_KICKED"] {
             let json = serde_json::json!({"reason": reason});
-            assert_eq!(update_in(&json, "me"), Update::Ended);
+            assert_eq!(update_in(&json, "me"), Update::Ended(Some(reason.into())));
         }
     }
 
@@ -876,6 +1218,64 @@ mod tests {
             update_in(&serde_json::json!({"reason": "USER_JOINED"}), "me"),
             Update::Nothing
         );
+    }
+
+    #[test]
+    fn host_settings_and_pause_are_read_in_either_case_and_shape() {
+        let session = serde_json::json!({
+            "session_id": "s",
+            "is_session_owner": true,
+            "queue_only_mode": true,
+            "volumeControl": "ENABLED",
+            "isJamPaused": true,
+            "host_active_device_id": "dev1",
+            "join_session_token": "Tok9",
+            "session_members": [{"id": "m1", "username": "me", "is_listening": true}]
+        });
+        let jam = session_of(&session, "me").unwrap();
+        assert!(jam.queue_only && jam.volume_control && jam.paused);
+        assert_eq!(jam.host_device_id.as_deref(), Some("dev1"));
+        assert_eq!(jam.session_id, "s");
+        assert_eq!(
+            jam.link.as_deref(),
+            Some("https://open.spotify.com/socialsession/Tok9")
+        );
+        assert_eq!(jam.members[0].username, "me");
+        assert!(jam.members[0].listening && jam.members[0].you);
+    }
+
+    #[test]
+    fn queue_adders_come_from_any_known_metadata_key() {
+        let track = |uri: &str, key: &str, who: &str| {
+            let mut track = ProvidedTrack {
+                uri: uri.into(),
+                ..Default::default()
+            };
+            if !key.is_empty() {
+                track.metadata.insert(key.into(), who.into());
+            }
+            track
+        };
+        let tracks = [
+            track("spotify:track:a", "queued_by", "pal"),
+            track("spotify:track:b", "added_by_username", "me"),
+            track("spotify:track:c", "", ""),
+            track("spotify:delimiter", "queued_by", "x"),
+        ];
+        let adders = adders_in(tracks.iter());
+        assert_eq!(adders.len(), 2);
+        assert_eq!(adders["spotify:track:a"], "pal");
+        assert_eq!(adders["spotify:track:b"], "me");
+    }
+
+    #[test]
+    fn settings_parse_from_their_kotlin_names() {
+        assert_eq!("queue_only".parse::<Setting>(), Ok(Setting::QueueOnly));
+        assert_eq!(
+            "volume_control".parse::<Setting>(),
+            Ok(Setting::VolumeControl)
+        );
+        assert!("other".parse::<Setting>().is_err());
     }
 
     #[test]

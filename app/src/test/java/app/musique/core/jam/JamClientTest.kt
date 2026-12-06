@@ -285,6 +285,10 @@ class JamClientTest {
             infoToken = token
             return reply("info", infoResult, callback)
         }
+        override fun setSetting(setting: String, enabled: Boolean, callback: JamRequestCallback) =
+            reply("setting:$setting=$enabled", currentResult, callback)
+        override fun command(command: String, callback: JamRequestCallback) =
+            reply("command", currentResult, callback)
 
         private fun reply(operation: String, result: String, callback: JamRequestCallback): Boolean {
             operations += operation
