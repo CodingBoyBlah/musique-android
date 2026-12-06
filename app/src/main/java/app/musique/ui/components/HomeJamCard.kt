@@ -38,6 +38,7 @@ import app.musique.R
 import app.musique.core.jam.Jam
 import app.musique.core.jam.JamMember
 import app.musique.data.setting.LocalUiSettings
+import app.musique.ui.components.jam.jamTitle
 import app.musique.ui.theme.MusiqueColors
 import app.musique.ui.theme.MusiqueDimens
 import app.musique.ui.theme.MusiqueMotion
@@ -97,14 +98,18 @@ internal fun HomeJamCard(
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = stringResource(R.string.home_jam_active),
+                        text = jamTitle(jam),
                         style = MusiqueType.cardTitle,
                         color = MusiqueColors.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = pluralStringResource(R.plurals.jam_listeners, jam.members.size, jam.members.size),
+                        text = if (jam.paused) {
+                            stringResource(R.string.jam_paused_by_host)
+                        } else {
+                            pluralStringResource(R.plurals.jam_listeners, jam.members.size, jam.members.size)
+                        },
                         style = MusiqueType.cardSubtitle,
                         color = MusiqueColors.textSecondary,
                         maxLines = 1,
