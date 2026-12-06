@@ -289,7 +289,7 @@ class MainActivity : ComponentActivity() {
         val selectedId = when (currentRoute) {
             Route.HomeScreen, is Route.HomeSectionScreen -> "home"
             Route.LibraryScreen, is Route.LikedScreen -> "library"
-            Route.SearchScreen -> "search"
+            Route.SearchScreen, is Route.BrowseCategoryScreen, is Route.BrowseSectionScreen -> "search"
             is Route.ArtistScreen -> "detail_artist"
             is Route.AlbumScreen, is Route.TrackScreen -> "detail_album"
             is Route.PlaylistScreen -> "detail_playlist"

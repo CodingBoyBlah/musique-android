@@ -1,22 +1,23 @@
 package app.musique.ui.viewmodel
 
 import android.util.Log
-import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import app.musique.R
+import app.musique.ALBUM_COVER_URL
 import app.musique.core.SpClient
-import app.musique.core.UserProfile
-import app.musique.core.model.Album
-import app.musique.core.model.Artist
-import app.musique.core.model.Episode
+import app.musique.core.home.playHomeItem
+import app.musique.core.model.CoverSize
 import app.musique.core.model.OutifyUri
 import app.musique.core.model.PlayableAudio
-import app.musique.core.model.Playlist
-import app.musique.core.model.Profile
-import app.musique.core.model.Show
-import app.musique.core.model.Track
 import app.musique.core.model.getCover
+import app.musique.core.model.toPlayableAudio
+import app.musique.core.search.BrowsePage
+import app.musique.core.search.EntityRef
+import app.musique.core.search.SearchFilter
+import app.musique.core.search.SearchItem
+import app.musique.core.search.SearchResults
+import app.musique.core.search.toHomeItem
+import app.musique.core.search.toTrack
 import app.musique.core.spirc.SpircWrapper
 import app.musique.data.dao.LikedDao
 import app.musique.data.metadata.Metadata
@@ -30,32 +31,57 @@ import app.musique.ui.model.search.SearchResultType
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 import javax.inject.Inject
 
-@OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
+/** One filter chip's own paged list. */
+data class FilterPage(
+    val items: List<SearchItem> = emptyList(),
+    val nextOffset: Int? = 0,
+    val loading: Boolean = false,
+    val error: Boolean = false,
+)
+
+data class SearchUiState(
+    val query: String = "",
+    val results: SearchResults? = null,
+    val loading: Boolean = false,
+    val error: Boolean = false,
+    /** Null is "All". */
+    val filter: SearchFilter? = null,
+    /** Paged lists by native category (tracks, artists, ..., episodes). */
+    val pages: Map<String, FilterPage> = emptyMap(),
+)
+
+data class BrowseUiState(
+    val page: BrowsePage? = null,
+    val loading: Boolean = false,
+    val error: Boolean = false,
+)
+
+/**
+ * The Search tab: Spotify's browse landing page, recent searches, live results with the Top result
+ * and Featuring playlists, and a paged list per filter chip.
+ */
+@OptIn(FlowPreview::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class SearchViewModel @Inject constructor(
     val metadata: Metadata,
@@ -65,497 +91,270 @@ class SearchViewModel @Inject constructor(
     private val playbackStateHolder: PlaybackStateHolder,
     private val settingsRepository: SettingsRepository,
     private val likedDao: LikedDao,
-    private val json: Json,
-    private val userProfile: UserProfile,
     private val collectionSessions: CollectionSessionState,
 ) : ViewModel() {
     private val queryFlow = MutableStateFlow("")
 
-    private val _results = MutableStateFlow<List<SearchUiModel>>(emptyList())
-    val results: StateFlow<List<SearchUiModel>> = _results
+    private val _state = MutableStateFlow(SearchUiState())
+    val state: StateFlow<SearchUiState> = _state.asStateFlow()
 
-    private val _isLoading = MutableStateFlow(false)
-    val isLoading: StateFlow<Boolean> = _isLoading
+    private val _browse = MutableStateFlow(BrowseUiState())
+    val browse: StateFlow<BrowseUiState> = _browse.asStateFlow()
 
     val isLoggedIn: StateFlow<Boolean> = collectionSessions.current
         .map { it != null }
         .stateIn(viewModelScope, SharingStarted.Eagerly, collectionSessions.current.value != null)
 
-    private val _isRecommendationMode = MutableStateFlow(false)
-    val isRecommendationMode: StateFlow<Boolean> = _isRecommendationMode
-
     val currentAudio: StateFlow<PlayableAudio?> = playbackStateHolder.state
         .map { it.currentAudio }
         .distinctUntilChanged()
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = null
-        )
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val isPlaying: StateFlow<Boolean> = playbackStateHolder.state
         .map { it.isPlaying }
         .distinctUntilChanged()
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = false
-        )
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
-    val searchHistory: StateFlow<List<SearchHistoryItem>> = settingsRepository.searchHistory
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = emptyList()
-        )
+    /** Recent searches, newest first, as display items. */
+    val history: StateFlow<List<SearchItem>> = settingsRepository.searchHistory
+        .mapLatest { items -> resolveHistory(items) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val historyResults: StateFlow<List<SearchUiModel>> = searchHistory
-        .mapLatest { items -> resolveHistoryItems(items) }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = emptyList()
-        )
-
-    /*
-     * Browse tiles: each category shows the cover of Spotify's top playlist for it, found through
-     * ordinary search, so the landing page has real artwork rather than bare colour blocks.
-     */
-    private val _browseArtwork = MutableStateFlow<Map<String, String>>(emptyMap())
-    val browseArtwork: StateFlow<Map<String, String>> = _browseArtwork
-    private var browseJob: kotlinx.coroutines.Job? = null
-
-    fun loadBrowseArtwork(categories: List<String>) {
-        if (browseJob?.isActive == true) return
-        if (categories.all { it in _browseArtwork.value }) return
-        browseJob = viewModelScope.launch {
-            val lease = collectionSessions.current.first { it != null } ?: return@launch
-            categories.filter { it !in _browseArtwork.value }.map { category ->
-                async(Dispatchers.IO) {
-                    runCatching {
-                        val uri = repository.searchByType(category, "playlist").firstOrNull()?.uri
-                            ?: return@runCatching null
-                        collectionSessions.ensureCurrent(lease)
-                        val playlist = metadata.getPlaylistMetadata(uri, true) ?: return@runCatching null
-                        playlist.getCover(metadata)?.let { category to it }
-                    }.getOrNull()
-                }
-            }.awaitAll().filterNotNull().let { found ->
-                if (found.isNotEmpty()) _browseArtwork.update { it + found }
-            }
-        }
-    }
-
-    private val authorsCache = mutableMapOf<String, List<Profile>>()
-    private val _authors = MutableStateFlow<Map<String, Profile>>(emptyMap())
-    val authors: StateFlow<Map<String, Profile>> = _authors
+    private val pageJobs = mutableMapOf<String, Job>()
+    private var browseJob: Job? = null
 
     init {
         viewModelScope.launch {
             queryFlow
                 .debounce(250)
+                .map { it.trim() }
                 .distinctUntilChanged()
                 .combine(collectionSessions.current) { query, lease -> query to lease }
-                .collectLatest { (query, lease) ->
-
-                    if (query.isBlank() || lease == null) {
-                        _results.value = emptyList()
-                        return@collectLatest
-                    }
-
-                    _results.value = listOf(
-                        SearchUiModel.SectionHeader(R.string.search_section_tracks),
-                        SearchUiModel.SkeletonItem(0),
-                        SearchUiModel.SectionHeader(R.string.search_section_artists),
-                        SearchUiModel.SkeletonItem(1),
-                        SearchUiModel.SectionHeader(R.string.search_section_albums),
-                        SearchUiModel.SkeletonItem(2),
-                        SearchUiModel.SectionHeader(R.string.search_section_playlists),
-                        SearchUiModel.SkeletonItem(3),
-                        SearchUiModel.SectionHeader(R.string.search_section_shows),
-                        SearchUiModel.SkeletonItem(4),
-                        SearchUiModel.SectionHeader(R.string.search_section_episodes),
-                        SearchUiModel.SkeletonItem(5),
-                    )
-
-                    coroutineScope {
-                        launch {
-                            searchSection(query, lease, "track", R.string.search_section_tracks) { uris ->
-                                withContext(Dispatchers.IO) {
-                                    metadata.getTrackMetadata(uris).map { track ->
-                                        SearchUiModel.TrackItem(track.uri, track)
-                                    }
-                                }
-                            }
-                        }
-
-                        launch {
-                            searchSection(query, lease, "artist", R.string.search_section_artists) { uris ->
-                                withContext(Dispatchers.IO) {
-                                    uris.parallelMapNotNull { uri ->
-                                        runCatching {
-                                            metadata.getArtistMetadata(uri)
-                                        }.getOrNull()?.let { artist ->
-                                            SearchUiModel.ArtistItem(uri, artist)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        launch {
-                            searchSection(query, lease, "album", R.string.search_section_albums) { uris ->
-                                withContext(Dispatchers.IO) {
-                                    uris.parallelMapNotNull { uri ->
-                                        runCatching {
-                                            metadata.getAlbumMetadata(uri)
-                                        }.getOrNull()?.let { album ->
-                                            SearchUiModel.AlbumItem(uri, album)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        launch {
-                            searchSection(query, lease, "playlist", R.string.search_section_playlists) { uris ->
-                                withContext(Dispatchers.IO) {
-                                    uris.parallelMapNotNull { uri ->
-                                        runCatching {
-                                            metadata.getPlaylistMetadata(uri, true)
-                                        }.getOrNull()?.let { playlist ->
-                                            SearchUiModel.PlaylistItem(uri, playlist)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        launch {
-                            searchSection(query, lease, "show", R.string.search_section_shows) { uris ->
-                                withContext(Dispatchers.IO) {
-                                    uris.parallelMapNotNull { uri ->
-                                        runCatching {
-                                            metadata.getShowMetadata(uri)
-                                        }.getOrNull()?.let { show ->
-                                            SearchUiModel.ShowItem(uri, show)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        launch {
-                            searchSection(query, lease, "episode", R.string.search_section_episodes) { uris ->
-                                withContext(Dispatchers.IO) {
-                                    runCatching {
-                                        metadata.getEpisodeMetadata(uris)
-                                    }.getOrNull()
-                                        ?.map { episode ->
-                                            SearchUiModel.EpisodeItem(episode.uri, episode)
-                                        }
-                                        ?: emptyList()
-                                }
-                            }
-                        }
-                    }
-                }
+                .collectLatest { (query, lease) -> search(query, lease) }
+        }
+        // The landing page follows the playback login: load it once a login is there.
+        viewModelScope.launch {
+            collectionSessions.current.collectLatest { lease ->
+                if (lease != null && _browse.value.page?.session != lease.session) loadBrowse(lease)
+            }
         }
     }
 
-    /**
-     * Resolves [items] into display models, preserving history order.
-     */
-    private suspend fun resolveHistoryItems(
-        items: List<SearchHistoryItem>
-    ): List<SearchUiModel> = coroutineScope {
-        if (items.isEmpty()) return@coroutineScope emptyList()
-
-        val urisByType = items.groupBy { it.type }
-
-        val trackModels = async(Dispatchers.IO) {
-            loadTrackHistoryModels(urisByType[SearchResultType.TRACK].orEmpty().map { it.uri })
+    private suspend fun search(query: String, lease: CollectionLease?) {
+        pageJobs.values.forEach { it.cancel() }
+        pageJobs.clear()
+        if (query.isBlank() || lease == null) {
+            _state.update { it.copy(results = null, loading = false, error = false, pages = emptyMap()) }
+            return
         }
-        val episodeModels = async(Dispatchers.IO) {
-            loadEpisodeHistoryModels(urisByType[SearchResultType.EPISODE].orEmpty().map { it.uri })
-        }
-        val artistModels = async(Dispatchers.IO) {
-            loadHistoryByType(urisByType, SearchResultType.ARTIST) { uri ->
-                metadata.getArtistMetadata(uri)?.let { SearchUiModel.ArtistItem(uri, it) }
-            }
-        }
-        val albumModels = async(Dispatchers.IO) {
-            loadHistoryByType(urisByType, SearchResultType.ALBUM) { uri ->
-                metadata.getAlbumMetadata(uri)?.let { SearchUiModel.AlbumItem(uri, it) }
-            }
-        }
-        val playlistModels = async(Dispatchers.IO) {
-            loadHistoryByType(urisByType, SearchResultType.PLAYLIST) { uri ->
-                metadata.getPlaylistMetadata(uri, true)?.let { SearchUiModel.PlaylistItem(uri, it) }
-            }
-        }
-        val showModels = async(Dispatchers.IO) {
-            loadHistoryByType(urisByType, SearchResultType.SHOW) { uri ->
-                metadata.getShowMetadata(uri)?.let { SearchUiModel.ShowItem(uri, it) }
-            }
-        }
-
-        val modelsByUri = buildMap<String, SearchUiModel> {
-            putAll(trackModels.await())
-            putAll(episodeModels.await())
-            putAll(artistModels.await())
-            putAll(albumModels.await())
-            putAll(playlistModels.await())
-            putAll(showModels.await())
-        }
-
-        items.mapNotNull { modelsByUri[it.uri] }
-    }
-
-    private suspend fun loadTrackHistoryModels(uris: List<String>): Map<String, SearchUiModel> {
-        if (uris.isEmpty()) return emptyMap()
-
-        val tracks = runCatching { metadata.getTrackMetadata(uris) }
-            .onFailure { Log.w("SearchViewModel", "Failed to load history tracks", it) }
-            .getOrDefault(emptyList())
-
-        return tracks.associate { track ->
-            val model: SearchUiModel = SearchUiModel.TrackItem(track.uri, track)
-            track.uri to model
-        }
-    }
-
-    private suspend fun loadEpisodeHistoryModels(uris: List<String>): Map<String, SearchUiModel> {
-        if (uris.isEmpty()) return emptyMap()
-
-        val episodes = runCatching { metadata.getEpisodeMetadata(uris) }
-            .onFailure { Log.w("SearchViewModel", "Failed to load history episodes", it) }
-            .getOrDefault(emptyList())
-
-        return episodes.associate { episode ->
-            val model: SearchUiModel = SearchUiModel.EpisodeItem(episode.uri, episode)
-            episode.uri to model
-        }
-    }
-
-    /**
-     * Resolves every history entry of [type] concurrently. Each failure is logged and dropped
-     */
-    private suspend fun loadHistoryByType(
-        urisByType: Map<SearchResultType, List<SearchHistoryItem>>,
-        type: SearchResultType,
-        load: suspend (String) -> SearchUiModel?
-    ): Map<String, SearchUiModel> = coroutineScope {
-        urisByType[type].orEmpty().map { item ->
-            async(Dispatchers.IO) {
-                item.uri to runCatching { load(item.uri) }
-                    .onFailure {
-                        Log.w(
-                            "SearchViewModel",
-                            "Failed to load history $type for ${item.uri}",
-                            it
-                        )
-                    }
-                    .getOrNull()
-            }
-        }.awaitAll().mapNotNull { (uri, model) -> model?.let { uri to it } }.toMap()
-    }
-
-    private suspend fun searchSection(
-        query: String,
-        lease: CollectionLease,
-        type: String,
-        headerRes: Int,
-        fetch: suspend (List<String>) -> List<SearchUiModel>,
-    ) {
+        _state.update { it.copy(loading = true, error = false, pages = emptyMap()) }
         try {
-            val results = repository.searchByType(query, type)
-            currentCoroutineContext().ensureActive()
-            collectionSessions.ensureCurrent(lease)
-            if (queryFlow.value != query) return
-            val items = if (results.isNotEmpty()) {
-                fetch(results.map { it.uri })
-            } else emptyList()
-            currentCoroutineContext().ensureActive()
-            collectionSessions.ensureCurrent(lease)
-            if (queryFlow.value == query) replaceSkeleton(headerRes, items)
+            val results = repository.searchAll(lease.session, query)
+            collectionSessions.ensureSource(lease, results.session)
+            _state.update { state ->
+                if (state.query.trim() != query) return@update state
+                state.copy(results = results, loading = false, error = false)
+            }
+            _state.value.filter?.let { ensureFilterLoaded(it) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            currentCoroutineContext().ensureActive()
-            Log.w("SearchViewModel", "$type search failed", e)
-            if (queryFlow.value == query && collectionSessions.current.value == lease) {
-                replaceSkeleton(headerRes, emptyList())
-            }
-        }
-    }
-
-    private fun replaceSkeleton(headerRes: Int, items: List<SearchUiModel>) {
-        _results.update { current ->
-            val out = current.toMutableList()
-            val headerIdx =
-                out.indexOfLast { it is SearchUiModel.SectionHeader && it.titleRes == headerRes }
-            if (headerIdx < 0) return@update current
-            val skeletonIdx = headerIdx + 1
-            if (skeletonIdx >= out.size || out[skeletonIdx] !is SearchUiModel.SkeletonItem) return@update current
-
-            if (items.isEmpty()) {
-                out.removeAt(skeletonIdx)
-                out.removeAt(headerIdx)
-            } else {
-                out[skeletonIdx] = items.first()
-                out.addAll(skeletonIdx + 1, items.drop(1))
-            }
-            out
+            Log.w(TAG, "search failed", e)
+            _state.update { if (it.query.trim() == query) it.copy(loading = false, error = true) else it }
         }
     }
 
     fun onQueryChange(query: String) {
+        _state.update { it.copy(query = query) }
         queryFlow.value = query
     }
 
-    fun loadTrackResults(tracks: List<Track>) {
-        _results.value = tracks.map { SearchUiModel.TrackItem(it.uri, it) }
-        _isRecommendationMode.value = true
-        _isLoading.value = false
+    fun retry() {
+        val query = _state.value.query.trim()
+        val lease = collectionSessions.current.value
+        viewModelScope.launch { search(query, lease) }
     }
 
-    suspend fun getArtworkUrl(playlist: Playlist): String? {
-        return playlist.getCover(metadata)
+    fun selectFilter(filter: SearchFilter?) {
+        _state.update { it.copy(filter = filter) }
+        filter?.let { ensureFilterLoaded(it) }
     }
 
-    suspend fun getAuthors(playlist: Playlist): List<Profile> = coroutineScope {
-        authorsCache[playlist.uri]?.let { return@coroutineScope it }
+    private fun categoriesFor(filter: SearchFilter): List<String> =
+        if (filter == SearchFilter.PODCASTS) listOf("podcasts", "episodes") else listOf(filter.category)
 
-        val ids = playlist.contents
-            .map { it.attributes.addedBy }
-            .distinct()
+    private fun ensureFilterLoaded(filter: SearchFilter) {
+        categoriesFor(filter).forEach { category ->
+            if (_state.value.pages[category] == null) loadMore(category)
+        }
+    }
 
-        val profiles = ids.map { id ->
-            async(Dispatchers.IO) {
-                _authors.value[id]?.let { return@async it }
-
-                val jsonRaw = try {
-                    userProfile.getUserProfile(id)
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                    null
-                } ?: return@async null
-
-                val profile = try {
-                    json.decodeFromString<Profile>(jsonRaw)
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                    return@async null
+    /** The next page of [category] for the current query (infinite scroll). */
+    fun loadMore(category: String) {
+        val state = _state.value
+        val query = state.results?.query ?: return
+        val page = state.pages[category] ?: FilterPage()
+        val offset = page.nextOffset ?: return
+        if (page.loading || page.error) return
+        val lease = collectionSessions.current.value ?: return
+        _state.update { it.copy(pages = it.pages + (category to page.copy(loading = true))) }
+        pageJobs[category] = viewModelScope.launch {
+            try {
+                val result = repository.searchCategory(lease.session, query, category, offset)
+                collectionSessions.ensureSource(lease, result.session)
+                _state.update { current ->
+                    if (current.results?.query != query) return@update current
+                    val existing = current.pages[category] ?: FilterPage()
+                    val seen = existing.items.mapTo(HashSet()) { it.uri }
+                    val fresh = result.section.items.filter { seen.add(it.uri) }
+                    val next = result.section.nextOffset?.toInt()?.takeIf { it > offset && fresh.isNotEmpty() }
+                    current.copy(
+                        pages = current.pages + (category to FilterPage(existing.items + fresh, next, loading = false)),
+                    )
                 }
-
-                _authors.update { current -> current + (id to profile) }
-                profile
-            }
-        }.awaitAll()
-            .filterNotNull()
-
-        authorsCache[playlist.uri] = profiles
-        profiles
-    }
-
-    fun saveItem(uri: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            if (!spClient.saveItems(arrayOf(uri))) {
-                Log.w("SearchViewModel", "saveItem failed")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                Log.w(TAG, "$category page failed", e)
+                _state.update { current ->
+                    val existing = current.pages[category] ?: FilterPage()
+                    current.copy(pages = current.pages + (category to existing.copy(loading = false, error = true)))
+                }
             }
         }
     }
 
-    fun isLiked(uri: OutifyUri): Flow<Boolean> {
-        val id = uri.id
-        return if (uri.isTrack) {
-            likedDao.observeIsTrackLiked(id)
-        } else {
-            likedDao.observeIsEpisodeLiked(id)
+    fun retryPage(category: String) {
+        _state.update { current ->
+            val existing = current.pages[category] ?: return@update current
+            current.copy(pages = current.pages + (category to existing.copy(error = false)))
+        }
+        loadMore(category)
+    }
+
+    private fun loadBrowse(lease: CollectionLease) {
+        browseJob?.cancel()
+        _browse.update { it.copy(loading = true, error = false) }
+        browseJob = viewModelScope.launch {
+            try {
+                val page = repository.browseAll(lease.session)
+                collectionSessions.ensureSource(lease, page.session)
+                _browse.value = BrowseUiState(page = page)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                Log.w(TAG, "browse failed", e)
+                _browse.update { it.copy(loading = false, error = true) }
+            }
         }
     }
 
-    fun setAudio(audio: PlayableAudio) {
-        playbackStateHolder.setAudio(audio)
+    fun retryBrowse() {
+        collectionSessions.current.value?.let { loadBrowse(it) }
     }
 
-    fun addToHistory(item: SearchUiModel) {
-        val historyItem = when (item) {
-            is SearchUiModel.TrackItem -> SearchHistoryItem(item.uri, SearchResultType.TRACK)
-            is SearchUiModel.ArtistItem -> SearchHistoryItem(item.uri, SearchResultType.ARTIST)
-            is SearchUiModel.AlbumItem -> SearchHistoryItem(item.uri, SearchResultType.ALBUM)
-            is SearchUiModel.PlaylistItem -> SearchHistoryItem(item.uri, SearchResultType.PLAYLIST)
-            is SearchUiModel.ShowItem -> SearchHistoryItem(item.uri, SearchResultType.SHOW)
-            is SearchUiModel.EpisodeItem -> SearchHistoryItem(item.uri, SearchResultType.EPISODE)
-            else -> return
-        }
-        viewModelScope.launch {
-            settingsRepository.addSearchHistoryItems(listOf(historyItem))
-        }
+    fun isLiked(uri: OutifyUri): Flow<Boolean> =
+        if (uri.isTrack) likedDao.observeIsTrackLiked(uri.id) else likedDao.observeIsEpisodeLiked(uri.id)
+
+    /** Start [item] the way Spotify does from search: songs and episodes play, others start their context. */
+    fun play(item: SearchItem) {
+        val track = item.toTrack()
+        spirc.playHomeItem(item.toHomeItem())
+        if (track != null) playbackStateHolder.setAudio(track.toPlayableAudio())
+    }
+
+    fun addToHistory(item: SearchItem) {
+        val type = SearchResultType.fromKind(item.kind) ?: return
+        val entry = SearchHistoryItem(
+            uri = item.uri,
+            type = type,
+            title = item.title,
+            subtitle = item.subtitle,
+            imageUrl = item.imageUrl,
+            parentUri = item.parent?.uri?.takeIf { item.kind == "episode" },
+        )
+        viewModelScope.launch { settingsRepository.addSearchHistoryItems(listOf(entry)) }
     }
 
     fun removeFromHistory(uri: String) {
-        viewModelScope.launch {
-            settingsRepository.removeSearchHistoryItem(uri)
-        }
+        viewModelScope.launch { settingsRepository.removeSearchHistoryItem(uri) }
     }
 
     fun clearHistory() {
-        viewModelScope.launch {
-            settingsRepository.clearSearchHistory()
+        viewModelScope.launch { settingsRepository.clearSearchHistory() }
+    }
+
+    /** Snapshots show at once; entries saved before snapshots existed are looked up again. */
+    private suspend fun resolveHistory(items: List<SearchHistoryItem>): List<SearchItem> = coroutineScope {
+        val legacy = items.filter { it.title == null }
+        val tracks = async(Dispatchers.IO) {
+            val uris = legacy.filter { it.type == SearchResultType.TRACK }.map { it.uri }
+            if (uris.isEmpty()) emptyMap() else runCatching { metadata.getTrackMetadata(uris) }.getOrDefault(emptyList())
+                .associate { track ->
+                    val cover = track.album?.getCover(CoverSize.MEDIUM)?.uri?.let { ALBUM_COVER_URL + it }
+                    track.uri to SearchItem(
+                        uri = track.uri,
+                        kind = "track",
+                        title = track.name,
+                        subtitle = track.artists.joinToString(", ") { it.name },
+                        imageUrl = cover,
+                        explicit = track.explicit,
+                        durationMs = track.duration,
+                        artists = track.artists.map { EntityRef(it.uri, it.name) },
+                        album = track.album?.let { EntityRef(it.uri, it.name) },
+                    )
+                }
+        }
+        val others = legacy.filter { it.type != SearchResultType.TRACK }.map { entry ->
+            async(Dispatchers.IO) { runCatching { resolveLegacy(entry) }.getOrNull()?.let { entry.uri to it } }
+        }
+        val resolved = tracks.await() + others.awaitAll().filterNotNull()
+        items.mapNotNull { entry ->
+            if (entry.title != null) {
+                SearchItem(
+                    uri = entry.uri,
+                    kind = entry.type.kind,
+                    title = entry.title,
+                    subtitle = entry.subtitle.orEmpty(),
+                    imageUrl = entry.imageUrl,
+                    parent = entry.parentUri?.let { EntityRef(it, "") },
+                )
+            } else {
+                resolved[entry.uri]
+            }
         }
     }
+
+    private suspend fun resolveLegacy(entry: SearchHistoryItem): SearchItem? = when (entry.type) {
+        SearchResultType.ARTIST -> metadata.getArtistMetadata(entry.uri)?.let {
+            SearchItem(entry.uri, "artist", it.name, imageUrl = it.getCover(CoverSize.MEDIUM)?.uri?.let { c -> ALBUM_COVER_URL + c })
+        }
+        SearchResultType.ALBUM -> metadata.getAlbumMetadata(entry.uri)?.let {
+            SearchItem(
+                entry.uri, "album", it.name,
+                subtitle = it.artists.joinToString(", ") { a -> a.name },
+                imageUrl = it.getCover(CoverSize.MEDIUM)?.uri?.let { c -> ALBUM_COVER_URL + c },
+            )
+        }
+        SearchResultType.PLAYLIST -> metadata.getPlaylistMetadata(entry.uri, true)?.let {
+            SearchItem(entry.uri, "playlist", it.attributes.name, imageUrl = it.getCover(metadata))
+        }
+        SearchResultType.SHOW -> metadata.getShowMetadata(entry.uri)?.let {
+            SearchItem(
+                entry.uri, "show", it.name, subtitle = it.publisher,
+                imageUrl = it.getCover(CoverSize.MEDIUM)?.uri?.let { c -> ALBUM_COVER_URL + c },
+            )
+        }
+        SearchResultType.EPISODE -> metadata.getEpisodeMetadata(entry.uri)?.let {
+            SearchItem(
+                entry.uri, "episode", it.name, subtitle = it.showName,
+                parent = it.showUri.takeIf { uri -> uri.isNotBlank() }?.let { uri -> EntityRef(uri, it.showName) },
+            )
+        }
+        else -> null
+    }
+
+    private companion object {
+        const val TAG = "SearchViewModel"
+    }
 }
-
-sealed class SearchUiModel {
-    abstract val uri: String
-
-    data class SectionHeader(
-        @StringRes val titleRes: Int
-    ) : SearchUiModel() {
-        override val uri: String = "header_$titleRes"
-    }
-
-    data class SkeletonItem(
-        val id: Int
-    ) : SearchUiModel() {
-        override val uri: String = "skeleton_$id"
-    }
-
-    data class TrackItem(
-        override val uri: String,
-        val track: Track
-    ) : SearchUiModel()
-
-    data class ArtistItem(
-        override val uri: String,
-        val artist: Artist
-    ) : SearchUiModel()
-
-    data class AlbumItem(
-        override val uri: String,
-        val album: Album
-    ) : SearchUiModel()
-
-    data class PlaylistItem(
-        override val uri: String,
-        val playlist: Playlist
-    ) : SearchUiModel()
-
-    data class ShowItem(
-        override val uri: String,
-        val show: Show
-    ) : SearchUiModel()
-
-    data class EpisodeItem(
-        override val uri: String,
-        val episode: Episode
-    ) : SearchUiModel()
-}
-
-/** Loads one item per uri concurrently (each is its own metadata request), keeping order. */
-private suspend fun <T : Any> List<String>.parallelMapNotNull(load: suspend (String) -> T?): List<T> =
-    kotlinx.coroutines.coroutineScope {
-        map { uri -> async { load(uri) } }.awaitAll().filterNotNull()
-    }

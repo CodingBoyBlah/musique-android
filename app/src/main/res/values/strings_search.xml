@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="search_filter_songs">Songs</string>
+    <string name="search_filter_artists">Artists</string>
+    <string name="search_filter_playlists">Playlists</string>
+    <string name="search_filter_albums">Albums</string>
+    <string name="search_filter_podcasts">Podcasts &amp; Shows</string>
+    <string name="search_filter_audiobooks">Audiobooks</string>
+    <string name="search_filter_profiles">Profiles</string>
+    <string name="search_filter_genres">Genres &amp; Moods</string>
+    <string name="search_section_podcasts">Podcasts</string>
+    <string name="search_featuring">Featuring %1$s</string>
+    <string name="search_see_all">See all</string>
+    <string name="search_kind_song">Song</string>
+    <string name="search_kind_profile">Profile</string>
+    <string name="search_kind_genre">Genre</string>
+    <string name="search_kind_single">Single</string>
+    <string name="search_kind_ep">EP</string>
+    <string name="search_kind_compilation">Compilation</string>
+    <string name="search_kind_verified_artist">Verified artist</string>
+    <string name="search_what_to_listen">What do you want to listen to?</string>
+    <string name="search_clear_recent">Clear recent searches</string>
+    <string name="search_recent_empty_title">Play what you love</string>
+    <string name="search_recent_empty_message">Search for artists, songs, podcasts and more.</string>
+    <string name="search_voice">Search by voice</string>
+    <string name="search_voice_unavailable">Voice search isn\'t available on this phone</string>
+    <string name="search_no_results_for">Couldn\'t find \"%1$s\"</string>
+    <string name="search_no_results_hint">Try searching again using a different spelling or keyword.</string>
+    <string name="search_failed">Couldn\'t load search results</string>
+    <string name="search_browse_failed">Couldn\'t load categories</string>
+    <string name="search_browse_all">Browse all</string>
+    <string name="browse_show_all">Show all</string>
+    <string name="browse_category_failed">Couldn\'t load this category</string>
+    <string name="browse_category_empty">Nothing here yet</string>
+</resources>

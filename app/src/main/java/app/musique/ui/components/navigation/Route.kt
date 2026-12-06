@@ -69,6 +69,14 @@ sealed interface Route : NavKey {
     @Serializable
     data class HomeSectionScreen(val sectionUri: String, val title: String) : Route, NavKey
 
+    /** A Search category page (spotify:page:...), e.g. Pop, Made For You, Charts, Podcasts. */
+    @Serializable
+    data class BrowseCategoryScreen(val pageUri: String, val title: String, val color: String? = null) : Route, NavKey
+
+    /** A category shelf's "Show all" page (spotify:section:...). */
+    @Serializable
+    data class BrowseSectionScreen(val sectionUri: String, val title: String) : Route, NavKey
+
     // Settings
     @Serializable
     data object SettingsScreen : Route, NavKey

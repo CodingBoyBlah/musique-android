@@ -365,6 +365,20 @@ fun SharedTransitionScope.NavigationRoot(
                 HomeSectionScreen(it.sectionUri, it.title, backStack, hiltViewModel<HomeSectionViewModel>())
             }
 
+            entry<Route.BrowseCategoryScreen>(metadata = EntryScopedViewModels + navRank(4)) {
+                app.musique.ui.screens.search.BrowseCategoryScreen(
+                    it.pageUri, it.title, it.color, backStack,
+                    hiltViewModel<app.musique.ui.viewmodel.BrowseCategoryViewModel>(),
+                )
+            }
+
+            entry<Route.BrowseSectionScreen>(metadata = EntryScopedViewModels + navRank(4)) {
+                app.musique.ui.screens.search.BrowseSectionScreen(
+                    it.sectionUri, it.title, backStack,
+                    hiltViewModel<app.musique.ui.viewmodel.BrowseSectionViewModel>(),
+                )
+            }
+
             entry<Route.ShowScreen>(metadata = navRank(4)) {
                 val viewModel: ShowDetailViewModel = hiltViewModel()
                 LaunchedEffect(it.showUri) {

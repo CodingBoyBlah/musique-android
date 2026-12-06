@@ -1,37 +1,13 @@
 package app.musique.ui.screens
 
-import app.musique.ui.screens.search.SearchHeaderAction
-import app.musique.ui.screens.search.SearchPill
-import app.musique.ui.screens.search.SearchSectionHeader
-import app.musique.ui.screens.search.browseCategoryGrid
-import app.musique.ui.screens.search.browseTileItem
-
-import androidx.annotation.StringRes
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.NoAccounts
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.SearchOff
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.sp
-import app.musique.core.model.Episode
-import app.musique.core.model.Profile
-import app.musique.ui.components.SmartImage
-import app.musique.ui.components.musique.CapsuleSearchField
-import app.musique.ui.components.musique.CategoryTile
-import app.musique.ui.components.musique.FloatingRoundButton
-import app.musique.ui.components.musique.LargeTitleTopBar
-import app.musique.ui.components.musique.TopBarIconButton
-import app.musique.ui.components.musique.rememberCollapseFraction
-import app.musique.ui.theme.MusiqueColors
-import app.musique.ui.theme.MusiqueDimens
-import app.musique.ui.theme.MusiqueShapes
-import app.musique.ui.theme.MusiqueType
-import app.musique.ui.theme.pressScale
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.speech.RecognizerIntent
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.fadeIn
@@ -39,7 +15,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,46 +22,32 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Login
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.NoAccounts
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.SearchOff
-import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.NoAccounts
+import androidx.compose.material.icons.rounded.SearchOff
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
-import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SearchBar
-import androidx.compose.material3.SearchBarDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -103,47 +64,57 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
-import app.musique.ALBUM_COVER_URL
-import app.musique.fabBottomPadding
 import app.musique.R
 import app.musique.ScreenBottomPadding
-import app.musique.core.EpisodeDetails
-import app.musique.core.model.CoverSize
-import app.musique.core.model.getCover
 import app.musique.core.model.toOutifyUri
-import app.musique.core.model.toPlayableAudio
-import app.musique.core.model.toSpotifyUri
+import app.musique.core.search.SearchFilter
+import app.musique.core.search.SearchItem
+import app.musique.core.search.SearchResults
+import app.musique.core.search.section
+import app.musique.core.search.toArtist
+import app.musique.core.search.toHomeItem
+import app.musique.core.search.toTrack
+import app.musique.fabBottomPadding
 import app.musique.ui.GlobalPopupController
 import app.musique.ui.PopupSpec
-import app.musique.ui.components.SkeletonTrackRow
+import app.musique.ui.components.musique.CapsuleSearchField
+import app.musique.ui.components.musique.FloatingRoundButton
+import app.musique.ui.components.musique.LargeTitleTopBar
+import app.musique.ui.components.musique.SquareCard
+import app.musique.ui.components.musique.TopBarIconButton
+import app.musique.ui.components.musique.rememberCollapseFraction
 import app.musique.ui.components.navigation.Route
-import app.musique.ui.components.navigation.popKeepingRoot
-import app.musique.ui.components.navigation.Route.ArtistScreen
-import app.musique.ui.components.navigation.Route.PlaylistScreen
-import app.musique.ui.components.navigation.Route.TrackScreen
-import app.musique.ui.components.rows.AlbumRow
-import app.musique.ui.components.rows.ArtistRow
-import app.musique.ui.components.rows.PlaylistRow
-import app.musique.ui.components.rows.ShowRow
-import app.musique.ui.components.rows.SwipeableEpisodeRowConfigured
 import app.musique.ui.components.rows.SwipeableTrackRowConfigured
-import app.musique.ui.components.user.UserChipAvatar
-import app.musique.ui.viewmodel.SearchUiModel
+import app.musique.ui.screens.search.SearchEntityRow
+import app.musique.ui.screens.search.SearchHeaderAction
+import app.musique.ui.screens.search.SearchLoadingRow
+import app.musique.ui.screens.search.SearchMessage
+import app.musique.ui.screens.search.SearchPill
+import app.musique.ui.screens.search.SearchSectionHeader
+import app.musique.ui.screens.search.SearchSkeletonRow
+import app.musique.ui.screens.search.SearchTopResultCard
+import app.musique.ui.screens.search.browseCategoryGrid
+import app.musique.ui.screens.search.browseTileItem
+import app.musique.ui.screens.search.searchKindLabel
+import app.musique.ui.screens.search.searchSubtitle
+import app.musique.ui.theme.MusiqueColors
+import app.musique.ui.theme.MusiqueDimens
+import app.musique.ui.theme.MusiqueType
+import app.musique.ui.viewmodel.FilterPage
 import app.musique.ui.viewmodel.SearchViewModel
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+
+/** How many rows of each category the "All" view shows before "See all". */
+private const val ALL_ROWS = 4
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -151,266 +122,127 @@ fun SharedTransitionScope.SearchScreen(
     backStack: NavBackStack<NavKey>,
     viewModel: SearchViewModel,
     modifier: Modifier = Modifier,
-    showSearchUi: Boolean = true,
 ) {
-    val results by viewModel.results.collectAsState()
-    val isLoading by viewModel.isLoading.collectAsState()
+    val state by viewModel.state.collectAsState()
+    val browse by viewModel.browse.collectAsState()
+    val history by viewModel.history.collectAsState()
     val isLoggedIn by viewModel.isLoggedIn.collectAsState()
-    val searchHistory by viewModel.searchHistory.collectAsState()
-    val historyResults by viewModel.historyResults.collectAsState()
-    val spirc = viewModel.spirc
+    val currentAudio by viewModel.currentAudio.collectAsState()
+    val isPlaying by viewModel.isPlaying.collectAsState()
 
     val listState = rememberLazyListState()
-    val currentTrack by viewModel.currentAudio.collectAsState(initial = null)
-    val isPlaybackPlaying by viewModel.isPlaying.collectAsState(initial = false)
-    val scope = rememberCoroutineScope()
     val collapseFraction = rememberCollapseFraction(listState)
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
 
-    val showScrollToTop by remember {
-        derivedStateOf {
-            listState.firstVisibleItemIndex > 2 ||
-                    listState.firstVisibleItemScrollOffset > 100
-        }
-    }
-
-    var query by rememberSaveable { mutableStateOf("") }
+    var fieldFocused by remember { mutableStateOf(false) }
     var showAdvancedSheet by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val query = state.query
+    val results = state.results?.takeIf { query.isNotBlank() }
 
-    var showTracks by rememberSaveable { mutableStateOf(true) }
-    var showArtists by rememberSaveable { mutableStateOf(true) }
-    var showAlbums by rememberSaveable { mutableStateOf(true) }
-    var showPlaylists by rememberSaveable { mutableStateOf(true) }
-    var showShows by rememberSaveable { mutableStateOf(true) }
-    var showEpisodes by rememberSaveable { mutableStateOf(true) }
+    val showScrollToTop by remember {
+        derivedStateOf { listState.firstVisibleItemIndex > 4 }
+    }
 
-    val filteredResults = remember(
-        results,
-        showTracks,
-        showArtists,
-        showAlbums,
-        showPlaylists,
-        showShows,
-        showEpisodes
-    ) {
-        applyFiltersToSectionedResults(
-            results,
-            showTracks,
-            showArtists,
-            showAlbums,
-            showPlaylists,
-            showShows,
-            showEpisodes
+    // Typing, focusing or picking a chip starts the list from the top, like Spotify.
+    LaunchedEffect(state.filter, results?.query, fieldFocused && query.isBlank()) { listState.scrollToItem(0) }
+
+    BackHandler(enabled = query.isNotEmpty() || fieldFocused) {
+        if (query.isNotEmpty()) viewModel.onQueryChange("") else focusManager.clearFocus()
+    }
+
+    val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?.let { spoken ->
+                    viewModel.onQueryChange(spoken)
+                    focusManager.clearFocus()
+                }
+        }
+    }
+    val voicePrompt = stringResource(R.string.search_what_to_listen)
+    val voiceUnavailable = stringResource(R.string.search_voice_unavailable)
+    val startVoiceSearch: () -> Unit = {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_PROMPT, voicePrompt)
+            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        try {
+            voiceLauncher.launch(intent)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(context, voiceUnavailable, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** Opens [item] (and remembers it in recent searches when it came from results). */
+    val open: (SearchItem, Boolean) -> Unit = { item, remember ->
+        if (remember) viewModel.addToHistory(item)
+        keyboard?.hide()
+        when (item.kind) {
+            "user" -> backStack.add(Route.ProfileScreen(item.uri))
+            "genre" -> backStack.add(Route.BrowseCategoryScreen(item.uri, item.title, item.color))
+            "track", "episode" -> viewModel.play(item)
+            else -> homeItemRoute(item.toHomeItem())?.let { backStack.add(it) }
+        }
+    }
+    val play: (SearchItem) -> Unit = { item ->
+        viewModel.addToHistory(item)
+        when (item.kind) {
+            "artist", "show", "audiobook", "user", "genre" -> open(item, false)
+            else -> viewModel.play(item)
+        }
+    }
+    val longPress: (SearchItem) -> (() -> Unit)? = { item ->
+        when (item.kind) {
+            "artist" -> item.toArtist()?.let { artist -> { GlobalPopupController.show(PopupSpec.ArtistInfo(artist)) } }
+            "track" -> item.toTrack()?.let { track -> { GlobalPopupController.show(PopupSpec.TrackInfo(track)) } }
+            else -> null
+        }
+    }
+
+    /** A song row with the standard swipe actions and track menu. */
+    val trackRow: @Composable (SearchItem, Boolean) -> Unit = { item, fromHistory ->
+        val track = remember(item) { item.toTrack() }
+        val liked by produceState(false, item.uri) {
+            if (track != null) viewModel.isLiked(track.toOutifyUri()).collect { value = it }
+        }
+        SwipeableTrackRowConfigured(
+            track = track,
+            currentAudio = currentAudio,
+            isPlaybackPlaying = isPlaying,
+            isLiked = liked,
+            onRowClick = { open(item, !fromHistory) },
+            onArtistClick = { backStack.add(Route.ArtistScreen(it.uri)) },
+            onArtworkClick = {
+                track?.album?.uri?.let { backStack.add(Route.AlbumScreen(it)) } ?: backStack.add(Route.TrackScreen(item.uri))
+            },
         )
     }
-    // The first real result is promoted to a Top Result card; the rest render as rows below it.
-    val topResult = remember(filteredResults) {
-        filteredResults.firstOrNull { it !is SearchUiModel.SectionHeader && it !is SearchUiModel.SkeletonItem }
-    }
 
-    val browseArtwork by viewModel.browseArtwork.collectAsState()
-    val browseLabels = BrowseCategories.map { stringResource(it.label) }
-    LaunchedEffect(browseLabels) { viewModel.loadBrowseArtwork(browseLabels) }
-    val browseTiles = BrowseCategories.mapIndexed { i, category ->
-        browseTileItem(
-            title = browseLabels[i],
-            imageUrl = browseArtwork[browseLabels[i]],
-            colorHex = null,
-            uri = null,
-        ).copy(color = category.colors.first())
-    }
-
-    val setQuery: (String) -> Unit = { newQuery ->
-        query = newQuery
-        viewModel.onQueryChange(newQuery)
-    }
-
-    val openShowForEpisode: (Episode) -> Unit = { episode ->
-        val showUri = episode.showUri
-        if (showUri.isNotBlank()) {
-            backStack.add(Route.ShowScreen(showUri))
+    /** Any result as a row: songs get the track row, everything else the entity row. */
+    val resultRow: @Composable (SearchItem) -> Unit = { item ->
+        if (item.kind == "track" && item.artists.isNotEmpty()) {
+            trackRow(item, false)
         } else {
-            scope.launch {
-                val details = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val raw = viewModel.spClient.getEpisodeDetails(episode.id)
-                        EpisodeDetails.fromJson(raw)
-                    }.getOrNull()
-                }
-                if (details != null && details.showUri.isNotBlank()) {
-                    backStack.add(Route.ShowScreen(details.showUri))
-                }
-            }
+            SearchEntityRow(item = item, onClick = { open(item, true) }, onLongClick = longPress(item))
         }
     }
 
-    /** One result row. [fromHistory] rows get a remove button and don't re-add themselves to history. */
-    val resultRow: @Composable (SearchUiModel, Boolean, Modifier) -> Unit = { item, fromHistory, rowModifier ->
-        val removeButton: (@Composable () -> Unit)? = if (fromHistory) {
-            {
-                IconButton(onClick = { viewModel.removeFromHistory(item.uri) }) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = stringResource(R.string.cd_remove_from_history),
-                        tint = MusiqueColors.textTertiary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-        } else null
-        val recordHistory: () -> Unit = { if (!fromHistory) viewModel.addToHistory(item) }
-
-        when (item) {
-            is SearchUiModel.SectionHeader -> {
-                Text(
-                    text = stringResource(id = item.titleRes),
-                    style = MusiqueType.sectionTitle,
-                    color = MusiqueColors.textPrimary,
-                    modifier = rowModifier.padding(
-                        start = MusiqueDimens.screenPadding,
-                        end = MusiqueDimens.screenPadding,
-                        top = 20.dp,
-                        bottom = 6.dp,
-                    )
-                )
-            }
-
-            is SearchUiModel.SkeletonItem -> SkeletonTrackRow()
-
-            is SearchUiModel.TrackItem -> {
-                val track = item.track
-                val isLiked by produceState(initialValue = false, track.uri) {
-                    viewModel.isLiked(track.toOutifyUri()).collect { value = it }
-                }
-                SwipeableTrackRowConfigured(
-                    track = track,
-                    currentAudio = currentTrack,
-                    isPlaybackPlaying = isPlaybackPlaying,
-                    onRowClick = {
-                        recordHistory()
-                        spirc.load(track.toSpotifyUri()) // TODO: make context be the search screen
-                        // Optimistic UI
-                        viewModel.setAudio(track.toPlayableAudio())
-                    },
-                    onArtistClick = { backStack.add(ArtistScreen(it.uri)) },
-                    onArtworkClick = {
-                        val albumUri = track.album?.uri
-                        if (albumUri != null) {
-                            backStack.add(Route.AlbumScreen(albumUri))
-                        } else {
-                            backStack.add(TrackScreen(track.uri))
-                        }
-                    },
-                    isLiked = isLiked,
-                    trailingContent = removeButton,
-                    modifier = rowModifier,
-                )
-            }
-
-            is SearchUiModel.AlbumItem -> {
-                val album = item.album
-                AlbumRow(
-                    album = album,
-                    artworkUrl = album.getCover(CoverSize.MEDIUM)?.uri?.let { ALBUM_COVER_URL + it },
-                    onRowClick = {
-                        recordHistory()
-                        backStack.add(Route.AlbumScreen(album.uri))
-                    },
-                    trailingContent = removeButton,
-                    modifier = rowModifier,
-                )
-            }
-
-            is SearchUiModel.ArtistItem -> {
-                val artist = item.artist
-                ArtistRow(
-                    artist = artist,
-                    artworkUrl = artist.getCover(CoverSize.MEDIUM)?.uri?.let { ALBUM_COVER_URL + it },
-                    onRowClick = {
-                        recordHistory()
-                        backStack.add(ArtistScreen(artist.uri))
-                    },
-                    trailingContent = removeButton,
-                    modifier = rowModifier,
-                )
-            }
-
-            is SearchUiModel.PlaylistItem -> {
-                val playlist = item.playlist
-                var artworkUrl by remember(playlist.uri) { mutableStateOf<String?>(null) }
-                val authors by produceState<List<Profile>>(emptyList(), playlist.uri) {
-                    value = viewModel.getAuthors(playlist).take(2)
-                }
-                LaunchedEffect(playlist.uri) {
-                    artworkUrl = viewModel.getArtworkUrl(playlist)
-                }
-                PlaylistRow(
-                    playlist = playlist,
-                    artworkUrl = artworkUrl,
-                    onRowClick = {
-                        recordHistory()
-                        backStack.add(PlaylistScreen(playlist.uri))
-                    },
-                    onRowLongClick = {
-                        GlobalPopupController.show(PopupSpec.PlaylistInfo(playlist, artworkUrl))
-                    },
-                    trailingContent = {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy((-4).dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            authors.forEach { author ->
-                                UserChipAvatar(
-                                    artworkUrl = author.imageUrl,
-                                    modifier = Modifier
-                                        .size(22.dp)
-                                        .clickable { backStack.add(Route.ProfileScreen(author.uri)) },
-                                )
-                            }
-                            removeButton?.invoke()
-                        }
-                    },
-                    contentDescription = playlist.attributes.description,
-                    sharedTransitionScope = this@SearchScreen,
-                    modifier = rowModifier,
-                )
-            }
-
-            is SearchUiModel.EpisodeItem -> {
-                val episode = item.episode
-                val isLiked by produceState(initialValue = false, episode.uri) {
-                    viewModel.isLiked(episode.toOutifyUri()).collect { value = it }
-                }
-                SwipeableEpisodeRowConfigured(
-                    episode = episode,
-                    isPlaybackPlaying = isPlaybackPlaying,
-                    onRowClick = {
-                        spirc.load(episode.toOutifyUri())
-                        viewModel.setAudio(episode.toPlayableAudio())
-                    },
-                    onArtworkClick = { openShowForEpisode(episode) },
-                    onShowNameClick = { openShowForEpisode(episode) },
-                    isLiked = isLiked,
-                    trailingContent = removeButton,
-                    modifier = rowModifier,
-                )
-            }
-
-            is SearchUiModel.ShowItem -> {
-                val show = item.show
-                ShowRow(
-                    show = show,
-                    onRowClick = {
-                        backStack.add(Route.ShowScreen(show.uri))
-                        recordHistory()
-                    },
-                    onRowLongClick = {},
-                    onPublisherClick = {},
-                    trailingContent = removeButton,
-                    modifier = rowModifier,
-                )
-            }
-        }
+    val card: @Composable (SearchItem) -> Unit = { item ->
+        SquareCard(
+            title = item.title,
+            subtitle = searchSubtitle(item, withKind = item.kind == "album"),
+            imageUrl = item.imageUrl,
+            isCircular = item.kind == "artist" || item.kind == "user",
+            isExplicit = item.explicit,
+            onClick = { open(item, true) },
+            onPlayClick = if (item.kind in setOf("album", "playlist", "track")) ({ play(item) }) else null,
+            onLongClick = longPress(item),
+        )
     }
 
     Box(
@@ -420,27 +252,41 @@ fun SharedTransitionScope.SearchScreen(
     ) {
         Column(Modifier.fillMaxSize()) {
             LargeTitleTopBar(
-                title = stringResource(if (showSearchUi) R.string.search else R.string.search_recommendations),
+                title = stringResource(R.string.search),
                 collapseFraction = collapseFraction,
-                onBack = if (showSearchUi) null else ({ backStack.popKeepingRoot() }),
                 barColor = MusiqueColors.canvas,
             )
-
-            if (showSearchUi) {
-                // Stays pinned under the title while results scroll, like Apple Music.
-                Row(
+            // Pinned under the title while the page scrolls.
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = MusiqueDimens.screenPadding, end = 8.dp, top = 4.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                CapsuleSearchField(
+                    query = query,
+                    onQueryChange = viewModel::onQueryChange,
+                    placeholder = stringResource(R.string.search_what_to_listen),
+                    isLoading = state.loading,
+                    onSearch = { focusManager.clearFocus() },
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = MusiqueDimens.screenPadding, end = 8.dp, top = 4.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    CapsuleSearchField(
-                        query = query,
-                        onQueryChange = setQuery,
-                        isLoading = isLoading,
-                        modifier = Modifier.weight(1f),
-                    )
+                        .weight(1f)
+                        .onFocusChanged { fieldFocused = it.hasFocus },
+                    trailingContent = if (query.isEmpty()) {
+                        {
+                            IconButton(onClick = startVoiceSearch, modifier = Modifier.size(36.dp)) {
+                                Icon(
+                                    Icons.Rounded.Mic,
+                                    contentDescription = stringResource(R.string.search_voice),
+                                    tint = MusiqueColors.iconInactive,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                    } else null,
+                )
+                if (fieldFocused || query.isNotEmpty()) {
                     TopBarIconButton(
                         icon = Icons.Rounded.Tune,
                         contentDescription = stringResource(R.string.cd_advanced_search),
@@ -448,66 +294,51 @@ fun SharedTransitionScope.SearchScreen(
                         tint = MusiqueColors.textPrimary,
                     )
                 }
-                if (query.isNotBlank()) {
-                    FiltersBar(
-                        showTracks = showTracks,
-                        showArtists = showArtists,
-                        showAlbums = showAlbums,
-                        showPlaylists = showPlaylists,
-                        showShows = showShows,
-                        showEpisodes = showEpisodes,
-                        onToggleTracks = { showTracks = it },
-                        onToggleArtists = { showArtists = it },
-                        onToggleAlbums = { showAlbums = it },
-                        onTogglePlaylists = { showPlaylists = it },
-                        onToggleShows = { showShows = it },
-                        onToggleEpisodes = { showEpisodes = it }
-                    )
-                }
+            }
+            if (results != null && !results.isEmpty) {
+                FilterChips(
+                    chips = results.chips,
+                    selected = state.filter,
+                    onSelect = viewModel::selectFilter,
+                )
             }
 
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = ScreenBottomPadding + 16.dp)
+                contentPadding = PaddingValues(bottom = ScreenBottomPadding + 16.dp),
             ) {
-                if (!showSearchUi) {
-                    if (isLoading) {
-                        item(key = "rec_loading") {
-                            Column { repeat(5) { SkeletonTrackRow() } }
-                        }
-                    } else {
-                        items(items = results, key = { it.uri }) { item ->
-                            if (item is SearchUiModel.TrackItem) {
-                                resultRow(item, false, Modifier.animateItem())
+                when {
+                    query.isBlank() && fieldFocused -> recentSearches(
+                        history = history,
+                        onOpen = { open(it, true) },
+                        onRemove = viewModel::removeFromHistory,
+                        onClear = viewModel::clearHistory,
+                    )
+
+                    query.isBlank() -> {
+                        if (!isLoggedIn) {
+                            item(key = "logged_out") {
+                                SearchMessage(
+                                    icon = Icons.Rounded.NoAccounts,
+                                    title = stringResource(R.string.login_required),
+                                    action = stringResource(R.string.connect_to_spotify),
+                                    onAction = { backStack.add(Route.SettingsScreen) },
+                                )
                             }
-                        }
-                    }
-                } else if (query.isBlank()) {
-                    if (searchHistory.isNotEmpty()) {
-                        item(key = "recent_header") {
-                            SearchSectionHeader(
-                                text = stringResource(R.string.search_recent),
-                                trailing = {
-                                    SearchHeaderAction(
-                                        text = stringResource(R.string.clear_all),
-                                        onClick = { viewModel.clearHistory() },
-                                    )
-                                },
+                        } else {
+                            browseLanding(
+                                browse = browse.page,
+                                loading = browse.loading,
+                                error = browse.error,
+                                onRetry = viewModel::retryBrowse,
+                                onTile = { uri, title, color -> backStack.add(Route.BrowseCategoryScreen(uri, title, color)) },
+                                card = card,
                             )
-                        }
-                        items(items = historyResults, key = { "history_${it.uri}" }) { item ->
-                            resultRow(item, true, Modifier.animateItem())
                         }
                     }
 
-                    item(key = "browse_header") {
-                        SearchSectionHeader(text = stringResource(R.string.search_browse_categories))
-                    }
-                    // TODO browse: swap in Spotify's real categories (title, imageUrl, colorHex, uri).
-                    browseCategoryGrid(browseTiles) { tile -> setQuery(tile.title) }
-                } else if (!isLoggedIn) {
-                    item(key = "logged_out") {
+                    !isLoggedIn -> item(key = "logged_out") {
                         SearchMessage(
                             icon = Icons.Rounded.NoAccounts,
                             title = stringResource(R.string.login_required),
@@ -515,67 +346,61 @@ fun SharedTransitionScope.SearchScreen(
                             onAction = { backStack.add(Route.SettingsScreen) },
                         )
                     }
-                } else if (filteredResults.isEmpty()) {
-                    item(key = "no_results") {
+
+                    results == null && state.error -> item(key = "error") {
                         SearchMessage(
                             icon = Icons.Rounded.SearchOff,
-                            title = stringResource(R.string.search_no_results),
-                            message = stringResource(R.string.search_type_query_select_filters),
+                            title = stringResource(R.string.search_failed),
+                            action = stringResource(R.string.common_retry),
+                            onAction = viewModel::retry,
                         )
                     }
-                } else {
-                    topResult?.let { top ->
-                        item(key = "top_result_header") {
-                            SearchSectionHeader(text = stringResource(R.string.search_top_result))
-                        }
-                        item(key = "top_result_${top.uri}") {
-                            TopResultCard(
-                                item = top,
-                                viewModel = viewModel,
-                                onOpen = {
-                                    viewModel.addToHistory(top)
-                                    when (top) {
-                                        is SearchUiModel.TrackItem -> {
-                                            spirc.load(top.track.toSpotifyUri())
-                                            viewModel.setAudio(top.track.toPlayableAudio())
-                                        }
-                                        is SearchUiModel.AlbumItem -> backStack.add(Route.AlbumScreen(top.album.uri))
-                                        is SearchUiModel.ArtistItem -> backStack.add(ArtistScreen(top.artist.uri))
-                                        is SearchUiModel.PlaylistItem -> backStack.add(PlaylistScreen(top.playlist.uri))
-                                        is SearchUiModel.ShowItem -> backStack.add(Route.ShowScreen(top.show.uri))
-                                        is SearchUiModel.EpisodeItem -> openShowForEpisode(top.episode)
-                                        else -> {}
-                                    }
-                                },
-                                onPlay = {
-                                    viewModel.addToHistory(top)
-                                    when (top) {
-                                        is SearchUiModel.TrackItem -> {
-                                            spirc.load(top.track.toSpotifyUri())
-                                            viewModel.setAudio(top.track.toPlayableAudio())
-                                        }
-                                        is SearchUiModel.AlbumItem -> spirc.load(top.album.toSpotifyUri())
-                                        is SearchUiModel.PlaylistItem -> spirc.load(top.playlist.toSpotifyUri())
-                                        is SearchUiModel.EpisodeItem -> {
-                                            spirc.load(top.episode.toOutifyUri())
-                                            viewModel.setAudio(top.episode.toPlayableAudio())
-                                        }
-                                        is SearchUiModel.ArtistItem -> backStack.add(ArtistScreen(top.artist.uri))
-                                        is SearchUiModel.ShowItem -> backStack.add(Route.ShowScreen(top.show.uri))
-                                        else -> {}
-                                    }
-                                },
-                            )
-                        }
+
+                    results == null -> items(8, key = { "skeleton_$it" }) { SearchSkeletonRow(round = it == 0) }
+
+                    results.isEmpty -> item(key = "no_results") {
+                        SearchMessage(
+                            icon = Icons.Rounded.SearchOff,
+                            title = stringResource(R.string.search_no_results_for, results.query),
+                            message = stringResource(R.string.search_no_results_hint),
+                        )
                     }
 
-                    items(
-                        items = filteredResults.filter { it.uri != topResult?.uri },
-                        key = { it.uri }
-                    ) { item ->
-                        resultRow(item, false, Modifier.animateItem())
-                    }
+                    state.filter == null -> allResults(
+                        results = results,
+                        onOpen = { open(it, true) },
+                        onPlay = play,
+                        onSeeAll = viewModel::selectFilter,
+                        resultRow = resultRow,
+                        card = card,
+                        onGenre = { open(it, true) },
+                    )
+
+                    else -> filterResults(
+                        filter = state.filter!!,
+                        results = results,
+                        pages = state.pages,
+                        resultRow = resultRow,
+                        card = card,
+                        onGenre = { open(it, true) },
+                        onRetry = viewModel::retryPage,
+                    )
                 }
+            }
+        }
+
+        // Infinite scroll for the selected filter (episodes page under Podcasts & Shows).
+        val pagedCategory = state.filter?.let { if (it == SearchFilter.PODCASTS) "episodes" else it.category }
+        val nearEnd by remember {
+            derivedStateOf {
+                val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                last >= listState.layoutInfo.totalItemsCount - 6
+            }
+        }
+        val pagedPage = pagedCategory?.let { state.pages[it] }
+        LaunchedEffect(nearEnd, pagedCategory, pagedPage?.items?.size, pagedPage?.nextOffset) {
+            if (nearEnd && pagedCategory != null && pagedPage != null && pagedPage.items.isNotEmpty()) {
+                viewModel.loadMore(pagedCategory)
             }
         }
 
@@ -585,7 +410,7 @@ fun SharedTransitionScope.SearchScreen(
             exit = fadeOut() + slideOutVertically(targetOffsetY = { it }),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 16.dp, bottom = fabBottomPadding(currentTrack != null)),
+                .padding(end = 16.dp, bottom = fabBottomPadding(currentAudio != null)),
         ) {
             FloatingRoundButton(
                 onClick = { scope.launch { listState.scrollToItem(0) } },
@@ -599,310 +424,312 @@ fun SharedTransitionScope.SearchScreen(
     if (showAdvancedSheet) {
         ModalBottomSheet(
             onDismissRequest = { showAdvancedSheet = false },
-            sheetState = sheetState
+            sheetState = sheetState,
         ) {
             AdvancedSearchContent(
                 onSearch = { advancedQuery ->
-                    setQuery(advancedQuery)
+                    viewModel.onQueryChange(advancedQuery)
                     showAdvancedSheet = false
                 },
-                onDismiss = { showAdvancedSheet = false }
             )
         }
     }
 }
 
-private data class BrowseCategory(@StringRes val label: Int, val colors: List<Color>)
-
-/** Idle-state genre tiles; tapping one searches for it. */
-private val BrowseCategories = listOf(
-    BrowseCategory(R.string.search_cat_chill, listOf(Color(0xFF2E7D8C), Color(0xFF15414D))),
-    BrowseCategory(R.string.search_cat_focus, listOf(Color(0xFF5B5FC7), Color(0xFF2A2C6B))),
-    BrowseCategory(R.string.search_cat_workout, listOf(Color(0xFFE5533D), Color(0xFF7A1F16))),
-    BrowseCategory(R.string.search_cat_indie, listOf(Color(0xFFB0832F), Color(0xFF5A3F10))),
-    BrowseCategory(R.string.search_cat_hiphop, listOf(Color(0xFF8E44AD), Color(0xFF3F1752))),
-    BrowseCategory(R.string.search_cat_pop, listOf(Color(0xFFFA2F78), Color(0xFF7D0F38))),
-    BrowseCategory(R.string.search_cat_electronic, listOf(Color(0xFF1E88E5), Color(0xFF0B3A66))),
-    BrowseCategory(R.string.search_cat_rock, listOf(Color(0xFF6D6D6D), Color(0xFF242424))),
-    BrowseCategory(R.string.search_cat_jazz, listOf(Color(0xFFC77D3A), Color(0xFF5C3110))),
-    BrowseCategory(R.string.search_cat_late_night, listOf(Color(0xFF34417A), Color(0xFF10142E))),
-)
-
-/** Apple Music style Top Result: 68dp artwork, title, kind subtitle and a play button. */
+/** "All", then Spotify's chips in its order (Songs, Artists, Playlists, Albums, Podcasts & Shows...). */
 @Composable
-private fun TopResultCard(
-    item: SearchUiModel,
-    viewModel: SearchViewModel,
-    onOpen: () -> Unit,
-    onPlay: () -> Unit,
-) {
-    var playlistArtwork by remember(item.uri) { mutableStateOf<String?>(null) }
-    if (item is SearchUiModel.PlaylistItem) {
-        LaunchedEffect(item.uri) { playlistArtwork = viewModel.getArtworkUrl(item.playlist) }
+private fun FilterChips(chips: List<String>, selected: SearchFilter?, onSelect: (SearchFilter?) -> Unit) {
+    val filters = remember(chips) {
+        chips.mapNotNull { chip -> if (chip == "EPISODES") SearchFilter.PODCASTS else SearchFilter.fromChip(chip) }
+            .distinct()
     }
-    val (title, subtitle, artwork) = when (item) {
-        is SearchUiModel.TrackItem -> Triple(
-            item.track.name,
-            stringResource(R.string.search_section_tracks) + " · " + item.track.artists.joinToString(", ") { it.name },
-            item.track.album?.getCover(CoverSize.MEDIUM)?.uri?.let { ALBUM_COVER_URL + it },
-        )
-        is SearchUiModel.AlbumItem -> Triple(
-            item.album.name,
-            stringResource(R.string.detail_album_type) + " · " + item.album.artists.joinToString(", ") { it.name },
-            item.album.getCover(CoverSize.MEDIUM)?.uri?.let { ALBUM_COVER_URL + it },
-        )
-        is SearchUiModel.ArtistItem -> Triple(
-            item.artist.name,
-            stringResource(R.string.home_kind_artist),
-            item.artist.getCover(CoverSize.MEDIUM)?.uri?.let { ALBUM_COVER_URL + it },
-        )
-        is SearchUiModel.PlaylistItem -> Triple(
-            item.playlist.attributes.name,
-            stringResource(R.string.detail_playlist_type),
-            playlistArtwork,
-        )
-        is SearchUiModel.ShowItem -> Triple(
-            item.show.name,
-            item.show.publisher,
-            item.show.getCover(CoverSize.MEDIUM)?.uri?.let { ALBUM_COVER_URL + it },
-        )
-        is SearchUiModel.EpisodeItem -> Triple(item.episode.name, item.episode.showName, null)
-        else -> Triple("", "", null)
-    }
-    val isArtist = item is SearchUiModel.ArtistItem
-    val interaction = remember { MutableInteractionSource() }
-
     Row(
         modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = MusiqueDimens.screenPadding)
-            .pressScale(interaction, pressedScale = 0.98f)
-            .clip(MusiqueShapes.card)
-            .background(MusiqueColors.cardRaised)
-            .clickable(interactionSource = interaction, indication = null, onClick = onOpen)
-            .padding(12.dp),
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = MusiqueDimens.screenPadding, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        SmartImage(
-            url = artwork,
-            imageSize = 76.dp,
-            shape = if (isArtist) CircleShape else MusiqueShapes.artworkSmall,
-            contentDescription = null,
+        SearchPill(
+            text = stringResource(R.string.search_filter_top_results),
+            selected = selected == null,
+            onClick = { onSelect(null) },
         )
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MusiqueType.cardTitle.copy(fontSize = 18.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold),
-                color = MusiqueColors.textPrimary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = subtitle,
-                style = MusiqueType.cardSubtitle,
-                color = MusiqueColors.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Spacer(Modifier.width(8.dp))
-        val playInteraction = remember { MutableInteractionSource() }
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .pressScale(playInteraction, pressedScale = 0.9f)
-                .clip(CircleShape)
-                .background(MusiqueColors.pillSelected)
-                .clickable(interactionSource = playInteraction, indication = null, onClick = onPlay),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.PlayArrow,
-                contentDescription = stringResource(R.string.cd_play_item),
-                tint = MusiqueColors.onPillSelected,
-                modifier = Modifier.size(24.dp),
+        filters.forEach { filter ->
+            SearchPill(
+                text = filterLabel(filter),
+                selected = selected == filter,
+                onClick = { onSelect(if (selected == filter) null else filter) },
             )
         }
     }
 }
 
 @Composable
-private fun SearchMessage(
-    icon: ImageVector,
-    title: String,
-    message: String? = null,
-    action: String? = null,
-    onAction: (() -> Unit)? = null,
+private fun filterLabel(filter: SearchFilter): String = stringResource(
+    when (filter) {
+        SearchFilter.SONGS -> R.string.search_filter_songs
+        SearchFilter.ARTISTS -> R.string.search_filter_artists
+        SearchFilter.PLAYLISTS -> R.string.search_filter_playlists
+        SearchFilter.ALBUMS -> R.string.search_filter_albums
+        SearchFilter.PODCASTS -> R.string.search_filter_podcasts
+        SearchFilter.AUDIOBOOKS -> R.string.search_filter_audiobooks
+        SearchFilter.PROFILES -> R.string.search_filter_profiles
+        SearchFilter.GENRES -> R.string.search_filter_genres
+    }
+)
+
+/** Recent searches: everything opened or played from search, newest first. */
+private fun LazyListScope.recentSearches(
+    history: List<SearchItem>,
+    onOpen: (SearchItem) -> Unit,
+    onRemove: (String) -> Unit,
+    onClear: () -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 32.dp, vertical = 56.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MusiqueColors.textTertiary,
-            modifier = Modifier.size(52.dp),
-        )
-        Text(
-            text = title,
-            style = MusiqueType.rowTitle,
-            color = MusiqueColors.textPrimary,
-            textAlign = TextAlign.Center,
-        )
-        if (message != null) {
-            Text(
-                text = message,
-                style = MusiqueType.cardSubtitle,
-                color = MusiqueColors.textSecondary,
-                textAlign = TextAlign.Center,
+    if (history.isEmpty()) {
+        item(key = "recent_empty") {
+            SearchMessage(
+                icon = null,
+                title = stringResource(R.string.search_recent_empty_title),
+                message = stringResource(R.string.search_recent_empty_message),
             )
         }
-        if (action != null && onAction != null) {
-            TextButton(onClick = onAction) {
-                Text(text = action, style = MusiqueType.button, color = MusiqueColors.textPrimary)
+        return
+    }
+    item(key = "recent_header") {
+        SearchSectionHeader(text = stringResource(R.string.search_recent))
+    }
+    itemsIndexed(history, key = { _, item -> "recent_${item.uri}" }) { _, item ->
+        SearchEntityRow(
+            item = item,
+            onClick = { onOpen(item) },
+            trailing = {
+                IconButton(onClick = { onRemove(item.uri) }) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.cd_remove_from_history),
+                        tint = MusiqueColors.textTertiary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            },
+            modifier = Modifier.animateItem(),
+        )
+    }
+    item(key = "recent_clear") {
+        Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+            SearchPill(text = stringResource(R.string.search_clear_recent), selected = false, onClick = onClear)
+        }
+    }
+}
+
+/** The landing page: Spotify's own browse sections (Start browsing, Browse all...) as tiles. */
+private fun LazyListScope.browseLanding(
+    browse: app.musique.core.search.BrowsePage?,
+    loading: Boolean,
+    error: Boolean,
+    onRetry: () -> Unit,
+    onTile: (String, String, String?) -> Unit,
+    card: @Composable (SearchItem) -> Unit,
+) {
+    if (browse == null) {
+        if (error) {
+            item(key = "browse_error") {
+                SearchMessage(
+                    icon = null,
+                    title = stringResource(R.string.search_browse_failed),
+                    action = stringResource(R.string.common_retry),
+                    onAction = onRetry,
+                )
+            }
+        } else if (loading) {
+            item(key = "browse_loading") { SearchLoadingRow() }
+        }
+        return
+    }
+    browse.sections.forEachIndexed { index, section ->
+        item(key = "browse_header_${index}_${section.uri}") {
+            SearchSectionHeader(text = section.title.ifBlank { stringResource(R.string.search_browse_all) })
+        }
+        if (section.tiles.isNotEmpty()) {
+            browseCategoryGrid(
+                tiles = section.tiles.map { browseTileItem(it.title, it.imageUrl, it.color, it.uri) },
+                keyPrefix = "browse_${index}",
+            ) { tile -> tile.uri?.let { onTile(it, tile.title, section.tiles.firstOrNull { t -> t.uri == it }?.color) } }
+        }
+        if (section.items.isNotEmpty()) {
+            item(key = "browse_items_${index}_${section.uri}") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = MusiqueDimens.screenPadding),
+                    horizontalArrangement = Arrangement.spacedBy(MusiqueDimens.cardSpacing),
+                ) {
+                    itemsIndexed(section.items, key = { i, item -> "${i}_${item.uri}" }) { _, item -> card(item) }
+                }
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-fun MaterialSearchBar(
-    query: String,
-    onQueryChange: (String) -> Unit,
-    isLoading: Boolean,
-    modifier: Modifier = Modifier,
-    autoFocus: Boolean = true,
-    placeholderText: String = stringResource(R.string.search_spotify),
+/** "All": the Top result, the rest of Spotify's top hits, Featuring, then a taste of every category. */
+private fun LazyListScope.allResults(
+    results: SearchResults,
+    onOpen: (SearchItem) -> Unit,
+    onPlay: (SearchItem) -> Unit,
+    onSeeAll: (SearchFilter) -> Unit,
+    resultRow: @Composable (SearchItem) -> Unit,
+    card: @Composable (SearchItem) -> Unit,
+    onGenre: (SearchItem) -> Unit,
 ) {
-    val expanded = false
-
-    val focusRequester = remember { FocusRequester() }
-    val keyboardController = LocalSoftwareKeyboardController.current
-
-    LaunchedEffect(autoFocus) {
-        if (autoFocus) {
-            focusRequester.requestFocus()
-            keyboardController?.show()
+    val top = results.top.firstOrNull() ?: results.artists.items.firstOrNull() ?: results.tracks.items.firstOrNull()
+    val shown = mutableSetOf<String>()
+    if (top != null) {
+        shown += top.uri
+        item(key = "top_header") { SearchSectionHeader(text = stringResource(R.string.search_top_result)) }
+        item(key = "top_${top.uri}") {
+            SearchTopResultCard(
+                title = top.title,
+                typeLabel = searchKindLabel(top),
+                detail = searchSubtitle(top, withKind = false).takeIf { top.kind !in setOf("artist", "user", "genre") },
+                artworkUrl = top.imageUrl,
+                isArtist = top.kind == "artist" || top.kind == "user",
+                onOpen = { onOpen(top) },
+                onPlay = if (top.kind in setOf("track", "album", "playlist", "episode")) ({ onPlay(top) }) else null,
+            )
+        }
+        val more = results.top.drop(1).filter { shown.add(it.uri) }
+        if (more.isNotEmpty()) {
+            item(key = "top_more_spacer") { Spacer(Modifier.height(8.dp)) }
+            itemsIndexed(more, key = { _, item -> "top_more_${item.uri}" }) { _, item -> resultRow(item) }
         }
     }
 
-    SearchBar(
-        modifier = modifier
-            .fillMaxWidth()
-            .wrapContentHeight(),
-        windowInsets = WindowInsets(0.dp),
-        inputField = {
-            SearchBarDefaults.InputField(
-                modifier = Modifier.focusRequester(focusRequester),
-                query = query,
-                onQueryChange = { new ->
-                    onQueryChange(new)
-                },
-                onSearch = {
-                    onQueryChange(query)
-                    keyboardController?.hide()
-                },
-                expanded = expanded,
-                onExpandedChange = { /* no-op: keep collapsed so results render below */ },
-                placeholder = { Text(text = placeholderText) },
-                leadingIcon = {
-                    Icon(imageVector = Icons.Default.Search, contentDescription = stringResource(R.string.search))
-                },
-                trailingIcon = {
-                    if (isLoading) {
-                        ContainedLoadingIndicator(modifier = Modifier.size(20.dp))
-                    } else {
-                        IconButton(onClick = {
-                            onQueryChange("")
-                        }) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = stringResource(R.string.cd_clear_query)
-                            )
-                        }
-                    }
-                }
+    if (results.featuring.isNotEmpty()) {
+        item(key = "featuring_header") {
+            SearchSectionHeader(
+                text = if (results.featuringArtist.isNotBlank()) stringResource(R.string.search_featuring, results.featuringArtist)
+                else stringResource(R.string.search_section_playlists),
             )
-        },
-        expanded = expanded,
-        onExpandedChange = { /* ignored */ }
-    ) {}
+        }
+        item(key = "featuring_row") {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = MusiqueDimens.screenPadding),
+                horizontalArrangement = Arrangement.spacedBy(MusiqueDimens.cardSpacing),
+            ) {
+                itemsIndexed(results.featuring, key = { i, item -> "${i}_${item.uri}" }) { _, item -> card(item) }
+            }
+        }
+    }
+
+    val order = results.chips.mapNotNull { if (it == "EPISODES") null else SearchFilter.fromChip(it) }.distinct()
+        .ifEmpty { SearchFilter.entries }
+    order.forEach { filter ->
+        val items = results.section(filter).items.filter { it.uri !in shown }
+        if (items.isEmpty()) return@forEach
+        item(key = "all_header_${filter.name}") {
+            SearchSectionHeader(
+                text = filterLabel(filter).let { if (filter == SearchFilter.PODCASTS) stringResource(R.string.search_section_podcasts) else it },
+                trailing = { SearchHeaderAction(text = stringResource(R.string.search_see_all), onClick = { onSeeAll(filter) }) },
+            )
+        }
+        when (filter) {
+            SearchFilter.SONGS -> itemsIndexed(items.take(ALL_ROWS), key = { _, item -> "all_song_${item.uri}" }) { _, item -> resultRow(item) }
+            SearchFilter.GENRES -> browseCategoryGrid(
+                tiles = items.take(ALL_ROWS).map { browseTileItem(it.title, it.imageUrl, it.color, it.uri) },
+                keyPrefix = "all_genres",
+            ) { tile -> items.firstOrNull { it.uri == tile.uri }?.let(onGenre) }
+            else -> item(key = "all_row_${filter.name}") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = MusiqueDimens.screenPadding),
+                    horizontalArrangement = Arrangement.spacedBy(MusiqueDimens.cardSpacing),
+                ) {
+                    itemsIndexed(items, key = { i, item -> "${i}_${item.uri}" }) { _, item -> card(item) }
+                }
+            }
+        }
+        // Spotify keeps episodes with podcasts: list a few under the shows.
+        if (filter == SearchFilter.PODCASTS) {
+            val episodes = results.episodes.items.filter { it.uri !in shown }.take(ALL_ROWS - 1)
+            if (episodes.isNotEmpty()) {
+                item(key = "all_episodes_header") { SearchSectionHeader(text = stringResource(R.string.search_section_episodes)) }
+                itemsIndexed(episodes, key = { _, item -> "all_episode_${item.uri}" }) { _, item -> resultRow(item) }
+            }
+        }
+    }
 }
 
-@Composable
-fun FiltersBar(
-    modifier: Modifier = Modifier,
-    showTracks: Boolean,
-    showArtists: Boolean,
-    showAlbums: Boolean,
-    showPlaylists: Boolean,
-    showShows: Boolean,
-    showEpisodes: Boolean,
-    onToggleTracks: (Boolean) -> Unit,
-    onToggleArtists: (Boolean) -> Unit,
-    onToggleAlbums: (Boolean) -> Unit,
-    onTogglePlaylists: (Boolean) -> Unit,
-    onToggleShows: (Boolean) -> Unit,
-    onToggleEpisodes: (Boolean) -> Unit,
-    chipSpacing: Dp = 8.dp
+/** One filter chip: its own list, paged as you scroll. */
+private fun LazyListScope.filterResults(
+    filter: SearchFilter,
+    results: SearchResults,
+    pages: Map<String, FilterPage>,
+    resultRow: @Composable (SearchItem) -> Unit,
+    card: @Composable (SearchItem) -> Unit,
+    onGenre: (SearchItem) -> Unit,
+    onRetry: (String) -> Unit,
 ) {
-    val scrollState = rememberScrollState()
+    fun pagedItems(category: String, seed: List<SearchItem>): Pair<List<SearchItem>, FilterPage?> {
+        val page = pages[category]
+        return (page?.items?.ifEmpty { seed } ?: seed) to page
+    }
 
-    Row(
-        modifier = modifier
-            .horizontalScroll(scrollState)
-            .padding(horizontal = MusiqueDimens.screenPadding, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(chipSpacing),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        // Apple style pills: white when on, a quiet white@10% fill when off. No Material blue.
-        @Composable
-        fun FilterChipWithTick(
-            selected: Boolean,
-            onClick: () -> Unit,
-            label: String,
-        ) {
-            SearchPill(text = label, selected = selected, onClick = onClick)
+    fun footer(category: String, page: FilterPage?) {
+        when {
+            page?.error == true -> item(key = "error_$category") {
+                Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                    TextButton(onClick = { onRetry(category) }) {
+                        Text(stringResource(R.string.common_retry), color = MusiqueColors.textPrimary)
+                    }
+                }
+            }
+            page == null || page.loading -> item(key = "loading_$category") { SearchLoadingRow() }
+        }
+    }
+
+    when (filter) {
+        SearchFilter.PODCASTS -> {
+            val (shows, showPage) = pagedItems("podcasts", results.podcasts.items)
+            if (shows.isNotEmpty()) {
+                item(key = "podcasts_header") { SearchSectionHeader(text = stringResource(R.string.search_section_podcasts)) }
+                item(key = "podcasts_row") {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = MusiqueDimens.screenPadding),
+                        horizontalArrangement = Arrangement.spacedBy(MusiqueDimens.cardSpacing),
+                    ) {
+                        itemsIndexed(shows, key = { i, item -> "${i}_${item.uri}" }) { _, item -> card(item) }
+                    }
+                }
+            } else if (showPage?.loading == true) {
+                item(key = "podcasts_loading") { SearchLoadingRow() }
+            }
+            val (episodes, episodePage) = pagedItems("episodes", results.episodes.items)
+            if (episodes.isNotEmpty()) {
+                item(key = "episodes_header") { SearchSectionHeader(text = stringResource(R.string.search_section_episodes)) }
+                itemsIndexed(episodes, key = { _, item -> "episode_${item.uri}" }) { _, item -> resultRow(item) }
+            }
+            footer("episodes", episodePage)
         }
 
-        FilterChipWithTick(
-            selected = showTracks,
-            onClick = { onToggleTracks(!showTracks) }, label = stringResource(R.string.search_section_tracks))
+        SearchFilter.GENRES -> {
+            val (genres, page) = pagedItems("genres", results.genres.items)
+            item(key = "genres_spacer") { Spacer(Modifier.height(8.dp)) }
+            browseCategoryGrid(
+                tiles = genres.map { browseTileItem(it.title, it.imageUrl, it.color, it.uri) },
+                keyPrefix = "genres",
+            ) { tile -> genres.firstOrNull { it.uri == tile.uri }?.let(onGenre) }
+            footer("genres", page)
+        }
 
-        FilterChipWithTick(
-            selected = showArtists,
-            onClick = { onToggleArtists(!showArtists) }, label = stringResource(R.string.search_section_artists))
-
-        FilterChipWithTick(
-            selected = showAlbums,
-            onClick = { onToggleAlbums(!showAlbums) }, label = stringResource(R.string.search_section_albums))
-
-        FilterChipWithTick(
-            selected = showPlaylists,
-            onClick = { onTogglePlaylists(!showPlaylists) }, label = stringResource(R.string.search_section_playlists))
-
-        FilterChipWithTick(
-            selected = showShows,
-            onClick = { onToggleShows(!showShows) }, label = stringResource(R.string.search_section_shows))
-
-        FilterChipWithTick(
-            selected = showEpisodes,
-            onClick = { onToggleEpisodes(!showEpisodes) }, label = stringResource(R.string.search_section_episodes))
+        else -> {
+            val (items, page) = pagedItems(filter.category, results.section(filter).items)
+            itemsIndexed(items, key = { _, item -> "${filter.name}_${item.uri}" }) { _, item -> resultRow(item) }
+            footer(filter.category, page)
+        }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AdvancedSearchContent(
-    onSearch: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
+private fun AdvancedSearchContent(onSearch: (String) -> Unit) {
     var title by remember { mutableStateOf("") }
     var artist by remember { mutableStateOf("") }
     var album by remember { mutableStateOf("") }
@@ -921,103 +748,47 @@ private fun AdvancedSearchContent(
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold
         )
-
         Spacer(Modifier.height(16.dp))
-
-        OutlinedTextField(
-            value = title,
-            onValueChange = { title = it },
-            label = { Text(stringResource(R.string.adv_title)) },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true
-        )
-        Spacer(Modifier.height(8.dp))
-
-        OutlinedTextField(
-            value = artist,
-            onValueChange = { artist = it },
-            label = { Text(stringResource(R.string.common_artist)) },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true
-        )
-        Spacer(Modifier.height(8.dp))
-
-        OutlinedTextField(
-            value = album,
-            onValueChange = { album = it },
-            label = { Text(stringResource(R.string.common_album)) },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true
-        )
-        Spacer(Modifier.height(8.dp))
-
-        OutlinedTextField(
-            value = year,
-            onValueChange = { year = it },
-            label = { Text(stringResource(R.string.adv_year)) },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true
-        )
-        Spacer(Modifier.height(8.dp))
-
-        OutlinedTextField(
-            value = genre,
-            onValueChange = { genre = it },
-            label = { Text(stringResource(R.string.adv_genre)) },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true
-        )
-        Spacer(Modifier.height(8.dp))
-
-        OutlinedTextField(
-            value = label,
-            onValueChange = { label = it },
-            label = { Text(stringResource(R.string.adv_label)) },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true
-        )
-        Spacer(Modifier.height(16.dp))
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.adv_match))
-            Spacer(Modifier.width(12.dp))
-            SearchPill(
-                text = stringResource(R.string.adv_all_and),
-                selected = matchAll,
-                onClick = { matchAll = true },
+        listOf(
+            Triple(title, R.string.adv_title) { v: String -> title = v },
+            Triple(artist, R.string.common_artist) { v: String -> artist = v },
+            Triple(album, R.string.common_album) { v: String -> album = v },
+            Triple(year, R.string.adv_year) { v: String -> year = v },
+            Triple(genre, R.string.adv_genre) { v: String -> genre = v },
+            Triple(label, R.string.adv_label) { v: String -> label = v },
+        ).forEach { (value, labelRes, onChange) ->
+            OutlinedTextField(
+                value = value,
+                onValueChange = onChange,
+                label = { Text(stringResource(labelRes)) },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
             )
-            Spacer(Modifier.width(8.dp))
-            SearchPill(
-                text = stringResource(R.string.adv_any_or),
-                selected = !matchAll,
-                onClick = { matchAll = false },
-            )
+            Spacer(Modifier.height(8.dp))
         }
-
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.adv_match), style = MusiqueType.body, color = MusiqueColors.textPrimary)
+            Spacer(Modifier.width(12.dp))
+            SearchPill(text = stringResource(R.string.adv_all_and), selected = matchAll, onClick = { matchAll = true })
+            Spacer(Modifier.width(8.dp))
+            SearchPill(text = stringResource(R.string.adv_any_or), selected = !matchAll, onClick = { matchAll = false })
+        }
         Spacer(Modifier.height(24.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End
-        ) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = {
-                title = ""; artist = ""; album = ""
-                year = ""; genre = ""; label = ""
-                matchAll = true
+                title = ""; artist = ""; album = ""; year = ""; genre = ""; label = ""; matchAll = true
             }) { Text(stringResource(R.string.common_clear)) }
             Spacer(Modifier.width(12.dp))
-            Button(onClick = {
-                val advancedQuery = buildAdvancedQuery(
-                    title, artist, album, year, genre, label, matchAll
-                )
-                onSearch(advancedQuery)
-            }) { Text(stringResource(R.string.search)) }
+            Button(onClick = { onSearch(buildAdvancedQuery(title, artist, album, year, genre, label, matchAll)) }) {
+                Text(stringResource(R.string.search))
+            }
         }
-
         Spacer(Modifier.height(16.dp))
     }
 }
 
+/** Spotify's field filters (artist:, album:, year:, genre:, label:). */
 private fun buildAdvancedQuery(
     title: String,
     artist: String,
@@ -1025,86 +796,24 @@ private fun buildAdvancedQuery(
     year: String,
     genre: String,
     label: String,
-    matchAll: Boolean
+    matchAll: Boolean,
 ): String {
     val parts = mutableListOf<String>()
-
     fun add(field: String, value: String) {
         if (value.isNotBlank()) {
             val quoted = if (value.contains(" ") && field != "year") "\"$value\"" else value
             parts.add("$field:$quoted")
         }
     }
-
     add("title", title)
     add("artist", artist)
     add("album", album)
     add("year", year)
     add("genre", genre)
     add("label", label)
-
     return when {
         parts.isEmpty() -> ""
         parts.size == 1 || matchAll -> parts.joinToString(" ")
         else -> parts.joinToString(" OR ")
     }
-}
-
-private fun applyFiltersToSectionedResults(
-    results: List<SearchUiModel>,
-    showTracks: Boolean,
-    showArtists: Boolean,
-    showAlbums: Boolean,
-    showPlaylists: Boolean,
-    showShows: Boolean,
-    showEpisodes: Boolean
-): List<SearchUiModel> {
-    val out = mutableListOf<SearchUiModel>()
-    var i = 0
-    while (i < results.size) {
-        val item = results[i]
-        if (item is SearchUiModel.SectionHeader) {
-            // collect the section items
-            val sectionItems = mutableListOf<SearchUiModel>()
-            var j = i + 1
-            while (j < results.size && results[j] !is SearchUiModel.SectionHeader) {
-                sectionItems.add(results[j])
-                j++
-            }
-
-            // filter the section items based on selected filters
-            val filtered = sectionItems.filter { si ->
-                when (si) {
-                    is SearchUiModel.TrackItem -> showTracks
-                    is SearchUiModel.ArtistItem -> showArtists
-                    is SearchUiModel.AlbumItem -> showAlbums
-                    is SearchUiModel.PlaylistItem -> showPlaylists
-                    is SearchUiModel.ShowItem -> showShows
-                    is SearchUiModel.EpisodeItem -> showEpisodes
-                    else -> true
-                }
-            }
-
-            if (filtered.isNotEmpty()) {
-                out.add(item) // header
-                out.addAll(filtered)
-            }
-
-            i = j // skip to next header or end
-        } else {
-            val include = when (item) {
-                is SearchUiModel.TrackItem -> showTracks
-                is SearchUiModel.ArtistItem -> showArtists
-                is SearchUiModel.AlbumItem -> showAlbums
-                is SearchUiModel.PlaylistItem -> showPlaylists
-                is SearchUiModel.EpisodeItem -> showEpisodes
-                is SearchUiModel.ShowItem -> showShows
-                is SearchUiModel.SkeletonItem -> true
-                is SearchUiModel.SectionHeader -> true
-            }
-            if (include) out.add(item)
-            i++
-        }
-    }
-    return out
 }

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -78,7 +80,7 @@ data class BrowseTileItem(
 fun browseTileItem(title: String, imageUrl: String?, colorHex: String?, uri: String?): BrowseTileItem =
     BrowseTileItem(title = title, imageUrl = imageUrl, color = parseHexColor(colorHex), uri = uri)
 
-private fun parseHexColor(hex: String?): Color? {
+fun parseHexColor(hex: String?): Color? {
     val clean = hex?.trim()?.removePrefix("#") ?: return null
     val value = clean.toLongOrNull(16) ?: return null
     return when (clean.length) {
@@ -174,12 +176,13 @@ fun BrowseCategoryTile(
     }
 }
 
-/** Two-column Browse Categories grid laid out as LazyColumn rows. */
+/** Two-column Browse Categories grid laid out as LazyColumn rows; [keyPrefix] keeps grids apart. */
 fun LazyListScope.browseCategoryGrid(
     tiles: List<BrowseTileItem>,
+    keyPrefix: String = "browse",
     onTileClick: (BrowseTileItem) -> Unit,
 ) {
-    items(tiles.chunked(2), key = { row -> "browse_${row.first().uri ?: row.first().title}" }) { row ->
+    itemsIndexed(tiles.chunked(2), key = { index, row -> "${keyPrefix}_${index}_${row.first().uri ?: row.first().title}" }) { _, row ->
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -384,5 +387,165 @@ fun SearchTopResultCard(
                 }
             }
         }
+    }
+}
+
+/** "Song", "Album", "Playlist"... the kind line Spotify shows under a search result. */
+@Composable
+fun searchKindLabel(item: app.musique.core.search.SearchItem): String = stringResource(
+    when (item.kind) {
+        "track" -> R.string.search_kind_song
+        "artist" -> R.string.home_kind_artist
+        "album" -> when (item.albumType) {
+            "SINGLE" -> R.string.search_kind_single
+            "EP" -> R.string.search_kind_ep
+            "COMPILATION" -> R.string.search_kind_compilation
+            else -> R.string.home_kind_album
+        }
+        "playlist" -> R.string.home_kind_playlist
+        "show" -> R.string.home_kind_show
+        "episode" -> R.string.home_kind_episode
+        "audiobook" -> R.string.home_kind_audiobook
+        "user" -> R.string.search_kind_profile
+        else -> R.string.search_kind_genre
+    }
+)
+
+/** "Album • Artist", "Playlist • Owner", "Profile": Spotify's second line for a result row. */
+@Composable
+fun searchSubtitle(item: app.musique.core.search.SearchItem, withKind: Boolean = true): String {
+    val kind = searchKindLabel(item)
+    val detail = when (item.kind) {
+        "album" -> listOfNotNull(item.year?.toString(), item.subtitle.ifBlank { null }).joinToString(" • ")
+        "artist", "user", "genre" -> ""
+        else -> item.subtitle
+    }
+    return when {
+        !withKind -> detail.ifBlank { kind }
+        detail.isBlank() -> kind
+        else -> "$kind • $detail"
+    }
+}
+
+/** One non-song result row: artwork (round for artists and profiles), title and kind line. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun SearchEntityRow(
+    item: app.musique.core.search.SearchItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String = searchSubtitle(item),
+    onLongClick: (() -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val round = item.kind == "artist" || item.kind == "user"
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = MusiqueDimens.rowHeight)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(start = MusiqueDimens.screenPadding, end = 8.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (item.kind == "genre" && item.imageUrl.isNullOrBlank()) {
+            Box(
+                Modifier
+                    .size(MusiqueDimens.rowArtworkSize)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(parseHexColor(item.color) ?: TileFallback)
+            )
+        } else {
+            SmartImage(
+                url = item.imageUrl,
+                imageSize = MusiqueDimens.rowArtworkSize,
+                shape = if (round) CircleShape else RoundedCornerShape(8.dp),
+                contentDescription = null,
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = item.title,
+                style = MusiqueType.rowTitle,
+                color = MusiqueColors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (item.explicit) {
+                    Box(
+                        Modifier
+                            .padding(end = 4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(MusiqueColors.textTertiary)
+                            .padding(horizontal = 3.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("E", style = MusiqueType.eyebrow.copy(fontSize = 9.sp), color = MusiqueColors.canvas)
+                    }
+                }
+                Text(
+                    text = subtitle,
+                    style = MusiqueType.rowSubtitle,
+                    color = MusiqueColors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        trailing?.invoke()
+    }
+}
+
+/** Centered icon, title, message and action for empty, error and logged-out states. */
+@Composable
+fun SearchMessage(
+    icon: androidx.compose.ui.graphics.vector.ImageVector?,
+    title: String,
+    message: String? = null,
+    action: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 32.dp, vertical = 48.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (icon != null) {
+            Icon(icon, contentDescription = null, tint = MusiqueColors.textTertiary, modifier = Modifier.size(48.dp))
+        }
+        Text(
+            text = title,
+            style = MusiqueType.rowTitle.copy(fontWeight = FontWeight.Bold),
+            color = MusiqueColors.textPrimary,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        if (message != null) {
+            Text(
+                text = message,
+                style = MusiqueType.cardSubtitle,
+                color = MusiqueColors.textSecondary,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        }
+        if (action != null && onAction != null) {
+            androidx.compose.material3.TextButton(onClick = onAction) {
+                Text(text = action, style = MusiqueType.button, color = MusiqueColors.textPrimary)
+            }
+        }
+    }
+}
+
+/** Spinner row at the end of a paged list. */
+@Composable
+fun SearchLoadingRow() {
+    Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
+        androidx.compose.material3.CircularProgressIndicator(
+            modifier = Modifier.size(24.dp),
+            strokeWidth = 2.dp,
+            color = MusiqueColors.textSecondary,
+        )
     }
 }
