@@ -16,7 +16,6 @@ import app.musique.core.spirc.SpircWrapper
 import app.musique.data.repository.CollectionLease
 import app.musique.data.repository.CollectionSessionState
 import app.musique.data.repository.HomeFeedCoordinator
-import app.musique.data.repository.HomeLibraryPicks
 import app.musique.data.repository.HomeTrackMetadata
 import app.musique.data.dao.LikedDao
 import app.musique.data.metadata.TrackMetadataHelper
@@ -43,7 +42,6 @@ import javax.inject.Inject
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     client: NativeHomeFeedClient,
-    library: HomeLibraryPicks,
     private val sessions: CollectionSessionState,
     private val spirc: SpircWrapper,
     private val spircController: SpircController,
@@ -55,7 +53,7 @@ class HomeViewModel @Inject constructor(
     metadata: TrackMetadataHelper,
     likedDao: LikedDao,
 ) : ViewModel() {
-    private val coordinator = HomeFeedCoordinator(client, sessions, viewModelScope, library::observe)
+    private val coordinator = HomeFeedCoordinator(client, sessions, viewModelScope)
     val uiState = coordinator.state
     val trackMetadata = HomeTrackMetadata(uiState, sessions, viewModelScope) { uris ->
         withContext(Dispatchers.IO) { metadata.getTrackMetadata(uris) }
@@ -113,6 +111,9 @@ class HomeViewModel @Inject constructor(
 
     fun refresh() = coordinator.refresh()
 
+    /** Pick a home filter chip (Music, Podcasts...); picking the selected one again goes back to All. */
+    fun selectFacet(id: String) = coordinator.selectFacet(id)
+
     fun retry() {
         if (sessions.current.value == null) viewModelScope.launch {
             spircController.restartAndAwaitReady("home retry")
@@ -124,6 +125,17 @@ class HomeViewModel @Inject constructor(
     fun play(item: HomeItem, displayedLease: CollectionLease?) {
         if (!isCurrent(displayedLease)) return
         // The shared loader follows the active Connect device; browsing home never activates Outify.
-        spirc.load(OutifyUri.fromUriString(item.uri))
+        when (item.kind) {
+            // Episodes play inside their show, like Spotify's own episode cards.
+            "episode" -> spirc.load(
+                item.parentUri?.let { OutifyUri.fromUriString(it) } ?: OutifyUri.fromUriString(item.uri),
+                OutifyUri.fromUriString(item.uri).takeIf { item.parentUri != null },
+            )
+            // Liked Songs and Your Episodes are opened, not played, from home (see HomeScreen).
+            "collection", "your-episodes" -> Unit
+            // Audiobooks share their id with the show that holds their chapters.
+            "audiobook" -> spirc.load(OutifyUri.fromUriString(item.uri.replace(":audiobook:", ":show:")))
+            else -> spirc.load(OutifyUri.fromUriString(item.uri))
+        }
     }
 }

@@ -113,6 +113,7 @@ pub extern "system" fn get_home_feed(
     _class: JClass,
     expected: JString,
     zone: JString,
+    facet: JString,
 ) -> jstring {
     crate::jni_utils::guard("SpClient.getHomeFeed", std::ptr::null_mut(), || {
         let result = (|| -> Result<String, librespot_core::Error> {
@@ -126,9 +127,13 @@ pub extern "system" fn get_home_feed(
                 .get_string(&zone)
                 .map_err(librespot_core::Error::invalid_argument)?
                 .into();
+            let facet: String = env
+                .get_string(&facet)
+                .map_err(librespot_core::Error::invalid_argument)?
+                .into();
             let session = crate::session::with_session(Clone::clone)?;
-            let feed =
-                crate::network_rt().block_on(crate::home::fetch(&session, &expected, &zone))?;
+            let feed = crate::network_rt()
+                .block_on(crate::home::fetch(&session, &expected, &zone, &facet))?;
             serde_json::to_string(&feed).map_err(librespot_core::Error::internal)
         })();
         match result {

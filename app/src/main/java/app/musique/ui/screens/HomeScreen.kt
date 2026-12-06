@@ -1,7 +1,10 @@
 package app.musique.ui.screens
 
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,9 +24,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -41,15 +49,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
 import app.musique.ALBUM_COVER_URL
 import app.musique.R
 import app.musique.ScreenBottomPadding
+import app.musique.core.home.HomeChip
 import app.musique.core.home.HomeItem
 import app.musique.core.model.CoverSize
 import app.musique.core.model.Track
@@ -59,8 +74,8 @@ import app.musique.ui.GlobalPopupController
 import app.musique.ui.PopupSpec
 import app.musique.ui.components.HomeJamCard
 import app.musique.ui.components.SkeletonBox
+import app.musique.ui.components.SmartImage
 import app.musique.ui.components.musique.GroupedTrackList
-import app.musique.ui.components.musique.HeroCard
 import app.musique.ui.components.musique.LargeTitleTopBar
 import app.musique.ui.components.musique.PortraitCard
 import app.musique.ui.components.musique.SectionHeader
@@ -101,16 +116,32 @@ fun SharedTransitionScope.HomeScreen(
 
     val open: (HomeItem) -> Unit = { item ->
         if (viewModel.isCurrent(state.lease)) {
-            val route = when (item.kind) {
+            when (item.kind) {
                 "album" -> Route.AlbumScreen(item.uri)
                 "playlist" -> Route.PlaylistScreen(item.uri)
                 "artist" -> Route.ArtistScreen(item.uri)
-                else -> Route.TrackScreen(item.uri)
-            }
-            backStack.add(route)
+                "show" -> Route.ShowScreen(item.uri)
+                // Audiobooks share their id with the show that holds their chapters.
+                "audiobook" -> Route.ShowScreen(item.uri.replace(":audiobook:", ":show:"))
+                "episode" -> item.parentUri?.let { Route.ShowScreen(it) }
+                "collection" -> Route.LikedScreen()
+                "your-episodes" -> Route.LibraryScreen
+                "track" -> Route.TrackScreen(item.uri)
+                else -> null
+            }?.let { backStack.add(it) }
         }
     }
     val play: (HomeItem) -> Unit = { viewModel.play(it, state.lease) }
+    // Tracks and episodes have no page of their own on home: a tap plays them, as on Spotify.
+    val tap: (HomeItem) -> Unit = { item -> if (item.kind == "track" || item.kind == "episode") play(item) else open(item) }
+    val longPress: (HomeItem) -> (() -> Unit)? = { item ->
+        val track = tracks[item.uri] ?: item.track
+        when {
+            track != null -> { { GlobalPopupController.show(PopupSpec.TrackInfo(track = track, isLiked = track.id in likedIds)) } }
+            item.kind == "episode" && item.parentUri != null -> { { open(item) } }
+            else -> null
+        }
+    }
 
     val trackRow: @Composable (HomeItem) -> Unit = { item ->
         val track = tracks[item.uri] ?: item.track
@@ -130,10 +161,6 @@ fun SharedTransitionScope.HomeScreen(
             },
         )
     }
-
-    val usePickedAsTopPortrait = state.pickedAlbums.isNotEmpty()
-    val topSectionFromSections = if (!usePickedAsTopPortrait) state.sections.firstOrNull() else null
-    val remainingSections = if (usePickedAsTopPortrait) state.sections else state.sections.drop(1)
 
     Box(
         modifier = modifier
@@ -178,6 +205,17 @@ fun SharedTransitionScope.HomeScreen(
                     }
 
                     else -> {
+                        // Spotify's filter chips: All / Music / Podcasts (and a chip's own sub chips).
+                        if (state.chips.isNotEmpty()) {
+                            item(key = "chips") {
+                                HomeChipsRow(
+                                    chips = state.chips,
+                                    selected = state.facet,
+                                    onSelect = viewModel::selectFacet,
+                                )
+                            }
+                        }
+
                         if (state.error != null || state.partial) {
                             item(key = "warning") {
                                 Surface(
@@ -186,7 +224,7 @@ fun SharedTransitionScope.HomeScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = MusiqueDimens.screenPadding)
-                                        .padding(bottom = 8.dp)
+                                        .padding(top = 8.dp, bottom = 8.dp)
                                         .border(
                                             MusiqueDimens.hairlineWidth,
                                             MusiqueColors.hairline,
@@ -217,109 +255,79 @@ fun SharedTransitionScope.HomeScreen(
                             }
                         }
 
-                        // Top Portrait Carousel: Top Picks for You
-                        if (usePickedAsTopPortrait) {
-                            item(key = "top_picks_header") {
-                                SectionHeader(modifier = HomeHeaderSpacing, title = stringResource(R.string.home_top_picks))
-                            }
-                            item(key = "top_picks_carousel") {
-                                PortraitCarousel(
-                                    items = state.pickedAlbums,
+                        // The shortcuts grid: Spotify's 8 recent and heavy-rotation items, two per row.
+                        if (state.shortcuts.isNotEmpty()) {
+                            item(key = "shortcuts") {
+                                ShortcutsGrid(
+                                    items = state.shortcuts.take(8),
                                     tracks = tracks,
-                                    likedIds = likedIds,
-                                    onOpen = open,
-                                    onPlay = play,
+                                    onOpen = tap,
+                                    onLongClick = longPress,
                                 )
                             }
-                        } else if (topSectionFromSections != null) {
-                            item(key = "top_section_header_${topSectionFromSections.id}") {
-                                SectionHeader(modifier = HomeHeaderSpacing, title = topSectionFromSections.title)
-                            }
-                            item(key = "top_section_carousel_${topSectionFromSections.id}") {
-                                PortraitCarousel(
-                                    items = topSectionFromSections.items,
-                                    tracks = tracks,
-                                    likedIds = likedIds,
-                                    onOpen = open,
-                                    onPlay = play,
-                                )
-                            }
-                        } else if (state.refreshing) {
-                            item(key = "top_picks_loading_header") {
-                                SectionHeader(modifier = HomeHeaderSpacing, title = stringResource(R.string.home_top_picks))
-                            }
-                            item(key = "top_picks_loading") {
-                                PortraitCarouselSkeleton()
-                            }
+                        } else if (state.refreshing && !state.hasContent) {
+                            item(key = "shortcuts_loading") { ShortcutsGridSkeleton() }
                         }
 
-                        // Recently Played / Quick Picks Hero Carousel
-                        if (state.quickPicks.isNotEmpty()) {
-                            item(key = "quick_picks_header") {
-                                SectionHeader(modifier = HomeHeaderSpacing, title = stringResource(R.string.home_recently_played))
-                            }
-                            item(key = "quick_picks_carousel") {
-                                HeroCarousel(
-                                    items = state.quickPicks,
-                                    tracks = tracks,
-                                    likedIds = likedIds,
-                                    onOpen = open,
-                                    onPlay = play,
-                                )
-                            }
-                        } else if (state.refreshing) {
-                            item(key = "quick_picks_loading_header") {
-                                SectionHeader(modifier = HomeHeaderSpacing, title = stringResource(R.string.home_recently_played))
-                            }
-                            item(key = "quick_picks_loading") {
-                                HeroCarouselSkeleton()
-                            }
-                        } else if (state.hasContent) {
-                            item(key = "quick_empty") {
-                                Text(
-                                    text = stringResource(R.string.home_quick_picks_empty),
-                                    style = MusiqueType.cardSubtitle,
-                                    color = MusiqueColors.textSecondary,
-                                    modifier = Modifier.padding(horizontal = MusiqueDimens.screenPadding),
-                                )
-                            }
-                        }
-
-                        if (jam == null) {
+                        if (jam == null && state.facet.isEmpty()) {
                             item(key = "jam_idle") {
                                 HomeJamCard(
                                     jam = null,
                                     onClick = onShowJam,
-                                    modifier = Modifier.padding(horizontal = MusiqueDimens.screenPadding).padding(top = 30.dp),
+                                    modifier = Modifier.padding(horizontal = MusiqueDimens.screenPadding).padding(top = 22.dp),
                                 )
                             }
                         }
 
-                        // Remaining sections as SquareCard carousels (or GroupedTrackList for track-only items)
-                        remainingSections.forEach { section ->
-                            val (eyebrow, title) = splitSectionTitle(section.title)
-                            val seedImage = if (eyebrow != null) {
-                                section.items.firstOrNull()?.let { resolveHomeArtwork(it, tracks) }
-                            } else null
-
-                            item(key = "section_header_${section.id}") {
+                        // Every shelf Spotify's home returns, in its order, with its own titles.
+                        state.sections.forEachIndexed { index, section ->
+                            val (prefix, title) = splitSectionTitle(section.title)
+                            val eyebrow = section.subtitle.takeIf { it.isNotBlank() && prefix == null } ?: prefix
+                            val seedImage = section.header?.imageUrl
+                                ?: if (prefix != null) section.items.firstOrNull()?.let { resolveHomeArtwork(it, tracks) } else null
+                            item(key = "section_header_${index}_${section.id}") {
                                 SectionHeader(
                                     modifier = HomeHeaderSpacing,
                                     title = title,
                                     eyebrow = eyebrow,
                                     seedArtworkUrl = seedImage,
+                                    onClick = section.header?.let { header -> { open(header) } },
                                 )
                             }
-                            item(key = "section_body_${section.id}") {
-                                HomeSquareSection(
-                                    items = section.items,
-                                    tracks = tracks,
-                                    likedIds = likedIds,
-                                    onOpen = open,
-                                    onPlay = play,
-                                    trackRow = trackRow,
+                            item(key = "section_body_${index}_${section.id}") {
+                                // Cider's tall portrait cards lead the page; the rest are square shelves.
+                                if (index == 0 && section.items.any { it.kind != "track" }) {
+                                    PortraitCarousel(
+                                        items = section.items,
+                                        tracks = tracks,
+                                        onTap = tap,
+                                        onPlay = play,
+                                        onLongClick = longPress,
+                                    )
+                                } else {
+                                    HomeSquareSection(
+                                        items = section.items,
+                                        tracks = tracks,
+                                        onTap = tap,
+                                        onPlay = play,
+                                        onLongClick = longPress,
+                                        trackRow = trackRow,
+                                    )
+                                }
+                            }
+                        }
+
+                        if (state.sections.isEmpty() && state.refreshing) {
+                            item(key = "sections_loading_header") {
+                                SkeletonBox(
+                                    modifier = HomeHeaderSpacing
+                                        .padding(horizontal = MusiqueDimens.screenPadding)
+                                        .width(180.dp)
+                                        .height(22.dp),
+                                    shape = MusiqueShapes.artworkSmall,
                                 )
                             }
+                            item(key = "sections_loading") { PortraitCarouselSkeleton() }
                         }
 
                         if (!state.hasContent && !state.refreshing && state.error == null) {
@@ -361,72 +369,207 @@ fun SharedTransitionScope.HomeScreen(
     }
 }
 
+/**
+ * Spotify's chip row. With nothing picked it reads All / Music / Podcasts; once a chip is picked it shows a
+ * clear button, the picked chip, and that chip's own sub chips (Music > Following), as on Spotify mobile.
+ */
 @Composable
-private fun PortraitCarousel(
-    items: List<HomeItem>,
-    tracks: Map<String, Track>,
-    likedIds: Set<String>,
-    onOpen: (HomeItem) -> Unit,
-    onPlay: (HomeItem) -> Unit,
+private fun HomeChipsRow(
+    chips: List<HomeChip>,
+    selected: String,
+    onSelect: (String) -> Unit,
 ) {
+    val parent = chips.firstOrNull { it.id == selected || it.subChips.any { sub -> sub.id == selected } }
     LazyRow(
-        contentPadding = PaddingValues(horizontal = MusiqueDimens.screenPadding),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(horizontal = MusiqueDimens.screenPadding, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        items(items, key = { "portrait_${it.uri}" }) { item ->
-            val resolvedTrack = tracks[item.uri] ?: item.track
-            val imageUrl = resolveHomeArtwork(item, tracks)
-            val eyebrow = if (item.kind == "playlist") {
-                stringResource(R.string.home_eyebrow_made_for_you)
-            } else {
-                homeKind(item.kind)
+        if (parent == null) {
+            item(key = "chip_all") { HomeChipPill(stringResource(R.string.home_filter_all), selected = true) { } }
+            items(chips, key = { "chip_${it.id}" }) { chip ->
+                HomeChipPill(chip.label, selected = false) { onSelect(chip.id) }
             }
-            PortraitCard(
-                title = item.title,
-                eyebrow = eyebrow,
-                subtitle = item.subtitle.ifBlank { null },
-                imageUrl = imageUrl,
-                onClick = { if (item.kind == "track") onPlay(item) else onOpen(item) },
-                onLongClick = resolvedTrack?.let { t ->
-                    {
-                        GlobalPopupController.show(
-                            PopupSpec.TrackInfo(track = t, isLiked = t.id in likedIds)
-                        )
-                    }
-                },
-            )
+        } else {
+            item(key = "chip_clear") {
+                val clearLabel = stringResource(R.string.home_filter_clear)
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(MusiqueColors.cardRaised)
+                        .clickable(role = Role.Button, onClickLabel = clearLabel) { onSelect(selected) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = clearLabel,
+                        tint = MusiqueColors.textPrimary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            item(key = "chip_${parent.id}") {
+                // Tapping the picked parent while a sub chip is on goes back to the parent alone.
+                HomeChipPill(parent.label, selected = true) { onSelect(parent.id) }
+            }
+            items(parent.subChips, key = { "chip_${it.id}" }) { sub ->
+                HomeChipPill(sub.label, selected = sub.id == selected) { onSelect(sub.id) }
+            }
         }
     }
 }
 
 @Composable
-private fun HeroCarousel(
+private fun HomeChipPill(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .height(34.dp)
+            .clip(CircleShape)
+            .background(if (selected) MusiqueColors.pillSelected else MusiqueColors.cardRaised)
+            .clickable(role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MusiqueType.cardSubtitle,
+            fontWeight = FontWeight.SemiBold,
+            color = if (selected) MusiqueColors.onPillSelected else MusiqueColors.textPrimary,
+            maxLines = 1,
+        )
+    }
+}
+
+/** Spotify's shortcuts: up to eight compact tiles, two per row, artwork on the leading edge. */
+@Composable
+private fun ShortcutsGrid(
     items: List<HomeItem>,
     tracks: Map<String, Track>,
-    likedIds: Set<String>,
     onOpen: (HomeItem) -> Unit,
+    onLongClick: (HomeItem) -> (() -> Unit)?,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = MusiqueDimens.screenPadding)
+            .padding(top = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items.chunked(2).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { item ->
+                    ShortcutTile(
+                        item = item,
+                        imageUrl = resolveHomeArtwork(item, tracks),
+                        onClick = { onOpen(item) },
+                        onLongClick = onLongClick(item),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ShortcutTile(
+    item: HomeItem,
+    imageUrl: String?,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .height(56.dp)
+            .clip(MusiqueShapes.artworkSmall)
+            .background(MusiqueColors.cardRaised)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val artShape = RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp)
+        when {
+            item.kind == "collection" && imageUrl == null -> CollectionArt(Icons.Rounded.Favorite, LikedSongsGradient, artShape)
+            item.kind == "your-episodes" && imageUrl == null -> CollectionArt(Icons.Rounded.Bookmark, YourEpisodesGradient, artShape)
+            else -> SmartImage(
+                url = imageUrl,
+                modifier = Modifier.size(56.dp),
+                shape = if (item.kind == "artist") CircleShape else artShape,
+            )
+        }
+        Text(
+            text = item.title,
+            style = MusiqueType.cardSubtitle,
+            fontWeight = FontWeight.SemiBold,
+            color = MusiqueColors.textPrimary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 10.dp).weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun CollectionArt(icon: ImageVector, colors: List<Color>, shape: Shape) {
+    Box(
+        modifier = Modifier
+            .size(56.dp)
+            .background(Brush.linearGradient(colors), shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(imageVector = icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+    }
+}
+
+private val LikedSongsGradient = listOf(Color(0xFF450AF5), Color(0xFFC4EFD9))
+private val YourEpisodesGradient = listOf(Color(0xFF00644E), Color(0xFF27856A))
+
+@Composable
+private fun ShortcutsGridSkeleton() {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = MusiqueDimens.screenPadding)
+            .padding(top = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        repeat(4) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                repeat(2) {
+                    SkeletonBox(
+                        modifier = Modifier.weight(1f).height(56.dp),
+                        shape = MusiqueShapes.artworkSmall,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PortraitCarousel(
+    items: List<HomeItem>,
+    tracks: Map<String, Track>,
+    onTap: (HomeItem) -> Unit,
     onPlay: (HomeItem) -> Unit,
+    onLongClick: (HomeItem) -> (() -> Unit)?,
 ) {
     LazyRow(
         contentPadding = PaddingValues(horizontal = MusiqueDimens.screenPadding),
-        horizontalArrangement = Arrangement.spacedBy(MusiqueDimens.cardSpacing),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        items(items, key = { "hero_${it.uri}" }) { item ->
-            val resolvedTrack = tracks[item.uri] ?: item.track
-            val imageUrl = resolveHomeArtwork(item, tracks)
-            HeroCard(
+        itemsIndexed(items, key = { index, item -> "portrait_${index}_${item.uri}" }) { _, item ->
+            PortraitCard(
                 title = item.title,
-                imageUrl = imageUrl,
-                width = 163.dp,
-                height = 167.dp,
-                onClick = { if (item.kind == "track") onPlay(item) else onOpen(item) },
-                onLongClick = resolvedTrack?.let { t ->
-                    {
-                        GlobalPopupController.show(
-                            PopupSpec.TrackInfo(track = t, isLiked = t.id in likedIds)
-                        )
-                    }
-                },
+                eyebrow = homeKind(item.kind),
+                subtitle = item.subtitle.ifBlank { null },
+                imageUrl = resolveHomeArtwork(item, tracks),
+                onClick = { onTap(item) },
+                onPlayClick = playAction(item, onPlay),
+                onLongClick = onLongClick(item),
             )
         }
     }
@@ -436,9 +579,9 @@ private fun HeroCarousel(
 private fun HomeSquareSection(
     items: List<HomeItem>,
     tracks: Map<String, Track>,
-    likedIds: Set<String>,
-    onOpen: (HomeItem) -> Unit,
+    onTap: (HomeItem) -> Unit,
     onPlay: (HomeItem) -> Unit,
+    onLongClick: (HomeItem) -> (() -> Unit)?,
     trackRow: @Composable (HomeItem) -> Unit,
 ) {
     val cards = items.filter { it.kind != "track" }
@@ -453,14 +596,15 @@ private fun HomeSquareSection(
                 contentPadding = PaddingValues(horizontal = MusiqueDimens.screenPadding),
                 horizontalArrangement = Arrangement.spacedBy(MusiqueDimens.cardSpacing),
             ) {
-                items(carouselItems, key = { "card_${it.uri}" }) { item ->
+                itemsIndexed(carouselItems, key = { index, item -> "card_${index}_${item.uri}" }) { _, item ->
                     SquareCard(
                         title = item.title,
                         subtitle = item.subtitle.ifBlank { homeKind(item.kind) },
                         imageUrl = resolveHomeArtwork(item, tracks),
                         isCircular = item.kind == "artist",
-                        onClick = { if (item.kind == "track") onPlay(item) else onOpen(item) },
-                        onPlayClick = { onPlay(item) },
+                        onClick = { onTap(item) },
+                        onPlayClick = playAction(item, onPlay),
+                        onLongClick = onLongClick(item),
                     )
                 }
             }
@@ -473,8 +617,8 @@ private fun HomeSquareSection(
                 modifier = Modifier.padding(horizontal = MusiqueDimens.screenPadding),
             ) {
                 CompositionLocalProvider(LocalRowContainerColor provides MusiqueColors.card) {
-                    trackItems.forEach { item ->
-                        key(item.uri) {
+                    trackItems.forEachIndexed { index, item ->
+                        key(index, item.uri) {
                             trackRow(item)
                         }
                     }
@@ -483,6 +627,10 @@ private fun HomeSquareSection(
         }
     }
 }
+
+/** Liked Songs and Your Episodes open their page; everything else can be started from its card. */
+private fun playAction(item: HomeItem, onPlay: (HomeItem) -> Unit): (() -> Unit)? =
+    if (item.kind == "collection" || item.kind == "your-episodes") null else ({ onPlay(item) })
 
 private fun resolveHomeArtwork(item: HomeItem, tracks: Map<String, Track>): String? {
     item.imageUrl?.takeIf { it.isNotBlank() }?.let { return it }
@@ -510,6 +658,10 @@ private fun homeKind(kind: String): String = stringResource(
         "album" -> R.string.home_kind_album
         "playlist" -> R.string.home_kind_playlist
         "artist" -> R.string.home_kind_artist
+        "show" -> R.string.home_kind_show
+        "episode" -> R.string.home_kind_episode
+        "audiobook" -> R.string.home_kind_audiobook
+        "collection", "your-episodes" -> R.string.home_kind_playlist
         else -> R.string.home_kind_track
     }
 )
@@ -526,23 +678,6 @@ private fun PortraitCarouselSkeleton() {
                     .width(MusiqueDimens.portraitCardWidth)
                     .height(MusiqueDimens.portraitCardHeight),
                 shape = MusiqueShapes.cardLarge,
-            )
-        }
-    }
-}
-
-@Composable
-private fun HeroCarouselSkeleton() {
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = MusiqueDimens.screenPadding),
-        horizontalArrangement = Arrangement.spacedBy(MusiqueDimens.cardSpacing),
-    ) {
-        items(3) {
-            SkeletonBox(
-                modifier = Modifier
-                    .width(MusiqueDimens.heroCardWidth)
-                    .height(MusiqueDimens.heroCardHeight),
-                shape = MusiqueShapes.card,
             )
         }
     }

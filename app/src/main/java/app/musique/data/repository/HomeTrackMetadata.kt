@@ -33,7 +33,7 @@ internal class HomeTrackMetadata(
     init {
         scope.launch {
             home.map { feed ->
-                Request(feed.lease, (feed.quickPicks + feed.sections.flatMap { it.items })
+                Request(feed.lease, (feed.shortcuts + feed.sections.flatMap { it.items })
                     .filter { it.kind == "track" }.distinctBy { it.uri })
             }.distinctUntilChanged().onEach { request ->
                 val lease = request.lease?.takeIf { it == sessions.current.value }

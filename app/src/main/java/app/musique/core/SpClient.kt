@@ -49,7 +49,7 @@ class SpClient @Inject constructor() {
     external fun getSavedTrackCollection(): String?
     external fun getCollectionSession(): String?
     /** Personalized music home using playback login, bound to the displayed session. */
-    external fun getHomeFeed(expectedSession: String, timeZone: String): String?
+    external fun getHomeFeed(expectedSession: String, timeZone: String, facet: String): String?
 
     /**
      * Adds given uris to users library
