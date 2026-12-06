@@ -62,4 +62,5 @@
     <string name="jam_devices_entry_idle">Start a Jam</string>
     <string name="jam_devices_entry_idle_desc">Listen together, anywhere</string>
     <string name="jam_devices_entry_active">In a Jam</string>
+    <string name="jam_command_failed">The Jam did not take that</string>
 </resources>

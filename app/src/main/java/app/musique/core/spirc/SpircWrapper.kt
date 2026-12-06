@@ -14,6 +14,7 @@ import app.musique.core.connect.PlaybackRoute
 import app.musique.core.connect.playbackRoute
 import app.musique.core.connect.ConnectPlay
 import app.musique.core.connect.dispatchPlaybackLoad
+import app.musique.core.jam.JamGuestRouter
 import app.musique.core.model.DevicesResponse
 import app.musique.core.model.OutifyUri
 import app.musique.data.repository.SavedQueueRepository
@@ -59,6 +60,7 @@ class SpircWrapper @Inject constructor(
     private val savedQueueRepository: SavedQueueRepository,
     private val json: Json,
     val connectPlayback: ConnectPlaybackMonitor,
+    private val jamGuest: JamGuestRouter,
 ) : ISpircWrapper {
     val scope = CoroutineScope(
         Dispatchers.Main.immediate + SupervisorJob()
@@ -103,6 +105,7 @@ class SpircWrapper @Inject constructor(
 
     /** null selects the local branch; false rejects unknown/restricted ownership. */
     private fun routeRemote(action: String, value: Long? = null, uri: String? = null): Boolean? {
+        jamGuest.route(action, value, uri, playbackStateHolder.localPlaybackAllowed)?.let { return it }
         val snapshot = connectPlayback.snapshot.value
         return when (val route = playbackRoute(playbackStateHolder.localPlaybackAllowed, snapshot, action, value, uri)) {
             PlaybackRoute.Local -> null
@@ -407,6 +410,7 @@ class SpircWrapper @Inject constructor(
      * @return `true` if loaded successfully
      */
     override fun addToQueue(spotifyUri: String?): Boolean {
+        jamGuest.route("add_to_queue", uri = spotifyUri, local = playbackStateHolder.localPlaybackAllowed)?.let { return it }
         if (!playbackStateHolder.localPlaybackAllowed) {
             return spotifyUri != null && routeRemote("add_to_queue", uri = spotifyUri) == true
         }
