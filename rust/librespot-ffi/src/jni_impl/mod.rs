@@ -2,6 +2,7 @@
 
 mod metadata;
 mod home;
+mod catalog;
 mod canvas;
 mod jam;
 mod oauth;

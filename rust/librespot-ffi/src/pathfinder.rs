@@ -58,6 +58,11 @@ async fn hash(operation: &str, rejected: Option<&str>) -> Result<String, Error> 
         Some("xpui-routes-home")
     } else if operation == "browsePage" {
         Some("browse-v2")
+    } else if operation.starts_with("queryArtist") || operation.starts_with("ArtistConcerts") {
+        // Discography, appears on, related, featuring and playlists live in the artist route.
+        Some("xpui-routes-artist")
+    } else if operation.starts_with("queryTrackCredits") {
+        Some("xpui-routes-track-v2")
     } else {
         None
     };

@@ -30,6 +30,7 @@ mod native_request;
 mod playlist_api;
 mod pathfinder;
 mod home;
+mod catalog;
 mod podcast_api;
 mod social_api;
 
