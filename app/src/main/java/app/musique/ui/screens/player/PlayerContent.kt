@@ -105,6 +105,7 @@ fun PlayerContent(
     val contextLabel by viewModel.playbackContextLabel.collectAsStateWithLifecycle()
     val bitrateKbps by viewModel.audioBitrateKbps.collectAsStateWithLifecycle()
     val isRemote by viewModel.isRemotePlayback.collectAsStateWithLifecycle()
+    val canvasUrl by viewModel.canvasUrl.collectAsStateWithLifecycle()
 
     val palette = LocalNowPlayingPalette.current
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -133,7 +134,7 @@ fun PlayerContent(
     val qualityLabel = bitrateKbps?.let { stringResource(R.string.player_audio_quality_ogg, it) }
 
     val onMoreClick: (() -> Unit)? = track?.let { t ->
-        { GlobalPopupController.show(PopupSpec.TrackInfo(t, isLiked = isLiked)) }
+        { GlobalPopupController.show(PopupSpec.TrackInfo(t, isLiked = isLiked, nowPlaying = true)) }
     }
     val onToggleFavorite: (() -> Unit)? = if (track != null) viewModel::toggleFavorite else null
 
@@ -252,6 +253,7 @@ fun PlayerContent(
                     PortraitNowPlaying(
                         chrome = chrome,
                         artworkUrl = artworkUrl,
+                        canvasUrl = canvasUrl,
                         isPlaying = isPlaying,
                         lyricsMode = lyricsMode,
                         onExitLyrics = { lyricsMode = false },
@@ -312,6 +314,7 @@ private fun rememberControlsAutoHide(lyricsMode: Boolean, isPlaying: Boolean): C
 private fun PortraitNowPlaying(
     chrome: PlayerChrome,
     artworkUrl: String?,
+    canvasUrl: String? = null,
     isPlaying: Boolean,
     lyricsMode: Boolean,
     onExitLyrics: () -> Unit,
@@ -380,6 +383,9 @@ private fun PortraitNowPlaying(
 
         NowPlayingArtwork(
             artworkUrl = artworkUrl,
+            // Lyrics shrink the cover to a thumbnail; a video there is just noise.
+            canvasUrl = canvasUrl.takeIf { !lyricsMode && !queueMode },
+            playing = isPlaying,
             fullSize = artworkSize,
             containerWidth = maxWidth,
             pausedTopInset = statusTop + 12.dp,

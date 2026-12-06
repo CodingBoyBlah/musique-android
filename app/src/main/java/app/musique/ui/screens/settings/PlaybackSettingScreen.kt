@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.material.icons.filled.AllInclusive
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.ExpandMore
@@ -146,6 +147,17 @@ fun PlaybackSettingScreen(
                         icon = { Icon(Icons.AutoMirrored.Filled.VolumeDown, contentDescription = null) },
                         onCheckedChange = { viewModel.setNormalizeAudio(it) },
                         isChecked = settings.normalizeAudio
+                    )
+                }
+
+                entry {
+                    val canvas by viewModel.canvasEnabled.collectAsState(initial = true)
+                    SwitchPreferenceEntry(
+                        title = { Text(stringResource(R.string.settings_canvas)) },
+                        description = stringResource(R.string.settings_canvas_desc),
+                        icon = { Icon(Icons.Default.Movie, contentDescription = null) },
+                        onCheckedChange = { viewModel.setCanvasEnabled(it) },
+                        isChecked = canvas
                     )
                 }
 

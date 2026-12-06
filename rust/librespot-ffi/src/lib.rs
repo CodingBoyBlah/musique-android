@@ -13,6 +13,7 @@ pub mod spotify;
 pub mod types;
 
 mod listening;
+mod canvas;
 mod playback;
 mod playback_intent;
 mod profile;

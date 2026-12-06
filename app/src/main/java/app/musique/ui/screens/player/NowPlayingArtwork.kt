@@ -56,6 +56,9 @@ internal fun NowPlayingArtwork(
     thumbCorner: Dp = 8.dp,
     /** Screen width. [fullSize] may be wider (the cover fills down to the title), so it is centred. */
     containerWidth: Dp = fullSize,
+    /** Spotify Canvas video drawn over the cover while it loops. */
+    canvasUrl: String? = null,
+    playing: Boolean = true,
 ) {
     Box(
         modifier = modifier
@@ -120,5 +123,8 @@ internal fun NowPlayingArtwork(
             shape = RectangleShape,
             modifier = Modifier.fillMaxSize(),
         )
+        if (canvasUrl != null) {
+            CanvasVideo(url = canvasUrl, playing = playing, modifier = Modifier.fillMaxSize())
+        }
     }
 }

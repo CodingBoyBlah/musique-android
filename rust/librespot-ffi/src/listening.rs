@@ -817,7 +817,7 @@ fn hex_decode(s: &str) -> Option<Vec<u8>> {
 }
 
 // just enough protobuf to write the event messages and read two fields back
-mod pb {
+pub(crate) mod pb {
     #[derive(Default)]
     pub struct Msg(Vec<u8>);
 

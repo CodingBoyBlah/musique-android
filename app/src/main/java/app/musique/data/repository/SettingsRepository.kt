@@ -87,6 +87,8 @@ class SettingsRepository @Inject constructor(
             val SHOW_LYRICS_ALWAYS = booleanPreferencesKey("always_show_lyrics")
             val ROMANIZE_LYRICS = booleanPreferencesKey("romanize_lyrics")
             val FALLBACK_ENABLED = booleanPreferencesKey("lyrics_fallback_enabled")
+            /** Spotify Canvas, the looping video behind the cover on now playing. */
+            val CANVAS = booleanPreferencesKey("canvas_enabled")
         }
 
         object Interface {
@@ -300,6 +302,12 @@ class SettingsRepository @Inject constructor(
 
     val romanizeLyrics: Flow<Boolean> = dataStore.data.map {
         it[Keys.Lyrics.ROMANIZE_LYRICS] ?: false
+    }
+
+    val canvasEnabled: Flow<Boolean> = dataStore.data.map { it[Keys.Lyrics.CANVAS] ?: true }
+
+    suspend fun setCanvasEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.Lyrics.CANVAS] = enabled }
     }
 
     val lyricsFallbackEnabled: Flow<Boolean> = dataStore.data.map {

@@ -50,6 +50,12 @@ class PlaybackSettingViewModel @Inject constructor(
     val romanizeLyrics: Flow<Boolean> =
         settingsRepository.romanizeLyrics
 
+    val canvasEnabled: Flow<Boolean> = settingsRepository.canvasEnabled
+
+    fun setCanvasEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setCanvasEnabled(enabled) }
+    }
+
     val lyricsFallbackEnabled: Flow<Boolean> =
         settingsRepository.lyricsFallbackEnabled
 

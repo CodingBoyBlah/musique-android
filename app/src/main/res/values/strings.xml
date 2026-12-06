@@ -392,6 +392,8 @@
     <string name="settings_bitrate_desc">Choose your preferred streaming quality</string>
     <string name="settings_normalize_desc">Every track will be the same loudness</string>
     <string name="settings_gapless_desc">Smooth playback without gaps</string>
+    <string name="settings_canvas">Canvas</string>
+    <string name="settings_canvas_desc">Play the artist\'s short looping video over the cover</string>
     <string name="settings_autoplay">Autoplay</string>
     <string name="settings_autoplay_desc">Keep playing similar songs when your music ends. Applies after a restart</string>
     <string name="settings_crossfade_desc">Length of fading and overlap in between tracks</string>

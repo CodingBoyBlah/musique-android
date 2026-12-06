@@ -215,6 +215,8 @@ dependencies {
     implementation(libs.androidx.media3.ui)
     implementation(libs.androidx.media3.common)
     implementation(libs.androidx.media3.session)
+    // Canvas videos on now playing
+    implementation(libs.androidx.media3.exoplayer)
 
     // HTTP server for oauth
     implementation(libs.nanohttpd)

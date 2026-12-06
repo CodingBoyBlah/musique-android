@@ -76,6 +76,27 @@ class PlayerViewModel @Inject constructor(
     val isShuffling = playbackStateHolder.state.map { it.shuffleEnabled }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
+    private val canvasCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** Spotify Canvas video for the current track, when it has one and Canvas is on. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val canvasUrl: StateFlow<String?> = combine(
+        settingsRepository.canvasEnabled.distinctUntilChanged(),
+        playbackStateHolder.state.map { it.currentAudio?.uri }.distinctUntilChanged(),
+    ) { enabled, uri -> uri.takeIf { enabled && it?.startsWith("spotify:track:") == true } }
+        .flatMapLatest { uri ->
+            flow {
+                emit(null)
+                if (uri == null) return@flow
+                // "" marks a track known to have no canvas.
+                val url = canvasCache[uri] ?: withContext(Dispatchers.IO) {
+                    runCatching { spClient.getCanvas(uri) }.getOrNull()
+                }.also { canvasCache[uri] = it ?: "" }
+                emit(url?.takeIf { it.isNotEmpty() })
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
     val romanizeLyrics: StateFlow<Boolean> = settingsRepository.romanizeLyrics
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 

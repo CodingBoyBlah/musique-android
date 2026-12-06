@@ -174,6 +174,9 @@ class SpClient @Inject constructor() {
      */
     external fun getLyrics(trackId: String): String?
 
+    /** Spotify Canvas video URL for a track, or null when it has none. */
+    external fun getCanvas(trackUri: String): String?
+
     fun checkAndHandleError(result: String, context: String = ""): String {
         if (result.startsWith("{")) {
             NativeErrorHandler.handleErrorJson(result, context)?.let {
