@@ -287,14 +287,21 @@ fn category(name: &str) -> Option<(&'static str, &'static str)> {
 }
 
 fn rich_variables(term: &str, offset: u32, limit: u32, top: u32) -> Value {
-    // Same variables the web player sends (see its getSearchResults / getSearchCategoryResults).
+    // Same variables the web player sends for one filter (see its getSearchCategoryResults).
     json!({
         "searchTerm": term, "offset": offset, "limit": limit, "numberOfTopResults": top,
         "includeAudiobooks": true, "includeArtistHasConcertsField": false,
-        "includeLocalConcertsField": false, "includePreReleases": false,
-        "includeAlbumPreReleases": false, "includeAuthors": false,
-        "includeEpisodeContentRatingsV2": false, "isPrefix": null, "sectionFilters": ["GENERIC"],
+        "includePreReleases": false, "includeAlbumPreReleases": false, "includeAuthors": false,
+        "includeEpisodeContentRatingsV2": false,
     })
+}
+
+fn desktop_variables(term: &str) -> Value {
+    // The web player's searchDesktop call (see its getSearchResults): 10 per category, 5 top hits.
+    let mut variables = rich_variables(term, 0, 10, 5);
+    variables["isPrefix"] = Value::Null;
+    variables["sectionFilters"] = json!(["GENERIC"]);
+    variables
 }
 
 fn valid_term(query: &str) -> Result<&str, Error> {
@@ -328,7 +335,7 @@ pub async fn search_all(
         session,
         expected,
         "searchDesktop",
-        rich_variables(term, 0, 10, 5),
+        desktop_variables(term),
     )
     .await
     {

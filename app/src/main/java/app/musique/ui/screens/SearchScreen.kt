@@ -286,13 +286,18 @@ fun SharedTransitionScope.SearchScreen(
                         }
                     } else null,
                 )
-                if (fieldFocused || query.isNotEmpty()) {
+                if (query.isNotEmpty()) {
                     TopBarIconButton(
                         icon = Icons.Rounded.Tune,
                         contentDescription = stringResource(R.string.cd_advanced_search),
                         onClick = { showAdvancedSheet = true },
                         tint = MusiqueColors.textPrimary,
                     )
+                } else if (fieldFocused) {
+                    // Leaves recent searches for the browse page, like Spotify's Cancel.
+                    TextButton(onClick = { focusManager.clearFocus(); keyboard?.hide() }) {
+                        Text(stringResource(R.string.common_cancel), style = MusiqueType.button, color = MusiqueColors.textPrimary)
+                    }
                 }
             }
             if (results != null && !results.isEmpty) {
