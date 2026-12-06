@@ -168,6 +168,8 @@ class AudioEngine(
                     .setAudioFormat(formatBuilder)
                     .setBufferSizeInBytes(bufferSize)
                     .setTransferMode(AudioTrack.MODE_STREAM)
+                    // One session for the app, so the equalizer stays attached across tracks.
+                    .setSessionId(AudioSession.id(context))
                     .build()
 
                 if (newTrack.state != AudioTrack.STATE_INITIALIZED) {

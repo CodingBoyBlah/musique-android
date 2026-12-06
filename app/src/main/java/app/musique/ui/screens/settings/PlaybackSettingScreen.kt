@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.material.icons.filled.AllInclusive
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.ExpandMore
@@ -85,6 +86,8 @@ fun PlaybackSettingScreen(
         mutableFloatStateOf(settings.forwardMilliseconds.toFloat() / 1000f)
     }
     var advancedExpanded by rememberSaveable { mutableStateOf(false) }
+    var showEqualizer by rememberSaveable { mutableStateOf(false) }
+    if (showEqualizer) EqualizerSheet(onDismiss = { showEqualizer = false })
 
     val arrowRotation by animateFloatAsState(
         targetValue = if (advancedExpanded) 180f else 0f,
@@ -147,6 +150,15 @@ fun PlaybackSettingScreen(
                         icon = { Icon(Icons.AutoMirrored.Filled.VolumeDown, contentDescription = null) },
                         onCheckedChange = { viewModel.setNormalizeAudio(it) },
                         isChecked = settings.normalizeAudio
+                    )
+                }
+
+                entry {
+                    PreferenceEntry(
+                        title = { Text(stringResource(R.string.settings_equalizer)) },
+                        description = stringResource(R.string.settings_equalizer_desc),
+                        icon = { Icon(Icons.Default.Equalizer, contentDescription = null) },
+                        onClick = { showEqualizer = true },
                     )
                 }
 

@@ -130,6 +130,9 @@ class PlaybackService : MediaLibraryService(),
     lateinit var spirc: SpircWrapper
 
     @Inject
+    lateinit var audioEffects: app.musique.playback.AudioEffects
+
+    @Inject
     lateinit var spClient: SpClient
 
     @Inject
@@ -211,6 +214,7 @@ class PlaybackService : MediaLibraryService(),
         audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
 
         player.setAudioAttributes(AUDIO_ATTRIBUTES, true)
+        audioEffects.start()
 
         createNotificationChannel()
 

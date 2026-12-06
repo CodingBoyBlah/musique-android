@@ -12,4 +12,8 @@
         <item quantity="one">Music stops in %d minute</item>
         <item quantity="other">Music stops in %d minutes</item>
     </plurals>
+    <string name="settings_equalizer">Equalizer</string>
+    <string name="settings_equalizer_desc">Shape the sound with presets or your own curve</string>
+    <string name="equalizer_unavailable">This phone doesn\'t offer an equalizer to apps.</string>
+    <string name="equalizer_reset">Reset</string>
 </resources>
