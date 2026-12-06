@@ -51,6 +51,9 @@ const CROSSFADE_MAX: Duration = Duration::from_secs(12);
 
 const CROSSFADE_TAIL_PACKET_FRAMES: usize = 1024;
 
+/// musique: waits before each retry of a song that failed to load.
+const LOAD_RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(3)];
+
 fn crossfade_frames(crossfade: Duration) -> u64 {
     let ms = crossfade.min(CROSSFADE_MAX).as_millis() as u64;
     u64::from(SAMPLE_RATE) * ms / 1000
@@ -2978,7 +2981,23 @@ impl PlayerInternal {
         let handle = tokio::runtime::Handle::current();
 
         let load_handle = thread::spawn(move || {
-            let data = handle.block_on(loader.load_track(spotify_uri, position_ms, prefetched));
+            let mut data =
+                handle.block_on(loader.load_track(spotify_uri.clone(), position_ms, prefetched));
+            // musique: a network blip (a dropped CDN request, a key timeout while switching
+            // networks) used to mark the song unavailable and skip it, and a short outage
+            // skipped through the whole queue until playback stopped. Try again before giving
+            // up; a truly unavailable song only costs a few seconds.
+            for (attempt, wait) in LOAD_RETRY_DELAYS.iter().enumerate() {
+                if data.is_some() {
+                    break;
+                }
+                warn!(
+                    "Loading <{spotify_uri}> failed, retrying in {wait:?} (attempt {})",
+                    attempt + 2
+                );
+                thread::sleep(*wait);
+                data = handle.block_on(loader.load_track(spotify_uri.clone(), position_ms, None));
+            }
             if let Some(data) = data {
                 let _ = result_tx.send(data);
             }
