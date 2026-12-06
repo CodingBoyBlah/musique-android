@@ -362,7 +362,7 @@ class PlaylistDetailViewModel @Inject constructor(
             updateDetails(
                 name = trimmedName,
                 description = trimmedDescription,
-                isPublic = _pageState.value?.isPublic ?: false,
+                isPublic = null,
                 collaborative = playlist.attributes.isCollaborative,
             )
         }
@@ -373,7 +373,8 @@ class PlaylistDetailViewModel @Inject constructor(
         }
     }
 
-    private fun updateDetails(name: String, description: String, isPublic: Boolean, collaborative: Boolean) {
+    /** [isPublic] null keeps the current visibility (read from Spotify if not known yet). */
+    private fun updateDetails(name: String, description: String, isPublic: Boolean?, collaborative: Boolean) {
         val before = currentPlaylist ?: return
         val beforeState = _pageState.value
         val after = before.copy(
@@ -384,11 +385,12 @@ class PlaylistDetailViewModel @Inject constructor(
             )
         )
         _uiState.value = PlaylistUiState.Success(after)
-        _pageState.update { it?.copy(isPublic = isPublic) }
+        if (isPublic != null) _pageState.update { it?.copy(isPublic = isPublic) }
         pendingEdits++
         viewModelScope.launch {
             val result = runCatching {
-                editor.updateDetails(before.id, name, description, isPublic, collaborative)
+                val visibility = isPublic ?: beforeState?.isPublic ?: editor.pageState(before.id).isPublic
+                editor.updateDetails(before.id, name, description, visibility && !collaborative, collaborative)
             }
             pendingEdits--
             result.onFailure {
@@ -419,7 +421,7 @@ class PlaylistDetailViewModel @Inject constructor(
         updateDetails(
             name = playlist.attributes.name,
             description = playlist.attributes.description,
-            isPublic = if (collaborative) false else (_pageState.value?.isPublic ?: false),
+            isPublic = if (collaborative) false else null,
             collaborative = collaborative,
         )
         toast(if (collaborative) "Playlist is now collaborative" else "Playlist is no longer collaborative")
