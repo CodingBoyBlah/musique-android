@@ -146,6 +146,7 @@ class PlaybackService : MediaLibraryService(),
     private val shuffleMutex = Mutex()
     private var shuffleEnabled = false
     private var notificationUpdateJob: Job? = null
+    private val playbackLocks by lazy { app.musique.playback.PlaybackLocks(this) }
 
     private val becomingNoisyListener = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -244,6 +245,13 @@ class PlaybackService : MediaLibraryService(),
         browserFuture.addListener({ browserFuture.get() }, MoreExecutors.directExecutor())
 
         // Player acquires focus only for local output, never for a remote media session.
+
+        scope.launch {
+            playbackStateHolder.state
+                .map { it.owner == app.musique.playback.model.PlaybackOwner.LOCAL && it.isPlaying && it.currentAudio != null }
+                .distinctUntilChanged()
+                .collect { playbackLocks.hold(it) }
+        }
 
         scope.launch {
             combine(
@@ -461,6 +469,7 @@ class PlaybackService : MediaLibraryService(),
             release()
             mediaLibrarySession = null
         }
+        playbackLocks.hold(false)
         scope.cancel()
         offloadScope.cancel()
         unregisterReceiver(becomingNoisyListener)
