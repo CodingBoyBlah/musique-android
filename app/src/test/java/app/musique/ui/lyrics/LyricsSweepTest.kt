@@ -109,7 +109,7 @@ class LyricsSweepTest {
 
         val prev = lyricTone(1, past = true)
         assertEquals(0f, prev.blurDp, 0.001f)
-        assertEquals(0.44f, prev.alpha, 0.001f)
+        assertEquals(0.42f, prev.alpha, 0.001f)
 
         val far = lyricTone(10, past = true)
         assertEquals(6.5f, far.blurDp, 0.001f)

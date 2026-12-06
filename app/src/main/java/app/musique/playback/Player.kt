@@ -218,7 +218,7 @@ class Player @Inject constructor(
         if (!intent.canPlay) return false
         val playAt = intent.lastPlayByUserAt
         if (playAt == 0L) return false
-        return android.os.SystemClock.uptimeMillis() - playAt <= FOREIGN_PAUSE_WINDOW_MS
+        return System.nanoTime() / 1_000_000 - playAt <= FOREIGN_PAUSE_WINDOW_MS
     }
 
     private val audioFocusManager = AudioFocusManager(
