@@ -44,6 +44,12 @@ import app.musique.ui.viewmodel.library.BlendViewModel
 import app.musique.ui.viewmodel.library.ProfileFollowsViewModel
 import app.musique.ui.screens.library.album.AlbumDetailScreen
 import app.musique.ui.screens.library.artist.ArtistDetailScreen
+import app.musique.ui.screens.library.artist.ArtistAboutScreen
+import app.musique.ui.screens.library.artist.ArtistDiscographyScreen
+import app.musique.ui.screens.library.artist.ArtistShelfScreen
+import app.musique.ui.screens.library.artist.openCatalogUri
+import app.musique.ui.viewmodel.library.ArtistViewModel
+import app.musique.core.catalog.DiscographyFilter
 import app.musique.ui.screens.library.show.ShowDetailScreen
 import app.musique.ui.screens.library.track.TrackDetailScreen
 import app.musique.ui.screens.settings.AboutScreen
@@ -215,7 +221,48 @@ fun SharedTransitionScope.NavigationRoot(
                     onArtistClick = { backStack.add(Route.ArtistScreen(it.uri)) },
                     onBack = {
                         backStack.popKeepingRoot()
-                    }
+                    },
+                    onOpenUri = { uri -> backStack.openCatalogUri(uri) },
+                    onOpenDiscography = { filter ->
+                        backStack.add(Route.DiscographyScreen(it.artistUri, filter.name))
+                    },
+                    onOpenAbout = { backStack.add(Route.ArtistAboutScreen(it.artistUri)) },
+                    onOpenShelf = { shelf -> backStack.add(Route.ArtistShelfScreen(it.artistUri, shelf)) },
+                )
+            }
+
+            entry<Route.DiscographyScreen>(metadata = EntryScopedViewModels + navRank(4)) {
+                val viewModel: ArtistViewModel = hiltViewModel()
+                LaunchedEffect(it) {
+                    val filter = DiscographyFilter.entries.firstOrNull { f -> f.name == it.filter } ?: DiscographyFilter.All
+                    viewModel.loadDiscography(it.artistUri, filter)
+                }
+                ArtistDiscographyScreen(
+                    viewModel = viewModel,
+                    onBack = { backStack.popKeepingRoot() },
+                    onOpenRelease = { uri -> backStack.openCatalogUri(uri) },
+                )
+            }
+
+            entry<Route.ArtistAboutScreen>(metadata = EntryScopedViewModels + navRank(4)) {
+                val viewModel: ArtistViewModel = hiltViewModel()
+                LaunchedEffect(it) { viewModel.loadOverview(it.artistUri) }
+                ArtistAboutScreen(
+                    viewModel = viewModel,
+                    artistUri = it.artistUri,
+                    onBack = { backStack.popKeepingRoot() },
+                )
+            }
+
+            entry<Route.ArtistShelfScreen>(metadata = EntryScopedViewModels + navRank(4)) {
+                val viewModel: ArtistViewModel = hiltViewModel()
+                LaunchedEffect(it) { viewModel.loadShelf(it.artistUri, it.shelf) }
+                ArtistShelfScreen(
+                    viewModel = viewModel,
+                    artistUri = it.artistUri,
+                    shelf = it.shelf,
+                    onBack = { backStack.popKeepingRoot() },
+                    onOpen = { uri -> backStack.openCatalogUri(uri) },
                 )
             }
 

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Artist, discography, album, song page and credits strings. -->
+<resources>
+    <string name="artist_verified">Verified Artist</string>
+    <string name="artist_monthly_listeners">%1$s monthly listeners</string>
+    <string name="artist_following">Following</string>
+    <string name="artist_popular">Popular</string>
+    <string name="artist_see_more">See more</string>
+    <string name="artist_show_less">Show less</string>
+    <string name="artist_pick">Artist pick</string>
+    <string name="artist_popular_releases">Popular releases</string>
+    <string name="artist_see_discography">See discography</string>
+    <string name="artist_discography">Discography</string>
+    <string name="artist_filter_all">All</string>
+    <string name="artist_filter_albums">Albums</string>
+    <string name="artist_filter_singles">Singles and EPs</string>
+    <string name="artist_filter_compilations">Compilations</string>
+    <string name="artist_featuring">Featuring %1$s</string>
+    <string name="artist_fans_also_like">Fans also like</string>
+    <string name="artist_appears_on">Appears on</string>
+    <string name="artist_playlists">Artist playlists</string>
+    <string name="artist_discovered_on">Discovered on</string>
+    <string name="artist_world_rank">#%1$s in the world</string>
+    <string name="artist_followers">%1$s followers</string>
+    <string name="artist_city_listeners">%1$s listeners</string>
+    <string name="artist_on_tour">On tour</string>
+    <string name="artist_go_to_radio">Go to artist radio</string>
+    <string name="artist_radio">%1$s Radio</string>
+    <string name="artist_radio_unavailable">Spotify has no radio for this artist</string>
+    <string name="artist_show_all">Show all</string>
+    <string name="artist_no_releases">No releases here yet</string>
+    <string name="artist_liked_songs">Liked songs</string>
+    <string name="artist_liked_songs_by">%1$d songs by %2$s</string>
+    <string name="artist_gallery">Gallery</string>
+    <string name="artist_top_cities">Where people listen</string>
+    <string name="artist_links">Links</string>
+    <string name="artist_pick_by">Posted by %1$s</string>
+    <string name="release_album">Album</string>
+    <string name="release_single">Single</string>
+    <string name="release_ep">EP</string>
+    <string name="release_compilation">Compilation</string>
+    <string name="album_more_by">More by %1$s</string>
+    <string name="album_you_might_like">You might also like</string>
+    <string name="album_disc">Disc %1$d</string>
+    <string name="album_songs_runtime">%1$s, %2$s</string>
+    <string name="track_plays">%1$s plays</string>
+    <string name="track_view_credits">View credits</string>
+    <string name="track_song">Song</string>
+    <string name="credits_title">Credits</string>
+    <string name="credits_source">Source: %1$s</string>
+    <string name="credits_empty">Spotify has no credits for this song</string>
+    <string name="catalog_load_failed">Couldn\'t load this page</string>
+</resources>

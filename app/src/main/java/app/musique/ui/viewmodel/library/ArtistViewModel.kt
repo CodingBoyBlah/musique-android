@@ -1,188 +1,170 @@
 package app.musique.ui.viewmodel.library
 
-import androidx.lifecycle.SavedStateHandle
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import app.musique.core.SpClient
-import app.musique.core.model.Album
-import app.musique.core.model.Artist
-import app.musique.core.model.PlayableAudio
-import app.musique.core.model.Track
-import app.musique.core.model.toPlayableAudio
-import app.musique.core.spirc.SpircWrapper
-import app.musique.data.dao.LikedDao
-import app.musique.data.metadata.Metadata
-import app.musique.playback.PlaybackStateHolder
+import app.musique.core.catalog.ArtistOverview
+import app.musique.core.catalog.CatalogClient
+import app.musique.core.catalog.CatalogRelease
+import app.musique.core.catalog.DiscographyFilter
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
-private const val ARTIST_STATE_KEY = "artist_state"
-private const val POPULAR_TRACKS_KEY = "popular_tracks"
-private const val ALBUMS_KEY = "albums"
+private const val PAGE = 50
 
-@HiltViewModel
-class ArtistViewModel @Inject constructor(
-    private val metadata: Metadata,
-    private val spClient: SpClient,
-    private val playbackStateHolder: PlaybackStateHolder,
-    val spirc: SpircWrapper,
-    val likedDao: LikedDao,
-    private val savedStateHandle: SavedStateHandle,
-) : ViewModel() {
-    val json = Json { ignoreUnknownKeys = true }
-
-    private val _uiState = MutableStateFlow<ArtistUiState>(
-        savedStateHandle.get<String>(ARTIST_STATE_KEY)?.let {
-            try {
-                json.decodeFromString<ArtistUiState>(it)
-            } catch (e: Exception) {
-                ArtistUiState.Loading
-            }
-        } ?: ArtistUiState.Loading
-    )
-    val uiState: StateFlow<ArtistUiState> = _uiState
-
-    private val currentArtistId = MutableStateFlow<String?>(
-        (_uiState.value as? ArtistUiState.Success)?.artist?.id
-    )
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val likedTrackIds: StateFlow<Set<String>> = currentArtistId
-        .flatMapLatest { artistId ->
-            if (artistId.isNullOrEmpty()) {
-                flowOf(emptySet())
-            } else {
-                likedDao.observeLikedIdsByArtist(artistId)
-                    .map { it.toHashSet() }
-            }
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = emptySet()
-        )
-    private val popularTrackUris = MutableStateFlow<List<String>>(
-        savedStateHandle.get<List<String>>(POPULAR_TRACKS_KEY) ?: emptyList()
-    )
-    private val albumUris = MutableStateFlow<List<String>>(
-        savedStateHandle.get<List<String>>(ALBUMS_KEY) ?: emptyList()
-    )
-
-    val currentAudio: StateFlow<PlayableAudio?> = playbackStateHolder.state
-        .map { it.currentAudio }
-        .distinctUntilChanged()
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = null
-        )
-
-    val isPlaying: StateFlow<Boolean> = playbackStateHolder.state
-        .map { it.isPlaying }
-        .distinctUntilChanged()
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = false
-        )
-
-    @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
-    val likedTracks: StateFlow<List<Track>> = likedTrackIds
-        .flatMapLatest { ids ->
-            flow {
-                if (ids.isEmpty()) emit(emptyList())
-                else {
-                    val uris = ids.map { "spotify:track:$it" }
-                    metadata.observeTracks(uris)
-                        .collect { tracks ->
-                            emit(tracks)
-                        }
-                }
-            }.flowOn(Dispatchers.IO)
-        }
-        .debounce(50)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val popularTracks: StateFlow<List<Track>> = popularTrackUris
-        .flatMapLatest { uris ->
-            if (uris.isEmpty()) flowOf(emptyList())
-            else metadata.observeTracks(uris)
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = emptyList()
-        )
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val albums: StateFlow<List<Album>> = albumUris
-        .flatMapLatest { uris ->
-            if (uris.isEmpty()) flowOf(emptyList())
-            else metadata.observeAlbums(uris)
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5_000),
-            initialValue = emptyList()
-        )
-
-    private fun saveState() {
-        savedStateHandle[ARTIST_STATE_KEY] =
-            json.encodeToString(ArtistUiState.serializer(), _uiState.value)
-        savedStateHandle[POPULAR_TRACKS_KEY] = popularTrackUris.value
-        savedStateHandle[ALBUMS_KEY] = albumUris.value
-    }
-
-    suspend fun loadArtist(artistUri: String) {
-        val artist = withContext(Dispatchers.IO) {
-            metadata.getArtistMetadata(artistUri)
-        }
-
-        if (artist == null) {
-            _uiState.value = ArtistUiState.Error("Artist failed to fetch")
-            saveState()
-            return
-        }
-
-        withContext(Dispatchers.Main.immediate) {
-            currentArtistId.value = artist.id
-            popularTrackUris.value = artist.tracks
-            albumUris.value = artist.albums
-            _uiState.value = ArtistUiState.Success(artist)
-            saveState()
-        }
-    }
-
-    fun setTrack(track: Track) {
-        playbackStateHolder.setAudio(track.toPlayableAudio())
-    }
+/** A discography list: the selected filter's releases, newest first, paged 50 at a time. */
+data class DiscographyState(
+    val filter: DiscographyFilter = DiscographyFilter.All,
+    val totals: Map<DiscographyFilter, Int> = emptyMap(),
+    val releases: List<CatalogRelease> = emptyList(),
+    val total: Int = 0,
+    val loading: Boolean = true,
+    val error: String? = null,
+) {
+    val canLoadMore: Boolean get() = !loading && error == null && releases.size < total
 }
 
-@kotlinx.serialization.Serializable
-sealed interface ArtistUiState {
-    @kotlinx.serialization.Serializable
-    object Loading : ArtistUiState
+/** One row of an artist shelf's "Show all" page. */
+data class ShelfEntry(
+    val uri: String,
+    val title: String,
+    val subtitle: String?,
+    val imageUrl: String?,
+    val circular: Boolean,
+)
 
-    @kotlinx.serialization.Serializable
-    data class Success(val artist: Artist) : ArtistUiState
+sealed interface ArtistPageState<out T> {
+    data object Loading : ArtistPageState<Nothing>
+    data class Error(val message: String) : ArtistPageState<Nothing>
+    data class Ready<T>(val value: T) : ArtistPageState<T>
+}
 
-    @kotlinx.serialization.Serializable
-    data class Error(val message: String) : ArtistUiState
+/** The pages an artist page opens: Discography, About and every shelf's "Show all". */
+@HiltViewModel
+class ArtistViewModel @Inject constructor(
+    private val catalog: CatalogClient,
+) : ViewModel() {
+
+    private var artistUri: String? = null
+
+    private val _discography = MutableStateFlow(DiscographyState())
+    val discography: StateFlow<DiscographyState> = _discography
+    private var discographyJob: Job? = null
+
+    private val _overview = MutableStateFlow<ArtistPageState<ArtistOverview>>(ArtistPageState.Loading)
+    val overview: StateFlow<ArtistPageState<ArtistOverview>> = _overview
+
+    private val _shelf = MutableStateFlow<ArtistPageState<List<ShelfEntry>>>(ArtistPageState.Loading)
+    val shelf: StateFlow<ArtistPageState<List<ShelfEntry>>> = _shelf
+    private var shelfKey: String? = null
+
+    fun loadDiscography(uri: String, filter: DiscographyFilter) {
+        if (artistUri == uri && _discography.value.filter == filter && _discography.value.releases.isNotEmpty()) return
+        artistUri = uri
+        if (_discography.value.totals.isEmpty()) {
+            viewModelScope.launch {
+                val totals = runCatching { catalog.discographyTotals(uri) }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .getOrDefault(emptyMap())
+                _discography.value = _discography.value.copy(totals = totals)
+            }
+        }
+        selectFilter(filter, force = true)
+    }
+
+    fun selectFilter(filter: DiscographyFilter, force: Boolean = false) {
+        val uri = artistUri ?: return
+        if (!force && filter == _discography.value.filter) return
+        discographyJob?.cancel()
+        _discography.value = _discography.value.copy(
+            filter = filter, releases = emptyList(), total = 0, loading = true, error = null,
+        )
+        discographyJob = viewModelScope.launch { fetchPage(uri, filter, 0) }
+    }
+
+    fun loadMore() {
+        val uri = artistUri ?: return
+        val state = _discography.value
+        if (!state.canLoadMore) return
+        _discography.value = state.copy(loading = true)
+        discographyJob = viewModelScope.launch { fetchPage(uri, state.filter, state.releases.size) }
+    }
+
+    fun retryDiscography() = selectFilter(_discography.value.filter, force = true)
+
+    private suspend fun fetchPage(uri: String, filter: DiscographyFilter, offset: Int) {
+        try {
+            val page = catalog.discography(uri, filter, offset, PAGE)
+            val current = _discography.value
+            if (current.filter != filter) return
+            val releases = (current.releases + page.items).distinctBy { it.uri }
+            _discography.value = current.copy(
+                releases = releases,
+                // A short page means Spotify has nothing more, whatever totalCount said.
+                total = if (page.items.size < PAGE) releases.size else maxOf(page.totalCount, releases.size),
+                loading = false,
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w("ArtistViewModel", "Could not load the discography", error)
+            _discography.value = _discography.value.copy(loading = false, error = error.message ?: "")
+        }
+    }
+
+    fun loadOverview(uri: String) {
+        if (artistUri == uri && _overview.value is ArtistPageState.Ready) return
+        artistUri = uri
+        _overview.value = ArtistPageState.Loading
+        viewModelScope.launch {
+            _overview.value = try {
+                ArtistPageState.Ready(catalog.artistOverview(uri))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w("ArtistViewModel", "Could not load the artist overview", error)
+                ArtistPageState.Error(error.message ?: "")
+            }
+        }
+    }
+
+    fun loadShelf(uri: String, key: String, force: Boolean = false) {
+        if (!force && artistUri == uri && shelfKey == key && _shelf.value is ArtistPageState.Ready) return
+        artistUri = uri
+        shelfKey = key
+        _shelf.value = ArtistPageState.Loading
+        viewModelScope.launch {
+            _shelf.value = try {
+                ArtistPageState.Ready(fetchShelf(uri, key))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w("ArtistViewModel", "Could not load the $key shelf", error)
+                ArtistPageState.Error(error.message ?: "")
+            }
+        }
+    }
+
+    private suspend fun fetchShelf(uri: String, key: String): List<ShelfEntry> = when (key) {
+        "related" -> catalog.related(uri).map { ShelfEntry(it.uri, it.name, null, it.imageUrl, circular = true) }
+        "appears_on" -> catalog.appearsOn(uri).map { release ->
+            ShelfEntry(
+                uri = release.uri,
+                title = release.name,
+                subtitle = listOfNotNull(release.date?.year?.toString(), release.artists.firstOrNull()?.name)
+                    .joinToString(" • "),
+                imageUrl = release.coverUrl,
+                circular = false,
+            )
+        }
+        "featuring" -> catalog.featuring(uri).map { ShelfEntry(it.uri, it.name, it.subtitle, it.imageUrl, false) }
+        "discovered_on" -> catalog.discoveredOn(uri).map { ShelfEntry(it.uri, it.name, it.subtitle, it.imageUrl, false) }
+        "playlists" -> catalog.playlists(uri).map { ShelfEntry(it.uri, it.name, it.subtitle, it.imageUrl, false) }
+        else -> emptyList()
+    }
 }

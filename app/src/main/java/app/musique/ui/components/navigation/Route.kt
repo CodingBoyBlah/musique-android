@@ -32,6 +32,22 @@ sealed interface Route : NavKey {
     @Serializable
     data class ArtistScreen(val artistUri: String) : Route, NavKey
 
+    /** An artist's discography, newest first; [filter] is a DiscographyFilter name. */
+    @Serializable
+    data class DiscographyScreen(val artistUri: String, val filter: String = "All") : Route, NavKey
+
+    /** An artist's About page: gallery, stats, biography, top cities and links. */
+    @Serializable
+    data class ArtistAboutScreen(val artistUri: String) : Route, NavKey
+
+    /** "Show all" of an artist shelf (see ArtistShelf: related, appears_on, featuring, ...). */
+    @Serializable
+    data class ArtistShelfScreen(val artistUri: String, val shelf: String) : Route, NavKey
+
+    /** A song's credits: performers, writers, producers and sources. */
+    @Serializable
+    data class TrackCreditsScreen(val trackUri: String) : Route, NavKey
+
     @Serializable
     data class ProfileScreen(val profileUri: String) : Route, NavKey
 

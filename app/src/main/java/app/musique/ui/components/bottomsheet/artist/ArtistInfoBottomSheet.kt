@@ -82,6 +82,7 @@ fun ArtistInfoBottomSheet(
     onOpenArtist: (() -> Unit)? = null,
     onShare: (() -> Unit)? = null,
     onCopyUri: (() -> Unit)? = null,
+    onOpenRadio: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -182,6 +183,17 @@ fun ArtistInfoBottomSheet(
                         onDismiss()
                     }
                 )
+                if (onOpenRadio != null) {
+                    SheetDivider()
+                    SheetActionRow(
+                        label = stringResource(R.string.artist_go_to_radio),
+                        icon = Icons.Rounded.Radio,
+                        onClick = {
+                            onOpenRadio()
+                            onDismiss()
+                        }
+                    )
+                }
                 SheetDivider()
                 SheetActionRow(
                     label = stringResource(R.string.common_copy_link),

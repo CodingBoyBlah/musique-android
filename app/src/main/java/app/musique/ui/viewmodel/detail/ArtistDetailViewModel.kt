@@ -4,7 +4,10 @@ import android.util.Log
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.musique.core.RadioResult
 import app.musique.core.SpClient
+import app.musique.core.catalog.ArtistOverview
+import app.musique.core.catalog.CatalogClient
 import app.musique.core.model.Album
 import app.musique.core.model.Artist
 import app.musique.core.model.PlayableAudio
@@ -61,8 +64,21 @@ class ArtistDetailViewModel @Inject constructor(
     private val spircController: SpircController,
     val likedDao: LikedDao,
     private val savedStateHandle: SavedStateHandle,
+    private val catalog: CatalogClient,
 ) : ViewModel() {
     val json = Json { ignoreUnknownKeys = true }
+
+    private val _overview = MutableStateFlow<ArtistOverview?>(null)
+
+    /** Spotify's artist page data (header, listeners, pick, releases, related, about); null until loaded. */
+    val overview: StateFlow<ArtistOverview?> = _overview
+
+    /** Play counts of the popular songs, by track uri. */
+    val playcounts: StateFlow<Map<String, Long>> = _overview
+        .map { overview ->
+            overview?.topTracks.orEmpty().mapNotNull { track -> track.playcount?.let { track.uri to it } }.toMap()
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     private val _uiState = MutableStateFlow<ArtistUiState>(ArtistUiState.Loading)
     val uiState: StateFlow<ArtistUiState> = _uiState
@@ -219,8 +235,46 @@ class ArtistDetailViewModel @Inject constructor(
         savedStateHandle[ALBUMS_KEY] = albumUris.value
     }
 
+    private fun loadOverview(artistUri: String) {
+        viewModelScope.launch {
+            val overview = try {
+                catalog.artistOverview(artistUri)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w("ArtistDetailViewModel", "Could not load the artist overview", error)
+                return@launch
+            }
+            if (_lastArtistUri != artistUri) return@launch
+            _overview.value = overview
+            val top = overview.topTracks.filter { it.playable }.map { it.uri }.take(10)
+            if (top.isNotEmpty()) {
+                popularTrackUris.value = top
+                saveState()
+            }
+            if (overview.related.isEmpty()) {
+                val related = runCatching { catalog.related(artistUri) }.getOrDefault(emptyList())
+                if (related.isNotEmpty() && _lastArtistUri == artistUri) {
+                    _overview.value = _overview.value?.copy(related = related)
+                }
+            }
+        }
+    }
+
+    /** The playlist behind this artist's radio (Spotify's own seed-to-playlist), or null. */
+    suspend fun radioPlaylistUri(): String? {
+        val uri = _lastArtistUri ?: return null
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                spClient.getRadioForTrack(uri)?.let { json.decodeFromString<RadioResult>(it) }
+                    ?.mediaItems?.firstOrNull()?.uri
+            }.getOrNull()
+        }
+    }
+
     suspend fun loadArtist(artistUri: String) {
         _lastArtistUri = artistUri
+        if (_overview.value?.uri != artistUri) loadOverview(artistUri)
         val artist = withContext(Dispatchers.IO) {
             metadata.getArtistMetadata(artistUri)
         }
@@ -233,11 +287,13 @@ class ArtistDetailViewModel @Inject constructor(
 
         withContext(Dispatchers.Main.immediate) {
             currentArtistId.value = artist.id
-            popularTrackUris.value = artist.tracks
+            popularTrackUris.value = _overview.value?.takeIf { it.uri == artistUri }?.topTracks
+                ?.filter { it.playable }?.map { it.uri }?.take(10)?.takeIf { it.isNotEmpty() }
+                ?: artist.tracks
             albumUris.value = artist.albums
             singleUris.value = artist.singles
             _uiState.value = ArtistUiState.Success(artist)
-            _isSaved.value = false
+            _isSaved.value = _overview.value?.takeIf { it.uri == artistUri }?.saved ?: false
             saveState()
         }
 

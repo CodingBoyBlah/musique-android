@@ -186,6 +186,13 @@ class CatalogClient @Inject constructor(private val native: CatalogNative, priva
         return data.obj("artistUnion")?.obj("discography")?.obj(filter.field)?.let(::releaseShelf) ?: ReleaseShelf()
     }
 
+    /** How many releases each discography filter has, so empty filters can be hidden. */
+    suspend fun discographyTotals(uri: String): Map<DiscographyFilter, Int> {
+        val discography = query("queryArtistDiscographyOverview", buildJsonObject { put("uri", uri) })
+            .path("artistUnion", "discography") ?: return emptyMap()
+        return DiscographyFilter.entries.associateWith { discography.obj(it.field)?.int("totalCount") ?: 0 }
+    }
+
     suspend fun appearsOn(uri: String): List<CatalogRelease> =
         query("queryArtistAppearsOn", buildJsonObject { put("uri", uri) })
             .path("artistUnion", "relatedContent", "appearsOn")?.let(::releaseShelf)?.items.orEmpty()
