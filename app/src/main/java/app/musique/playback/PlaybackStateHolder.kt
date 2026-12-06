@@ -127,6 +127,7 @@ class PlaybackStateHolder @Inject constructor() {
                     snapshot.positionMs.toDuration(DurationUnit.MILLISECONDS),
                     snapshot.durationMs.toDuration(DurationUnit.MILLISECONDS), snapshot.sampledAtMs),
                 playbackSpeed = snapshot.speed.toFloat(), volume = snapshot.volume ?: 0,
+                remoteContextUri = snapshot.contextUri.takeIf { it.isNotBlank() },
                 shuffleEnabled = snapshot.shuffle,
                 repeatMode = RepeatMode.fromSettings(snapshot.repeatContext, snapshot.repeatTrack),
             )

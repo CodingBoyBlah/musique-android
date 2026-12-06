@@ -25,4 +25,6 @@ data class PlaybackState(
     val isBuffering: Boolean = true,
     val isActiveDevice: Boolean = false,
     val volume: Int = 65_535,
+    /** Context of the other device while it plays (see [owner]). */
+    val remoteContextUri: String? = null,
 )

@@ -49,6 +49,7 @@ pub struct Snapshot {
     local_device_id: String,
     device_name: String,
     uri: String,
+    context_uri: String,
     duration_ms: i64,
     position_ms: i64,
     sampled_at_ms: i64,
@@ -166,6 +167,7 @@ pub fn snapshot(
         local_device_id: local,
         device_name: info.map(|i| i.name.clone()).unwrap_or_default(),
         uri: p.track.uri.clone(),
+        context_uri: p.context_uri.clone(),
         duration_ms: duration,
         position_ms: if duration > 0 {
             position.min(duration)

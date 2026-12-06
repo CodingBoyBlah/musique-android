@@ -37,6 +37,8 @@ data class ConnectPlayback(
     val repeatTrack: Boolean,
     val volume: Int? = null,
     val allowed: List<String> = emptyList(),
+    /** The playlist, album or collection the active device plays from. */
+    val contextUri: String = "",
 ) {
     val isLocal: Boolean get() = target.deviceId.isNotBlank() && target.deviceId == localDeviceId
     val isRemote: Boolean get() = target.deviceId.isNotBlank() && !isLocal

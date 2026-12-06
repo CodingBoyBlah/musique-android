@@ -148,7 +148,8 @@ fun SharedTransitionScope.QueueBottomSheet(
     var showSwitcher by remember { mutableStateOf(false) }
     var showSaveDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(viewModel, activeQueueId) {
+    // Shuffle toggled on another device and track changes both reorder Up Next.
+    LaunchedEffect(viewModel, activeQueueId, currentTrack?.uri, isShuffling) {
         viewModel.loadQueue(currentTrack)
     }
 

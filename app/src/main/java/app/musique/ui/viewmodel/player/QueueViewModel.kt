@@ -97,12 +97,13 @@ class QueueViewModel @Inject constructor(
     @OptIn(ExperimentalCoroutinesApi::class)
     val playbackContextLabel: StateFlow<PlaybackContextLabel?> = combine(
         settingsRepository.lastContextUri.distinctUntilChanged(),
-        playbackStateHolder.state.map { it.currentAudio to it.owner }.distinctUntilChanged(),
-    ) { contextUri, (audio, owner) ->
-        Triple(contextUri, audio, owner)
-    }.flatMapLatest { (contextUri, audio, owner) ->
+        playbackStateHolder.state.map { Triple(it.currentAudio, it.owner, it.remoteContextUri) }.distinctUntilChanged(),
+    ) { contextUri, (audio, owner, remoteContext) ->
+        val remote = owner == PlaybackOwner.REMOTE
+        Triple(if (remote) remoteContext else contextUri, audio, remote)
+    }.flatMapLatest { (contextUri, audio, remote) ->
         flow {
-            emit(resolvePlaybackContextLabel(contextUri, audio, owner == PlaybackOwner.REMOTE, metadata))
+            emit(resolvePlaybackContextLabel(contextUri, audio, remote, metadata))
         }
     }.stateIn(
         scope = viewModelScope,
