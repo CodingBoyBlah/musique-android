@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
@@ -278,6 +279,33 @@ class SpircWrapper @Inject constructor(
             startForegroundPlaybackService()
             Spirc.load(context?.toUriString(), playingTrackUri?.toUriString())
         }
+    }
+
+    /**
+     * Plays [context] in the order the user sees it (a sorted or filtered playlist), like Spotify:
+     * the playlist stays the context, so Recents still shows it, and once the first song is
+     * playing Up Next is replaced with the rest in that order. With shuffle on, or on another
+     * device, it is a normal load.
+     */
+    fun loadInOrder(context: OutifyUri, orderedTrackUris: List<String>, startTrackUri: String): Boolean {
+        if (orderedTrackUris.isEmpty()) return load(context)
+        val loaded = load(context, OutifyUri.fromUriString(startTrackUri))
+        if (!loaded || playbackStateHolder.state.value.shuffleEnabled) return loaded
+        val start = orderedTrackUris.indexOf(startTrackUri)
+        val rest = if (start >= 0) orderedTrackUris.drop(start + 1) else orderedTrackUris
+        if (rest.isEmpty()) return true
+        val generation = playbackStateHolder.playbackIntent.state.value.generation
+        scope.launch {
+            val started = kotlinx.coroutines.withTimeoutOrNull(20_000) {
+                playbackStateHolder.state.first { it.currentAudio?.uri == startTrackUri && it.isPlaying }
+            }
+            // A newer selection or a move to another device wins over the reorder.
+            if (started == null || playbackStateHolder.playbackIntent.state.value.generation != generation) return@launch
+            if (connectPlayback.snapshot.value?.isLocal != true) return@launch
+            // No playing track: keep the current song and its context, replace only what follows.
+            Spirc.setQueue(rest.toTypedArray(), null)
+        }
+        return true
     }
 
     override fun setQueue(uris: Array<String>, playingTrackUri: String?): Boolean {

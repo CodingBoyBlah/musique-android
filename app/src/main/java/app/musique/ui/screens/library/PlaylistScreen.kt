@@ -271,6 +271,12 @@ private fun PlaylistContent(
     }
 
     val playlistUri = playlist.toSpotifyUri()
+    // A sorted or searched playlist plays in the order on screen, like Spotify.
+    val reordered = sort != PlaylistSort.Custom || searchQuery.isNotBlank()
+    val playFrom: (String) -> Unit = { trackUri ->
+        if (reordered) spirc.loadInOrder(playlistUri, filteredRows.map { it.trackUri }, trackUri)
+        else spirc.load(playlistUri, app.musique.core.model.OutifyUri.fromUriString(trackUri))
+    }
     val primaryAuthor = authors.firstOrNull { it.uri.substringAfterLast(":") == playlist.ownerUsername }
         ?: authors.firstOrNull()
     val creatorName = primaryAuthor?.name?.takeIf { it.isNotBlank() }
@@ -399,7 +405,7 @@ private fun PlaylistContent(
                                     viewModel.getTrackState(row.trackUri)
                                 }
                                 if (firstTrack != null) {
-                                    spirc.load(playlistUri, firstTrack.toSpotifyUri())
+                                    playFrom(firstTrack.uri)
                                     viewModel.setAudio(firstTrack.toPlayableAudio())
                                 } else {
                                     spirc.load(playlistUri)
@@ -537,7 +543,7 @@ private fun PlaylistContent(
                                         accentColor = palette.accent,
                                         monochrome = LocalUiSettings.current.monochromeTracks,
                                         onClick = {
-                                            spirc.load(playlistUri, resolved.toSpotifyUri())
+                                            playFrom(resolved.uri)
                                             viewModel.setAudio(resolved.toPlayableAudio())
                                         },
                                         onLongClick = {
@@ -596,6 +602,8 @@ private fun PlaylistContent(
                             inPlaylist = inPlaylist,
                             onAdd = { viewModel.addTracks(listOf(it)) },
                             onRefresh = { viewModel.loadRecommendations(refresh = true) },
+                            // Plays the suggestion on its own; autoplay carries on with similar songs.
+                            onPlay = { uri -> spirc.load(app.musique.core.model.OutifyUri.fromUriString(uri)) },
                         )
                     }
                 }
@@ -842,6 +850,7 @@ private fun RecommendedShelf(
     inPlaylist: Set<String>,
     onAdd: (String) -> Unit,
     onRefresh: () -> Unit,
+    onPlay: (String) -> Unit = {},
 ) {
     Column(modifier = Modifier.fillMaxWidth().padding(top = 18.dp)) {
         Text(
@@ -881,6 +890,7 @@ private fun RecommendedShelf(
                         track = tracks[uri],
                         added = uri in inPlaylist,
                         onAdd = { onAdd(uri) },
+                        onClick = { onPlay(uri) },
                         modifier = Modifier.padding(horizontal = 12.dp),
                     )
                 }
