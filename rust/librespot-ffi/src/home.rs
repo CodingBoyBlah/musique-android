@@ -292,7 +292,8 @@ fn parse(session: CollectionSession, facet: String, data: &Value) -> Result<Home
 fn chip(value: &Value) -> Option<HomeChip> {
     let id = value.get("id")?.as_str()?.trim();
     let label = label(value.get("label"))?;
-    if id.is_empty() || !valid_facet(id) {
+    // The web player hides the seasonal Wrapped chip; it opens a story, not a home filter.
+    if id.is_empty() || id == "wrapped-chip" || !valid_facet(id) {
         return None;
     }
     Some(HomeChip {
