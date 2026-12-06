@@ -5,6 +5,7 @@ mod home;
 mod jam;
 mod oauth;
 mod playlist;
+mod social;
 pub mod playback;
 pub mod session;
 mod spclient;
