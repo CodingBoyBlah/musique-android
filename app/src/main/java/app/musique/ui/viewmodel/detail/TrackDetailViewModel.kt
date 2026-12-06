@@ -3,6 +3,10 @@ package app.musique.ui.viewmodel.detail
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.musique.core.SpClient
+import app.musique.core.catalog.CatalogClient
+import app.musique.core.catalog.CatalogRelease
+import app.musique.core.catalog.TrackCredits
+import app.musique.core.catalog.TrackPage
 import app.musique.core.model.PlayableAudio
 import app.musique.core.model.Track
 import app.musique.core.model.toPlayableAudio
@@ -37,7 +41,42 @@ class TrackDetailViewModel @Inject constructor(
     private val playerRepository: PlayerRepository,
     private val likedRepository: LikedRepository,
     private val likedDao: LikedDao,
+    private val catalog: CatalogClient,
 ) : ViewModel() {
+
+    private val _page = MutableStateFlow<TrackPage?>(null)
+
+    /** Spotify's song data: play count, track and disc number, artists with avatars. */
+    val page: StateFlow<TrackPage?> = _page
+
+    private val _credits = MutableStateFlow<TrackCredits?>(null)
+
+    /** Performers, writers and producers for the song page's credits preview. */
+    val credits: StateFlow<TrackCredits?> = _credits
+
+    private val _similar = MutableStateFlow<List<CatalogRelease>>(emptyList())
+
+    /** Albums Spotify recommends from this song. */
+    val similar: StateFlow<List<CatalogRelease>> = _similar
+
+    private fun loadExtras(trackUri: String) {
+        if (_page.value?.uri == trackUri) return
+        viewModelScope.launch {
+            runCatching { catalog.track(trackUri) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                .onSuccess { if (_lastTrackUri == trackUri) _page.value = it }
+        }
+        viewModelScope.launch {
+            runCatching { catalog.credits(trackUri) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                .onSuccess { if (_lastTrackUri == trackUri) _credits.value = it }
+        }
+        viewModelScope.launch {
+            runCatching { catalog.similarAlbums(trackUri) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                .onSuccess { if (_lastTrackUri == trackUri) _similar.value = it }
+        }
+    }
 
     private val _uiState = MutableStateFlow(TrackUiState())
     val uiState: StateFlow<TrackUiState> = _uiState
@@ -83,6 +122,7 @@ class TrackDetailViewModel @Inject constructor(
 
     fun loadTrack(trackUri: String) {
         _lastTrackUri = trackUri
+        loadExtras(trackUri)
         viewModelScope.launch {
             try {
                 val tracks = withContext(Dispatchers.IO) {

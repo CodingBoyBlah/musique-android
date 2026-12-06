@@ -48,6 +48,8 @@ import app.musique.ui.screens.library.artist.ArtistAboutScreen
 import app.musique.ui.screens.library.artist.ArtistDiscographyScreen
 import app.musique.ui.screens.library.artist.ArtistShelfScreen
 import app.musique.ui.screens.library.artist.openCatalogUri
+import app.musique.ui.screens.library.track.TrackCreditsScreen
+import app.musique.ui.viewmodel.detail.TrackCreditsViewModel
 import app.musique.ui.viewmodel.library.ArtistViewModel
 import app.musique.core.catalog.DiscographyFilter
 import app.musique.ui.screens.library.show.ShowDetailScreen
@@ -174,7 +176,19 @@ fun SharedTransitionScope.NavigationRoot(
                     artworkClick = { album ->
                         album ?: return@TrackDetailScreen
                         backStack.add(Route.AlbumScreen(album.uri))
-                    }
+                    },
+                    onOpenCredits = { backStack.add(Route.TrackCreditsScreen(it.trackUri)) },
+                    onOpenUri = { uri -> backStack.openCatalogUri(uri) },
+                )
+            }
+
+            entry<Route.TrackCreditsScreen>(metadata = EntryScopedViewModels + navRank(4)) {
+                val viewModel: TrackCreditsViewModel = hiltViewModel()
+                LaunchedEffect(it) { viewModel.load(it.trackUri) }
+                TrackCreditsScreen(
+                    viewModel = viewModel,
+                    onBack = { backStack.popKeepingRoot() },
+                    onArtistClick = { uri -> backStack.add(Route.ArtistScreen(uri)) },
                 )
             }
 

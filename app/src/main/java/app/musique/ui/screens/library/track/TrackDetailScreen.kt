@@ -1,5 +1,14 @@
 package app.musique.ui.screens.library.track
 
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import app.musique.ui.components.musique.FloatingRoundButton
+import app.musique.ui.screens.library.artist.ShelfCard
+import app.musique.ui.screens.library.artist.cardShelf
+import app.musique.ui.screens.library.artist.formatCount
+import app.musique.ui.screens.library.artist.shareSpotifyLink
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -69,6 +78,8 @@ fun SharedTransitionScope.TrackDetailScreen(
     onBack: () -> Unit,
     artistClick: (uri: String) -> Unit,
     artworkClick: (album: Album?) -> Unit,
+    onOpenCredits: () -> Unit = {},
+    onOpenUri: (String) -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsState()
 
@@ -100,8 +111,13 @@ fun SharedTransitionScope.TrackDetailScreen(
                 ?.uri?.let { ALBUM_COVER_URL + it } ?: artworkUrl
             val palette = rememberArtworkPalette(paletteUrl)
             val spirc = viewModel.spirc
+            val context = LocalContext.current
 
             val likedTrackIds by viewModel.likedTrackIds.collectAsState()
+            val page by viewModel.page.collectAsState()
+            val credits by viewModel.credits.collectAsState()
+            val similar by viewModel.similar.collectAsState()
+            val artistImages = remember(page) { page?.artists.orEmpty().associate { it.uri to it.imageUrl } }
             val isLiked = track.id in likedTrackIds
 
             val lazyList = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -117,6 +133,7 @@ fun SharedTransitionScope.TrackDetailScreen(
                 album?.name,
                 album?.date?.takeIf { it.isSet() }?.year?.toString(),
                 formatTrackDuration(track.duration),
+                page?.playcount?.takeIf { it > 0 }?.let { stringResource(R.string.track_plays, formatCount(it)) },
             ).joinToString(" · ")
 
             val play: () -> Unit = {
@@ -141,7 +158,8 @@ fun SharedTransitionScope.TrackDetailScreen(
                             artworkUrl = artworkUrl,
                             creatorName = track.artists.joinToString(", ") { it.name },
                             creatorAvatarUrls = track.artists.mapNotNull { artist ->
-                                artist.getCover(CoverSize.SMALL)?.uri?.let { ALBUM_COVER_URL + it }
+                                artistImages[artist.uri]
+                                    ?: artist.getCover(CoverSize.SMALL)?.uri?.let { ALBUM_COVER_URL + it }
                             },
                             metadataLine = metadataLine,
                             onCreatorClick = track.artists.firstOrNull()?.let { first ->
@@ -230,7 +248,8 @@ fun SharedTransitionScope.TrackDetailScreen(
                             ) {
                                 ArtistRow(
                                     artist = artist,
-                                    artworkUrl = artist.getCover(CoverSize.MEDIUM)?.uri?.let { ALBUM_COVER_URL + it },
+                                    artworkUrl = artistImages[artist.uri]
+                                        ?: artist.getCover(CoverSize.MEDIUM)?.uri?.let { ALBUM_COVER_URL + it },
                                     onRowClick = { artistClick(artist.uri) },
                                     sharedTransitionKey = null,
                                 )
@@ -254,6 +273,56 @@ fun SharedTransitionScope.TrackDetailScreen(
                             }
                         }
                     }
+
+                    credits?.takeIf { it.sections.isNotEmpty() }?.let { trackCredits ->
+                        item(key = "track_credits_header") {
+                            SectionHeader(
+                                title = stringResource(R.string.credits_title),
+                                actionLabel = stringResource(R.string.track_view_credits),
+                                onClick = onOpenCredits,
+                                modifier = Modifier.padding(top = 24.dp, bottom = 10.dp),
+                            )
+                        }
+                        val preview = trackCredits.sections
+                            .flatMap { section -> section.people.map { it to section.title } }
+                            .distinctBy { it.first.name }
+                            .take(4)
+                        itemsIndexed(preview, key = { index, entry -> "track_credit_${index}_${entry.first.name}" }) { index, (person, section) ->
+                            GroupedTrackItemContainer(
+                                index = index,
+                                count = preview.size,
+                                containerColor = palette.surface,
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            val uri = person.artistUri
+                                            if (uri != null) artistClick(uri) else onOpenCredits()
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                ) {
+                                    Text(
+                                        text = person.name,
+                                        style = MusiqueType.rowTitle,
+                                        color = MusiqueColors.textPrimary,
+                                    )
+                                    Text(
+                                        text = person.roles.ifEmpty { listOf(section) }.joinToString(", "),
+                                        style = MusiqueType.rowSubtitle,
+                                        color = MusiqueColors.textSecondary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    cardShelf(
+                        key = "track_similar",
+                        title = context.getString(R.string.album_you_might_like),
+                        cards = similar.map { ShelfCard(it.uri, it.name, it.artists.firstOrNull()?.name, it.coverUrl) },
+                        onClick = { card -> onOpenUri(card.uri) },
+                    )
                 }
 
                 DetailFloatingTopBar(
@@ -261,6 +330,14 @@ fun SharedTransitionScope.TrackDetailScreen(
                     collapseFraction = collapseFraction,
                     onBack = onBack,
                     tintColor = palette.backgroundTop,
+                    trailingContent = {
+                        FloatingRoundButton(
+                            onClick = { shareSpotifyLink(context, track.uri) },
+                            contentDescription = stringResource(R.string.common_share),
+                        ) {
+                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(19.dp))
+                        }
+                    },
                 )
             }
         }
