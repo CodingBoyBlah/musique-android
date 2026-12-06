@@ -35,6 +35,10 @@ sealed interface Route : NavKey {
     @Serializable
     data class ProfileScreen(val profileUri: String) : Route, NavKey
 
+    /** A profile's followers ([following] = false) or who it follows. */
+    @Serializable
+    data class ProfileFollowsScreen(val profileUri: String, val following: Boolean) : Route, NavKey
+
     /**
      * Screen for Podcast shows
      */

@@ -37,6 +37,8 @@ import app.musique.ui.screens.library.LibraryScreen
 import app.musique.ui.screens.library.LikedScreen
 import app.musique.ui.screens.library.PlaylistScreen
 import app.musique.ui.screens.library.ProfileDetailScreen
+import app.musique.ui.screens.library.ProfileFollowsScreen
+import app.musique.ui.viewmodel.library.ProfileFollowsViewModel
 import app.musique.ui.screens.library.album.AlbumDetailScreen
 import app.musique.ui.screens.library.artist.ArtistDetailScreen
 import app.musique.ui.screens.library.show.ShowDetailScreen
@@ -239,7 +241,7 @@ fun SharedTransitionScope.NavigationRoot(
                 )
             }
 
-            entry<Route.ProfileScreen>(metadata = navRank(4)) {
+            entry<Route.ProfileScreen>(metadata = EntryScopedViewModels + navRank(4)) {
                 val viewModel: ProfileDetailViewModel = hiltViewModel()
                 LaunchedEffect(it.profileUri) {
                     viewModel.loadProfile(it.profileUri)
@@ -252,12 +254,28 @@ fun SharedTransitionScope.NavigationRoot(
                     onPlaylistClick = { uri ->
                         backStack.add(Route.PlaylistScreen(uri))
                     },
+                    onArtistClick = { uri -> backStack.add(Route.ArtistScreen(uri)) },
                     onFollowersClick = {
-                        // TODO: Implement followers list
+                        backStack.add(Route.ProfileFollowsScreen(it.profileUri, following = false))
                     },
                     onFollowingClick = {
-                        // TODO: Implement following list
+                        backStack.add(Route.ProfileFollowsScreen(it.profileUri, following = true))
                     }
+                )
+            }
+
+            entry<Route.ProfileFollowsScreen>(metadata = EntryScopedViewModels + navRank(4)) {
+                val viewModel: ProfileFollowsViewModel = hiltViewModel()
+                LaunchedEffect(it) { viewModel.load(it.profileUri, it.following) }
+                ProfileFollowsScreen(
+                    viewModel = viewModel,
+                    following = it.following,
+                    onBack = { backStack.popKeepingRoot() },
+                    onOpen = { card ->
+                        backStack.add(
+                            if (card.isArtist) Route.ArtistScreen(card.uri) else Route.ProfileScreen(card.uri)
+                        )
+                    },
                 )
             }
 
