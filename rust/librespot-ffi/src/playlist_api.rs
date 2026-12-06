@@ -7,7 +7,7 @@ use http::Method;
 use librespot_core::{Error, Session, SpotifyId, SpotifyUri};
 use librespot_protocol::playlist4_external::{
     Add, ChangeInfo, CreateListReply, Delta, Item, ItemAttributes, ItemAttributesPartialState,
-    ListAttributeKind, ListAttributes, ListAttributesPartialState, ListChanges, Op, OpList, Rem,
+    ListAttributeKind, ListAttributes, ListAttributesPartialState, ListChanges, Mov, Op, OpList, Rem,
     SelectedListContent, SourceInfo, UpdateItemAttributes, UpdateListAttributes, op::Kind,
     source_info::Client,
 };
@@ -385,6 +385,375 @@ pub async fn modify(
     visibility(session, &expected, &id, public).await
 }
 
+/// Item URIs compare in librespot's canonical form, the one playlist metadata hands to Kotlin.
+fn canonical_item(uri: &str) -> String {
+    SpotifyUri::from_uri(uri)
+        .map(|parsed| parsed.to_uri())
+        .unwrap_or_else(|_| uri.to_owned())
+}
+
+fn item_uris(content: &SelectedListContent) -> Vec<String> {
+    content
+        .contents
+        .items
+        .iter()
+        .map(|item| canonical_item(item.uri()))
+        .collect()
+}
+
+fn rem_range(from: usize, length: usize) -> Op {
+    let mut rem = Rem::new();
+    rem.set_from_index(from as i32);
+    rem.set_length(length as i32);
+    let mut op = Op::new();
+    op.set_kind(Kind::REM);
+    op.rem = MessageField::some(rem);
+    op
+}
+
+fn mov_range(from: usize, length: usize, to: usize) -> Op {
+    let mut mov = Mov::new();
+    mov.set_from_index(from as i32);
+    mov.set_length(length as i32);
+    mov.set_to_index(to as i32);
+    let mut op = Op::new();
+    op.set_kind(Kind::MOV);
+    op.mov = MessageField::some(mov);
+    op
+}
+
+/// Ops that turn rows `0..len` into `keep` (the kept original indices, in their new order).
+/// Removals go first, from the end, merged into ranges. Every move then lifts a block upward
+/// (`to < from`), where "insert before" and "insert after removal" mean the same index, so the
+/// edit can't be misread by the server.
+fn edit_ops(len: usize, keep: &[usize]) -> Result<Vec<Op>, Error> {
+    let kept: HashSet<usize> = keep.iter().copied().collect();
+    if kept.len() != keep.len() || keep.iter().any(|&index| index >= len) {
+        return Err(Error::invalid_argument("invalid playlist edit"));
+    }
+    let mut ops = Vec::new();
+    let mut end = len;
+    while end > 0 {
+        if kept.contains(&(end - 1)) {
+            end -= 1;
+            continue;
+        }
+        let mut start = end - 1;
+        while start > 0 && !kept.contains(&(start - 1)) {
+            start -= 1;
+        }
+        ops.push(rem_range(start, end - start));
+        end = start;
+    }
+    let mut current: Vec<usize> = (0..len).filter(|index| kept.contains(index)).collect();
+    let mut at = 0;
+    while at < keep.len() {
+        if current[at] == keep[at] {
+            at += 1;
+            continue;
+        }
+        let from = current
+            .iter()
+            .position(|&index| index == keep[at])
+            .ok_or_else(|| Error::internal("playlist edit lost a row"))?;
+        let mut length = 1;
+        while at + length < keep.len()
+            && from + length < current.len()
+            && current[from + length] == keep[at + length]
+        {
+            length += 1;
+        }
+        ops.push(mov_range(from, length, at));
+        let block: Vec<usize> = current.drain(from..from + length).collect();
+        current.splice(at..at, block);
+        at += length;
+    }
+    Ok(ops)
+}
+
+/// Removes and reorders rows in one delta against the revision the caller saw.
+/// `expected` is every item URI as the caller shows it; `keep` the original indices to keep, in
+/// their new order. The result is read back and compared, so a success is what Spotify stored.
+pub async fn apply_edit(
+    session: &Session,
+    id: &str,
+    expected: &[String],
+    keep: &[usize],
+) -> Result<(), Error> {
+    let id = playlist_id(id)?;
+    let identity = collection_session::identity(session)?;
+    let path = format!("/playlist/v2/playlist/{id}");
+    let content = snapshot(session, &identity, &path).await?;
+    let uris = item_uris(&content);
+    let expected: Vec<String> = expected.iter().map(|uri| canonical_item(uri)).collect();
+    if uris != expected {
+        return Err(Error::failed_precondition(
+            "the playlist changed on another device; refresh and try again",
+        ));
+    }
+    let ops = edit_ops(uris.len(), keep)?;
+    if ops.is_empty() {
+        return Ok(());
+    }
+    edit(session, &identity, &path, &content, ops).await?;
+    let wanted: Vec<String> = keep.iter().map(|&index| uris[index].clone()).collect();
+    let stored = item_uris(&snapshot(session, &identity, &path).await?);
+    if stored != wanted {
+        return Err(Error::data_loss(
+            "Spotify stored a different order than was sent; the playlist was reloaded",
+        ));
+    }
+    Ok(())
+}
+
+/// Revision only: one item page, for attribute edits that don't need the contents.
+async fn revision(
+    session: &Session,
+    expected: &CollectionSession,
+    path: &str,
+) -> Result<SelectedListContent, Error> {
+    let endpoint = format!("{path}?from=0&length=1&decorate=revision,owner,capabilities");
+    let raw = native_request::request(
+        session,
+        expected,
+        Method::GET,
+        &endpoint,
+        "application/x-protobuf",
+        &[],
+    )
+    .await?;
+    let content = SelectedListContent::parse_from_bytes(&raw)?;
+    if content.revision().is_empty() {
+        return Err(Error::data_loss("playlist has no revision"));
+    }
+    Ok(content)
+}
+
+fn picture_op(picture: Option<Vec<u8>>) -> Op {
+    let mut values = ListAttributes::new();
+    let mut state = ListAttributesPartialState::new();
+    match picture {
+        Some(bytes) => values.set_picture(bytes),
+        None => state.no_value.push(ListAttributeKind::LIST_PICTURE.into()),
+    }
+    state.values = MessageField::some(values);
+    let mut update = UpdateListAttributes::new();
+    update.new_attributes = MessageField::some(state);
+    let mut op = Op::new();
+    op.set_kind(Kind::UPDATE_LIST_ATTRIBUTES);
+    op.update_list_attributes = MessageField::some(update);
+    op
+}
+
+const IMAGE_UPLOAD: &str = "https://image-upload.spotify.com/v4/playlist";
+
+/// The image itself goes to Spotify's upload host, signed like spclient requests.
+async fn upload_image(
+    session: &Session,
+    expected: &CollectionSession,
+    jpeg: &[u8],
+) -> Result<String, Error> {
+    let raw = crate::sync_request::paced(|| async {
+        collection_session::ensure_current(expected)?;
+        let token = session.login5().auth_token().await?;
+        let client_token = session.spclient().client_token().await?;
+        let request = http::Request::builder()
+            .method(Method::POST)
+            .uri(IMAGE_UPLOAD)
+            .header("accept", "application/json")
+            .header("content-type", "image/jpeg")
+            .header(
+                "authorization",
+                format!("{} {}", token.token_type, token.access_token),
+            )
+            .header(librespot_core::spclient::CLIENT_TOKEN, client_token)
+            .header("app-platform", "WebPlayer")
+            .body(bytes::Bytes::copy_from_slice(jpeg))?;
+        let response = tokio::time::timeout(
+            std::time::Duration::from_secs(60),
+            session.http_client().request_body_once(request),
+        )
+        .await
+        .map_err(|_| Error::deadline_exceeded("image upload timed out"))??;
+        collection_session::ensure_current(expected)?;
+        Ok(response.to_vec())
+    })
+    .await?;
+    let reply: serde_json::Value = serde_json::from_slice(&raw)?;
+    reply["uploadToken"]
+        .as_str()
+        .filter(|token| !token.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| Error::data_loss("Spotify did not accept the image"))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Sets a custom cover: upload, `register-image`, then the picture as a list attribute.
+/// Returns the picture id as hex (the `i.scdn.co/image/<hex>` id).
+pub async fn set_picture(session: &Session, id: &str, jpeg: &[u8]) -> Result<String, Error> {
+    use base64::Engine;
+    let id = playlist_id(id)?;
+    if jpeg.is_empty() || jpeg.len() > 4 * 1024 * 1024 {
+        return Err(Error::invalid_argument("cover image must be under 4 MB"));
+    }
+    let identity = collection_session::identity(session)?;
+    let token = upload_image(session, &identity, jpeg).await?;
+    let path = format!("/playlist/v2/playlist/{id}");
+    let raw = native_request::request(
+        session,
+        &identity,
+        Method::POST,
+        &format!("{path}/register-image"),
+        "application/json",
+        &serde_json::to_vec(&serde_json::json!({ "uploadToken": token }))?,
+    )
+    .await?;
+    let reply: serde_json::Value = serde_json::from_slice(&raw)?;
+    let picture = reply["picture"]
+        .as_str()
+        .and_then(|value| base64::engine::general_purpose::STANDARD.decode(value).ok())
+        .filter(|bytes| !bytes.is_empty())
+        .ok_or_else(|| Error::data_loss("Spotify did not register the image"))?;
+    let content = revision(session, &identity, &path).await?;
+    edit(
+        session,
+        &identity,
+        &path,
+        &content,
+        vec![picture_op(Some(picture.clone()))],
+    )
+    .await?;
+    Ok(hex(&picture))
+}
+
+/// Back to Spotify's generated mosaic: the picture attribute marked as having no value.
+pub async fn remove_picture(session: &Session, id: &str) -> Result<(), Error> {
+    let id = playlist_id(id)?;
+    let identity = collection_session::identity(session)?;
+    let path = format!("/playlist/v2/playlist/{id}");
+    let content = revision(session, &identity, &path).await?;
+    edit(session, &identity, &path, &content, vec![picture_op(None)]).await
+}
+
+const INVITE_TTL_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+
+/// "Invite collaborators": mints a week-long contributor grant, shared as `?pt=<token>`.
+pub async fn invite_link(session: &Session, id: &str) -> Result<String, Error> {
+    let id = playlist_id(id)?;
+    let identity = collection_session::identity(session)?;
+    let body = serde_json::json!({
+        "permission": { "permissionLevel": "CONTRIBUTOR" },
+        "ttlMs": INVITE_TTL_MS,
+    });
+    let raw = native_request::request(
+        session,
+        &identity,
+        Method::POST,
+        &format!("/playlist-permission/v1/playlist/{id}/permission-grant"),
+        "application/json",
+        &serde_json::to_vec(&body)?,
+    )
+    .await?;
+    let reply: serde_json::Value = serde_json::from_slice(&raw)?;
+    let token = reply["token"]
+        .as_str()
+        .filter(|token| !token.is_empty())
+        .ok_or_else(|| Error::data_loss("Spotify did not create an invite link"))?;
+    Ok(format!(
+        "https://open.spotify.com/playlist/{id}?pt={}",
+        native_request::component(token)
+    ))
+}
+
+/// "Recommended songs" under your own playlist (`playlistextender`). Raw JSON with
+/// `recommendedTracks`; `skip` holds base62 ids already shown, for "Refresh".
+pub async fn recommendations(
+    session: &Session,
+    id: &str,
+    skip: &[String],
+    count: usize,
+) -> Result<String, Error> {
+    let id = playlist_id(id)?;
+    let identity = collection_session::identity(session)?;
+    let body = serde_json::json!({
+        "playlistURI": format!("spotify:playlist:{id}"),
+        "trackSkipIDs": skip,
+        "numResults": count.clamp(1, 50),
+    });
+    let raw = native_request::request(
+        session,
+        &identity,
+        Method::POST,
+        "/playlistextender/extendp/",
+        "application/json",
+        &serde_json::to_vec(&body)?,
+    )
+    .await?;
+    let reply: serde_json::Value = serde_json::from_slice(&raw)?;
+    Ok(serde_json::json!({ "recommendedTracks": reply["recommendedTracks"] }).to_string())
+}
+
+/// What the playlist page needs beyond metadata: library membership, visibility on the profile,
+/// and what this account may change.
+pub async fn state(session: &Session, id: &str) -> Result<String, Error> {
+    let id = playlist_id(id)?;
+    let identity = collection_session::identity(session)?;
+    let uri = format!("spotify:playlist:{id}");
+    let path = format!("/playlist/v2/playlist/{id}");
+    let root_path = rootlist_path(&identity);
+    let (root, content) = tokio::join!(
+        snapshot(session, &identity, &root_path),
+        revision(session, &identity, &path),
+    );
+    let root = root?;
+    let content = content?;
+    let entry = root
+        .contents
+        .items
+        .iter()
+        .find(|item| playlist_uri(item.uri()).ok().as_ref() == Some(&uri));
+    let capabilities = &content.capabilities;
+    let owner = content.owner_username() == identity.account_id;
+    Ok(serde_json::json!({
+        "inLibrary": entry.is_some(),
+        "isPublic": entry.map(|item| item.attributes.public()).unwrap_or(false),
+        "isOwner": owner,
+        "canEditItems": capabilities.can_edit_items() || owner,
+        "canEditMetadata": capabilities.can_edit_metadata() || owner,
+        "canAdministratePermissions": capabilities.can_administrate_permissions() || owner,
+    })
+    .to_string())
+}
+
+/// The playlist's save count, as the web player's `fetchPlaylist` reports it.
+pub async fn followers(session: &Session, id: &str) -> Result<i64, Error> {
+    let id = playlist_id(id)?;
+    let identity = &collection_session::identity(session)?;
+    let uri = format!("spotify:playlist:{id}");
+    let data = crate::pathfinder::query(
+        session,
+        identity,
+        "fetchPlaylist",
+        serde_json::json!({
+            "uri": uri,
+            "offset": 0,
+            "limit": 1,
+            "enableWatchFeedEntrypoint": false,
+        }),
+    )
+    .await?;
+    let playlist = data
+        .pointer("/data/playlistV2")
+        .or_else(|| data.pointer("/playlistV2"))
+        .ok_or_else(|| Error::not_found("playlist not in fetchPlaylist"))?;
+    playlist["followers"]
+        .as_i64()
+        .ok_or_else(|| Error::not_found("no follower count"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -507,6 +876,74 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    fn apply(len: usize, ops: &[Op]) -> Vec<usize> {
+        let mut rows: Vec<usize> = (0..len).collect();
+        for op in ops {
+            match op.kind() {
+                Kind::REM => {
+                    let from = op.rem.from_index() as usize;
+                    rows.drain(from..from + op.rem.length() as usize);
+                }
+                Kind::MOV => {
+                    let (from, length, to) = (
+                        op.mov.from_index() as usize,
+                        op.mov.length() as usize,
+                        op.mov.to_index() as usize,
+                    );
+                    assert!(to < from, "every move lifts a block upward");
+                    let block: Vec<usize> = rows.drain(from..from + length).collect();
+                    rows.splice(to..to, block);
+                }
+                _ => unreachable!(),
+            }
+        }
+        rows
+    }
+
+    #[test]
+    fn edits_turn_rows_into_the_requested_order_with_upward_moves_only() {
+        for keep in [
+            vec![0, 1, 2, 3, 4],
+            vec![0, 1, 3, 4, 2],
+            vec![4, 0, 1, 2, 3],
+            vec![1, 2, 3, 4, 0],
+            vec![0, 2, 4],
+            vec![3, 1],
+            vec![],
+            vec![4, 3, 2, 1, 0],
+        ] {
+            let ops = edit_ops(5, &keep).unwrap();
+            assert_eq!(apply(5, &ops), keep, "{keep:?}");
+        }
+        assert!(edit_ops(5, &[0, 0]).is_err());
+        assert!(edit_ops(5, &[5]).is_err());
+        assert!(edit_ops(5, &[0, 1, 2, 3, 4]).unwrap().is_empty());
+        // a single drag down is one block move, not one move per row passed
+        assert_eq!(edit_ops(6, &[0, 2, 3, 4, 1, 5]).unwrap().len(), 1);
+        // removals are merged ranges, highest first
+        let ops = edit_ops(6, &[0, 3]).unwrap();
+        assert_eq!(
+            ops.iter()
+                .map(|op| (op.rem.from_index(), op.rem.length()))
+                .collect::<Vec<_>>(),
+            [(4, 2), (1, 2)]
+        );
+    }
+
+    #[test]
+    fn cover_removal_marks_the_picture_as_having_no_value() {
+        let removed = picture_op(None);
+        let state = &removed.update_list_attributes.new_attributes;
+        assert!(state.values.picture.is_none());
+        assert_eq!(
+            state.no_value,
+            [ListAttributeKind::LIST_PICTURE.into()]
+        );
+        let set = picture_op(Some(vec![0xab, 0x67]));
+        assert_eq!(set.update_list_attributes.new_attributes.values.picture(), [0xab, 0x67]);
+        assert_eq!(hex(&[0xab, 0x67, 0x00]), "ab6700");
     }
 
     #[test]

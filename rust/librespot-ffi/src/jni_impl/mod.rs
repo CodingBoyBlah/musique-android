@@ -3,6 +3,7 @@
 mod metadata;
 mod jam;
 mod oauth;
+mod playlist;
 pub mod playback;
 pub mod session;
 mod spclient;
