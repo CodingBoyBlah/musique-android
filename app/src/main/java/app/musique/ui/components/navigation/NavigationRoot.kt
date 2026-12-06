@@ -31,6 +31,7 @@ import app.musique.ui.GlobalPopupController
 import app.musique.ui.PopupSpec
 import app.musique.ui.theme.MusiqueMotion
 import app.musique.ui.screens.HomeScreen
+import app.musique.ui.screens.HomeSectionScreen
 import app.musique.ui.screens.SearchScreen
 import app.musique.ui.screens.library.LibraryScreen
 import app.musique.ui.screens.library.LikedScreen
@@ -49,6 +50,7 @@ import app.musique.ui.screens.settings.MiscSettingsScreen
 import app.musique.ui.screens.settings.PlaybackSettingScreen
 import app.musique.ui.screens.settings.SettingsScreen
 import app.musique.ui.viewmodel.HomeViewModel
+import app.musique.ui.viewmodel.HomeSectionViewModel
 import app.musique.ui.viewmodel.SearchViewModel
 import app.musique.ui.viewmodel.detail.AlbumDetailViewModel
 import app.musique.ui.viewmodel.detail.ArtistDetailViewModel
@@ -257,6 +259,10 @@ fun SharedTransitionScope.NavigationRoot(
                         // TODO: Implement following list
                     }
                 )
+            }
+
+            entry<Route.HomeSectionScreen>(metadata = EntryScopedViewModels + navRank(4)) {
+                HomeSectionScreen(it.sectionUri, it.title, backStack, hiltViewModel<HomeSectionViewModel>())
             }
 
             entry<Route.ShowScreen>(metadata = navRank(4)) {

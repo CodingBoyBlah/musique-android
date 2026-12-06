@@ -41,6 +41,10 @@ sealed interface Route : NavKey {
     @Serializable
     data class ShowScreen(val showUri: String) : Route, NavKey
 
+    /** A home shelf's "Show all" page. */
+    @Serializable
+    data class HomeSectionScreen(val sectionUri: String, val title: String) : Route, NavKey
+
     // Settings
     @Serializable
     data object SettingsScreen : Route, NavKey

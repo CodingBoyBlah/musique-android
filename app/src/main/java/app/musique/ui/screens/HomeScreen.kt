@@ -66,6 +66,7 @@ import app.musique.R
 import app.musique.ScreenBottomPadding
 import app.musique.core.home.HomeChip
 import app.musique.core.home.HomeItem
+import app.musique.core.home.hasShowAll
 import app.musique.core.model.CoverSize
 import app.musique.core.model.Track
 import app.musique.core.model.getCover
@@ -115,25 +116,10 @@ fun SharedTransitionScope.HomeScreen(
     val screenshotMode = LocalUiSettings.current.screenshotMode
 
     val open: (HomeItem) -> Unit = { item ->
-        if (viewModel.isCurrent(state.lease)) {
-            when (item.kind) {
-                "album" -> Route.AlbumScreen(item.uri)
-                "playlist" -> Route.PlaylistScreen(item.uri)
-                "artist" -> Route.ArtistScreen(item.uri)
-                "show" -> Route.ShowScreen(item.uri)
-                // Audiobooks share their id with the show that holds their chapters.
-                "audiobook" -> Route.ShowScreen(item.uri.replace(":audiobook:", ":show:"))
-                "episode" -> item.parentUri?.let { Route.ShowScreen(it) }
-                "collection" -> Route.LikedScreen()
-                "your-episodes" -> Route.LibraryScreen
-                "track" -> Route.TrackScreen(item.uri)
-                else -> null
-            }?.let { backStack.add(it) }
-        }
+        if (viewModel.isCurrent(state.lease)) homeItemRoute(item)?.let { backStack.add(it) }
     }
     val play: (HomeItem) -> Unit = { viewModel.play(it, state.lease) }
-    // Tracks and episodes have no page of their own on home: a tap plays them, as on Spotify.
-    val tap: (HomeItem) -> Unit = { item -> if (item.kind == "track" || item.kind == "episode") play(item) else open(item) }
+    val tap: (HomeItem) -> Unit = { item -> if (item.playsOnTap()) play(item) else open(item) }
     val longPress: (HomeItem) -> (() -> Unit)? = { item ->
         val track = tracks[item.uri] ?: item.track
         when {
@@ -291,7 +277,11 @@ fun SharedTransitionScope.HomeScreen(
                                     title = title,
                                     eyebrow = eyebrow,
                                     seedArtworkUrl = seedImage,
-                                    onClick = section.header?.let { header -> { open(header) } },
+                                    onClick = when {
+                                        section.hasShowAll() -> { { backStack.add(Route.HomeSectionScreen(section.id, section.title)) } }
+                                        section.header != null -> { { open(section.header) } }
+                                        else -> null
+                                    },
                                 )
                             }
                             item(key = "section_body_${index}_${section.id}") {
@@ -653,7 +643,7 @@ private fun splitSectionTitle(rawTitle: String): Pair<String?, String> {
 }
 
 @Composable
-private fun homeKind(kind: String): String = stringResource(
+internal fun homeKind(kind: String): String = stringResource(
     when (kind) {
         "album" -> R.string.home_kind_album
         "playlist" -> R.string.home_kind_playlist

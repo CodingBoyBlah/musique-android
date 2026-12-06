@@ -138,6 +138,97 @@ pub async fn fetch(
     Ok(feed)
 }
 
+/// One shelf's "Show all" page (pathfinder `homeSection`), paged the way the web player pages it.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HomeSectionPage {
+    session: CollectionSession,
+    section: HomeSection,
+    next_offset: Option<u64>,
+}
+
+const SECTION_PAGE: usize = 30;
+
+fn section_variables(zone: &str, uri: &str, offset: u32) -> Value {
+    json!({"includeHomeChapterVideoCards":false, "uri":uri, "homeEndUserIntegration":"INTEGRATION_WEB_PLAYER",
+        "timeZone":zone, "sp_t":"", "sectionItemsOffset":offset, "sectionItemsLimit":SECTION_PAGE,
+        "includeEpisodeContentRatingsV2":false})
+}
+
+fn valid_section_uri(uri: &str) -> bool {
+    uri.strip_prefix("spotify:section:").is_some_and(|id| {
+        !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric())
+    })
+}
+
+pub async fn fetch_section(
+    session: &Session,
+    expected: &CollectionSession,
+    zone: &str,
+    uri: &str,
+    offset: u32,
+) -> Result<HomeSectionPage, Error> {
+    if &collection_session::identity(session)? != expected {
+        return Err(Error::unavailable(
+            "Home belongs to a different playback login",
+        ));
+    }
+    collection_session::ensure_current(expected)?;
+    if zone.is_empty() || zone.len() > 100 || zone.chars().any(char::is_control) {
+        return Err(Error::invalid_argument("Invalid home time zone"));
+    }
+    if !valid_section_uri(uri) || offset > 10_000 {
+        return Err(Error::invalid_argument("Invalid home section"));
+    }
+    let data = pathfinder::query(
+        session,
+        expected,
+        "homeSection",
+        section_variables(zone, uri, offset),
+    )
+    .await?;
+    collection_session::ensure_current(expected)?;
+    parse_section_page(expected.clone(), uri, &data)
+}
+
+fn parse_section_page(
+    session: CollectionSession,
+    uri: &str,
+    data: &Value,
+) -> Result<HomeSectionPage, Error> {
+    let section = data
+        .pointer("/homeSections/sections/0")
+        .filter(|section| !section.is_null())
+        .ok_or_else(|| Error::data_loss("home section response has no section"))?;
+    let meta = section.get("data").unwrap_or(&Value::Null);
+    Ok(HomeSectionPage {
+        session,
+        section: HomeSection {
+            id: uri.to_owned(),
+            title: label(meta.get("title")).unwrap_or_default(),
+            subtitle: label(meta.get("subtitle")).unwrap_or_default(),
+            kind: meta
+                .get("__typename")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
+            header: meta
+                .get("headerEntity")
+                .and_then(item)
+                .or_else(|| meta.get("header").and_then(item)),
+            items: section
+                .pointer("/sectionItems/items")
+                .and_then(Value::as_array)
+                .map(|items| items.iter().filter_map(item).collect())
+                .unwrap_or_default(),
+        },
+        next_offset: section
+            .pointer("/sectionItems/pagingInfo/nextOffset")
+            .and_then(Value::as_u64)
+            .filter(|next| *next > 0),
+    })
+}
+
 impl HomeSection {
     fn is_recently_played(&self) -> bool {
         self.kind.contains("RecentlyPlayed")
@@ -617,6 +708,20 @@ mod tests {
         assert!(parse(identity(), String::new(), &json!({})).is_err());
         assert!(valid_facet("podcasts-chip") && valid_facet("") && !valid_facet("a&b"));
         assert_eq!(home_variables("Europe/Prague", "music-chip")["facet"], "music-chip");
+    }
+
+    #[test]
+    fn section_pages_keep_title_items_and_next_offset() {
+        let data = json!({"homeSections":{"__typename":"HomeSectionCollection","sections":[{"__typename":"HomeSection",
+            "data":{"__typename":"HomeGenericSectionData","title":{"transformedLabel":"Your top mixes"}},
+            "sectionItems":{"items":[card("playlist", "Playlist", "Chill Mix")],"pagingInfo":{"nextOffset":30}}}]}});
+        let page = parse_section_page(identity(), "spotify:section:abc", &data).unwrap();
+        assert_eq!(page.section.title, "Your top mixes");
+        assert_eq!(page.section.items.len(), 1);
+        assert_eq!(page.next_offset, Some(30));
+        assert!(valid_section_uri("spotify:section:0JQ5DAnM3wGh0gz1MXnu3K"));
+        assert!(!valid_section_uri("spotify:section:a/b") && !valid_section_uri("spotify:album:x"));
+        assert_eq!(section_variables("UTC", "spotify:section:abc", 30)["sectionItemsOffset"], 30);
     }
 
     #[tokio::test]

@@ -8,8 +8,8 @@ import app.musique.core.AuthStateEventBus
 import app.musique.core.UserProfile
 import app.musique.core.home.HomeItem
 import app.musique.core.home.NativeHomeFeedClient
+import app.musique.core.home.playHomeItem
 import app.musique.core.jam.JamClient
-import app.musique.core.model.OutifyUri
 import app.musique.core.model.Profile
 import app.musique.core.spirc.SpircController
 import app.musique.core.spirc.SpircWrapper
@@ -125,17 +125,6 @@ class HomeViewModel @Inject constructor(
     fun play(item: HomeItem, displayedLease: CollectionLease?) {
         if (!isCurrent(displayedLease)) return
         // The shared loader follows the active Connect device; browsing home never activates Outify.
-        when (item.kind) {
-            // Episodes play inside their show, like Spotify's own episode cards.
-            "episode" -> spirc.load(
-                item.parentUri?.let { OutifyUri.fromUriString(it) } ?: OutifyUri.fromUriString(item.uri),
-                OutifyUri.fromUriString(item.uri).takeIf { item.parentUri != null },
-            )
-            // Liked Songs and Your Episodes are opened, not played, from home (see HomeScreen).
-            "collection", "your-episodes" -> Unit
-            // Audiobooks share their id with the show that holds their chapters.
-            "audiobook" -> spirc.load(OutifyUri.fromUriString(item.uri.replace(":audiobook:", ":show:")))
-            else -> spirc.load(OutifyUri.fromUriString(item.uri))
-        }
+        spirc.playHomeItem(item)
     }
 }
