@@ -97,7 +97,9 @@ fun rememberSpecialPlaylistSlots(
         }
     }
 
+    // Editorial lists (and "This Is") keep the standard hero, which already shows Spotify and the saves.
     val kind = format?.let { SpecialPlaylist.detect(it) }
+        ?.takeUnless { it is SpecialPlaylist.Editorial || it is SpecialPlaylist.ThisIs }
     if (kind == null) return remember { SpecialPlaylistSlots(header = null, rowAccessory = null) }
     return remember(format, kind, viewerName, viewerUsername) {
         SpecialPlaylistSlots(
