@@ -56,6 +56,7 @@ pub async fn set_pinned(session: &Session, uri: &str, pinned: bool) -> Result<St
     }
     let expected = collection_session::identity(session)?;
     let operation = if pinned { "pinLibraryItem" } else { "unpinLibraryItem" };
+    let uri = pinnable_uri(uri, &expected.account_id);
     let data = pathfinder::query(session, &expected, operation, json!({"pinnableItemUri": uri})).await?;
     let result = data
         .as_object()
@@ -63,6 +64,16 @@ pub async fn set_pinned(session: &Session, uri: &str, pinned: bool) -> Result<St
         .cloned()
         .unwrap_or(Value::Null);
     serde_json::to_string(&result).map_err(Error::internal)
+}
+
+/// Liked Songs and Your Episodes are pinned by their user-scoped collection uris, as the web player does.
+fn pinnable_uri(uri: &str, username: &str) -> String {
+    match uri {
+        "spotify:collection:tracks" => format!("spotify:user:{username}:collection"),
+        "spotify:collection:your-episodes" => format!("spotify:user:{username}:collection:your-episodes"),
+        "spotify:collection:local-files" => "spotify:local-files".to_owned(),
+        other => other.to_owned(),
+    }
 }
 
 /// The folder id from `spotify:user:<name>:folder:<id>` (libraryV3) or a bare id.
