@@ -1,13 +1,21 @@
 package app.musique.ui.viewmodel.detail
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Log
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.musique.core.PlaylistPageState
 import app.musique.core.SpClient
 import app.musique.core.UserProfile
 import app.musique.core.model.PlayableAudio
 import app.musique.core.model.Playlist
+import app.musique.core.model.PlaylistItem
+import app.musique.core.model.PlaylistItemAttributes
 import app.musique.core.model.Profile
 import app.musique.core.model.Track
 import app.musique.core.model.getCover
@@ -15,15 +23,22 @@ import app.musique.core.spirc.SpircController
 import app.musique.core.spirc.SpircWrapper
 import app.musique.data.dao.LikedDao
 import app.musique.data.metadata.Metadata
+import app.musique.data.repository.PlaylistEditor
 import app.musique.playback.PlaybackStateHolder
+import app.musique.ui.notifications.InAppNotificationController
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import jakarta.inject.Inject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,6 +49,31 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import java.io.ByteArrayOutputStream
+
+/** Spotify's playlist sort choices. Custom is the playlist's own order. */
+enum class PlaylistSort { Custom, Title, Artist, Album, RecentlyAdded }
+
+/** "Recommended songs" under your own playlist. */
+data class PlaylistRecommendations(
+    val loading: Boolean = false,
+    val trackUris: List<String> = emptyList(),
+    val failed: Boolean = false,
+)
+
+/** "Add to this playlist" song search. */
+data class SongSearch(
+    val query: String = "",
+    val loading: Boolean = false,
+    val trackUris: List<String> = emptyList(),
+)
+
+/** Pending cover change from the edit screen. */
+sealed interface CoverChange {
+    data object Keep : CoverChange
+    data object Remove : CoverChange
+    data class Replace(val image: Uri) : CoverChange
+}
 
 @HiltViewModel
 class PlaylistDetailViewModel @Inject constructor(
@@ -44,11 +84,13 @@ class PlaylistDetailViewModel @Inject constructor(
     val userProfile: UserProfile,
     val likedDao: LikedDao,
     val spClient: SpClient,
+    private val editor: PlaylistEditor,
+    @ApplicationContext private val context: Context,
     private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
 
-    private val PLAYLIST_STATE_KEY = "playlist_state"
     private val PLAYLIST_URI_KEY = "playlist_uri"
+    private val SORT_KEY = "playlist_sort"
 
     val json = Json { ignoreUnknownKeys = true }
 
@@ -73,32 +115,32 @@ class PlaylistDetailViewModel @Inject constructor(
     private val _isSaved = MutableStateFlow(false)
     val isSaved: StateFlow<Boolean> = _isSaved
 
-    fun toggleSave() {
-        viewModelScope.launch {
-            val playlistUri = when (val state = _uiState.value) {
-                is PlaylistUiState.Success -> state.playlist?.uri
-                else -> null
-            } ?: return@launch
+    private val _pageState = MutableStateFlow<PlaylistPageState?>(null)
+    /** Ownership, permissions and visibility; null until Spotify answers. */
+    val pageState: StateFlow<PlaylistPageState?> = _pageState
 
-            val wasSaved = _isSaved.value
-            val success = withContext(Dispatchers.IO) {
-                if (wasSaved) spClient.deleteItems(arrayOf(playlistUri)) else spClient.saveItems(arrayOf(playlistUri))
-            }
-            if (!success) return@launch
-            if (wasSaved) {
-                metadata.removeLikedPlaylist(playlistUri)
-            } else {
-                metadata.addLikedPlaylist(playlistUri)
-            }
-            _isSaved.value = !wasSaved
-        }
-    }
+    private val _followers = MutableStateFlow<Long?>(null)
+    val followers: StateFlow<Long?> = _followers
 
-    private fun checkIsSaved(playlistUri: String) {
-        viewModelScope.launch {
-            _isSaved.value = metadata.isLikedPlaylist(playlistUri)
-        }
-    }
+    private val _username = MutableStateFlow("")
+    val username: StateFlow<String> = _username
+
+    private val _sort = MutableStateFlow(
+        savedStateHandle.get<String>(SORT_KEY)?.let { runCatching { PlaylistSort.valueOf(it) }.getOrNull() }
+            ?: PlaylistSort.Custom
+    )
+    val sort: StateFlow<PlaylistSort> = _sort
+
+    private val _recommendations = MutableStateFlow(PlaylistRecommendations())
+    val recommendations: StateFlow<PlaylistRecommendations> = _recommendations
+    private val shownRecommendationIds = linkedSetOf<String>()
+
+    /** Navigation back after the playlist was deleted. */
+    private val _closed = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val closed: SharedFlow<Unit> = _closed
+
+    /** Edits not yet confirmed by Spotify; a background reload must not overwrite them. */
+    private var pendingEdits = 0
 
     private val _authors = MutableStateFlow<Map<String, Profile>>(emptyMap())
     val authors: StateFlow<Map<String, Profile>> = _authors
@@ -124,10 +166,14 @@ class PlaylistDetailViewModel @Inject constructor(
                 initialValue = emptySet()
             )
 
+    private val currentPlaylist: Playlist?
+        get() = (_uiState.value as? PlaylistUiState.Success)?.playlist
+
     init {
         savedStateHandle.get<String>(PLAYLIST_URI_KEY)?.let { uri ->
             loadPlaylist(uri, false)
         }
+        viewModelScope.launch { _username.value = runCatching { editor.username() }.getOrDefault("") }
     }
 
     fun loadPlaylist(playlistUri: String, cleanFetch: Boolean) {
@@ -136,19 +182,56 @@ class PlaylistDetailViewModel @Inject constructor(
         viewModelScope.launch {
             savedStateHandle[PLAYLIST_URI_KEY] = uri
             isRefreshing.value = true
-            _uiState.value = PlaylistUiState.Loading
+            if (currentPlaylist?.uri != uri) _uiState.value = PlaylistUiState.Loading
 
             runCatching {
                 metadata.getPlaylistMetadata(uri, !cleanFetch)
+                    ?: throw IllegalStateException("Couldn't load this playlist")
             }.onSuccess { playlist ->
                 isRefreshing.value = false
-                _uiState.value = PlaylistUiState.Success(playlist)
-                _isSaved.value = false
+                if (pendingEdits == 0) _uiState.value = PlaylistUiState.Success(playlist)
                 checkIsSaved(uri)
+                loadPageState(playlist.id)
             }.onFailure { e ->
                 isRefreshing.value = false
-                _uiState.value = PlaylistUiState.Error(e.message ?: "Unknown error")
+                if (currentPlaylist == null) {
+                    _uiState.value = PlaylistUiState.Error(e.message ?: "Unknown error")
+                }
             }
+        }
+    }
+
+    private fun loadPageState(id: String) {
+        viewModelScope.launch {
+            runCatching { editor.pageState(id) }
+                .onSuccess { state ->
+                    _pageState.value = state
+                    _isSaved.value = state.inLibrary
+                    if ((state.isOwner || state.canEditItems) &&
+                        _recommendations.value.trackUris.isEmpty() && !_recommendations.value.loading
+                    ) {
+                        loadRecommendations(refresh = false)
+                    }
+                }
+                .onFailure { Log.w(TAG, "playlist state unavailable", it) }
+        }
+        viewModelScope.launch {
+            _followers.value = runCatching { editor.followers(id) }.getOrNull()
+        }
+    }
+
+    /** Re-reads Spotify's copy without the loading skeleton, once local edits have settled. */
+    private fun reloadQuietly() {
+        val uri = currentPlaylist?.uri ?: return
+        viewModelScope.launch {
+            val fresh = runCatching { metadata.getPlaylistMetadata(uri, true) }.getOrNull() ?: return@launch
+            if (pendingEdits == 0) _uiState.value = PlaylistUiState.Success(fresh)
+        }
+    }
+
+    private fun checkIsSaved(playlistUri: String) {
+        viewModelScope.launch {
+            _isSaved.value = metadata.isLikedPlaylist(playlistUri)
         }
     }
 
@@ -163,17 +246,377 @@ class PlaylistDetailViewModel @Inject constructor(
     }
 
     fun refresh() {
-        val currentPlaylistUri = when (val state = _uiState.value) {
-            is PlaylistUiState.Success -> state.playlist?.uri
-            else -> null
-        }
+        val uri = currentPlaylist?.uri ?: savedStateHandle.get<String>(PLAYLIST_URI_KEY)
+        if (uri != null) loadPlaylist(uri, true)
+        else _uiState.value = PlaylistUiState.Error("No playlist loaded to refresh")
+    }
 
-        currentPlaylistUri?.let { uri ->
-            loadPlaylist(uri, true)
-        } ?: run {
-            _uiState.value = PlaylistUiState.Error("No playlist loaded to refresh")
+    // ---- library -------------------------------------------------------------------------
+
+    /** Save / remove someone else's playlist from Your Library. */
+    fun toggleSave() {
+        val playlist = currentPlaylist ?: return
+        val wasSaved = _isSaved.value
+        _isSaved.value = !wasSaved
+        _pageState.update { it?.copy(inLibrary = !wasSaved) }
+        viewModelScope.launch {
+            runCatching { editor.setInLibrary(playlist.id, !wasSaved) }
+                .onSuccess {
+                    toast(if (wasSaved) "Removed from Your Library" else "Added to Your Library")
+                }
+                .onFailure {
+                    _isSaved.value = wasSaved
+                    _pageState.update { state -> state?.copy(inLibrary = wasSaved) }
+                    toast(it.message ?: "Couldn't update Your Library")
+                }
         }
     }
+
+    /** Deleting your own playlist: it leaves your library and profile, as in Spotify. */
+    fun deletePlaylist() {
+        val playlist = currentPlaylist ?: return
+        viewModelScope.launch {
+            runCatching { editor.setInLibrary(playlist.id, false) }
+                .onSuccess {
+                    _isSaved.value = false
+                    toast("Playlist deleted")
+                    _closed.tryEmit(Unit)
+                }
+                .onFailure { toast(it.message ?: "Couldn't delete the playlist") }
+        }
+    }
+
+    // ---- edits ---------------------------------------------------------------------------
+
+    /**
+     * Keeps the rows at [keep] (indices into the current contents) in that order. Shown at once,
+     * rolled back with a message if Spotify refuses.
+     */
+    fun applyEdit(keep: List<Int>) {
+        val before = currentPlaylist ?: return
+        if (keep == before.contents.indices.toList()) return
+        val after = before.copy(contents = keep.map { before.contents[it] }, length = keep.size)
+        _uiState.value = PlaylistUiState.Success(after)
+        pendingEdits++
+        viewModelScope.launch {
+            val result = runCatching { editor.applyEdit(before, keep) }
+            pendingEdits--
+            result.onSuccess { reloadQuietly() }
+                .onFailure {
+                    Log.w(TAG, "playlist edit failed", it)
+                    if (pendingEdits == 0) _uiState.value = PlaylistUiState.Success(before)
+                    toast(it.message ?: "Couldn't change the playlist")
+                    reloadQuietly()
+                }
+        }
+    }
+
+    /** "Remove from this playlist" for one row (its index in the playlist's own order). */
+    fun removeRow(index: Int) {
+        val playlist = currentPlaylist ?: return
+        if (index !in playlist.contents.indices) return
+        applyEdit(playlist.contents.indices.filter { it != index })
+        toast("Removed from ${playlist.attributes.name}")
+    }
+
+    fun addTracks(uris: List<String>) {
+        val before = currentPlaylist ?: return
+        val fresh = uris.distinct()
+        if (fresh.isEmpty()) return
+        val account = _username.value
+        val now = System.currentTimeMillis()
+        val added = fresh.map { uri ->
+            PlaylistItem(
+                id = uri.substringAfterLast(":"),
+                uri = uri,
+                attributes = PlaylistItemAttributes(addedBy = account, timestamp = now, seenAt = 0L, isPublic = false),
+            )
+        }
+        _uiState.value = PlaylistUiState.Success(
+            before.copy(contents = before.contents + added, length = before.length + added.size)
+        )
+        _recommendations.update { it.copy(trackUris = it.trackUris - fresh.toSet()) }
+        pendingEdits++
+        viewModelScope.launch {
+            val result = runCatching { editor.addTracks(before.id, fresh) }
+            pendingEdits--
+            result.onSuccess {
+                toast(if (fresh.size == 1) "Added to ${before.attributes.name}" else "Added ${fresh.size} songs")
+                reloadQuietly()
+            }.onFailure {
+                if (pendingEdits == 0) _uiState.value = PlaylistUiState.Success(before)
+                toast(it.message ?: "Couldn't add to the playlist")
+            }
+        }
+    }
+
+    /** Name, description and cover from the edit screen, plus the reordered / removed rows. */
+    fun saveEdits(name: String, description: String, keep: List<Int>, cover: CoverChange) {
+        val playlist = currentPlaylist ?: return
+        val trimmedName = name.trim().ifBlank { playlist.attributes.name }
+        val trimmedDescription = description.trim()
+        val detailsChanged = trimmedName != playlist.attributes.name ||
+            trimmedDescription != playlist.attributes.description
+        applyEdit(keep)
+        if (detailsChanged) {
+            updateDetails(
+                name = trimmedName,
+                description = trimmedDescription,
+                isPublic = _pageState.value?.isPublic ?: false,
+                collaborative = playlist.attributes.isCollaborative,
+            )
+        }
+        when (cover) {
+            CoverChange.Keep -> Unit
+            CoverChange.Remove -> removeCover()
+            is CoverChange.Replace -> setCover(cover.image)
+        }
+    }
+
+    private fun updateDetails(name: String, description: String, isPublic: Boolean, collaborative: Boolean) {
+        val before = currentPlaylist ?: return
+        val beforeState = _pageState.value
+        val after = before.copy(
+            attributes = before.attributes.copy(
+                name = name,
+                description = description,
+                isCollaborative = collaborative,
+            )
+        )
+        _uiState.value = PlaylistUiState.Success(after)
+        _pageState.update { it?.copy(isPublic = isPublic) }
+        pendingEdits++
+        viewModelScope.launch {
+            val result = runCatching {
+                editor.updateDetails(before.id, name, description, isPublic, collaborative)
+            }
+            pendingEdits--
+            result.onFailure {
+                val current = currentPlaylist
+                if (current != null) {
+                    _uiState.value = PlaylistUiState.Success(current.copy(attributes = before.attributes))
+                }
+                _pageState.value = beforeState
+                toast(it.message ?: "Couldn't save the playlist")
+            }
+        }
+    }
+
+    fun setPublic(isPublic: Boolean) {
+        val playlist = currentPlaylist ?: return
+        updateDetails(
+            name = playlist.attributes.name,
+            description = playlist.attributes.description,
+            isPublic = isPublic,
+            collaborative = playlist.attributes.isCollaborative && !isPublic,
+        )
+        toast(if (isPublic) "Playlist is now public" else "Playlist is now private")
+    }
+
+    /** Collaborative playlists are always private on Spotify. */
+    fun setCollaborative(collaborative: Boolean) {
+        val playlist = currentPlaylist ?: return
+        updateDetails(
+            name = playlist.attributes.name,
+            description = playlist.attributes.description,
+            isPublic = if (collaborative) false else (_pageState.value?.isPublic ?: false),
+            collaborative = collaborative,
+        )
+        toast(if (collaborative) "Playlist is now collaborative" else "Playlist is no longer collaborative")
+    }
+
+    suspend fun inviteLink(): String? {
+        val playlist = currentPlaylist ?: return null
+        return runCatching { editor.inviteLink(playlist.id) }
+            .onFailure { toast(it.message ?: "Couldn't create an invite link") }
+            .getOrNull()
+    }
+
+    private val _coverBusy = MutableStateFlow(false)
+    val coverBusy: StateFlow<Boolean> = _coverBusy
+
+    private fun setCover(image: Uri) {
+        val playlist = currentPlaylist ?: return
+        viewModelScope.launch {
+            _coverBusy.value = true
+            val result = runCatching {
+                val jpeg = withContext(Dispatchers.IO) { squareJpeg(image) }
+                editor.setPicture(playlist.id, jpeg)
+            }
+            _coverBusy.value = false
+            result.onSuccess { pictureId ->
+                currentPlaylist?.let {
+                    _uiState.value = PlaylistUiState.Success(
+                        it.copy(attributes = it.attributes.copy(pictureId = pictureId))
+                    )
+                }
+            }.onFailure {
+                Log.w(TAG, "cover upload failed", it)
+                toast(it.message ?: "Couldn't change the cover")
+            }
+        }
+    }
+
+    private fun removeCover() {
+        val playlist = currentPlaylist ?: return
+        viewModelScope.launch {
+            _coverBusy.value = true
+            val result = runCatching { editor.removePicture(playlist.id) }
+            _coverBusy.value = false
+            result.onSuccess {
+                currentPlaylist?.let {
+                    _uiState.value = PlaylistUiState.Success(
+                        it.copy(attributes = it.attributes.copy(pictureId = ""))
+                    )
+                }
+            }.onFailure { toast(it.message ?: "Couldn't remove the cover") }
+        }
+    }
+
+    /** Center-cropped square JPEG, at most 640 px, the way Spotify's apps upload covers. */
+    private fun squareJpeg(image: Uri): ByteArray {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(image)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        val shortest = minOf(bounds.outWidth, bounds.outHeight)
+        if (shortest <= 0) throw IllegalStateException("That image can't be read")
+        var sample = 1
+        while (shortest / (sample * 2) >= COVER_SIZE) sample *= 2
+        val decoded = context.contentResolver.openInputStream(image)?.use {
+            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+        } ?: throw IllegalStateException("That image can't be read")
+        val side = minOf(decoded.width, decoded.height)
+        val cropped = Bitmap.createBitmap(decoded, (decoded.width - side) / 2, (decoded.height - side) / 2, side, side)
+        val scaled = if (side > COVER_SIZE) Bitmap.createScaledBitmap(cropped, COVER_SIZE, COVER_SIZE, true) else cropped
+        var quality = 90
+        while (true) {
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+            if (out.size() <= MAX_COVER_BYTES || quality <= 40) return out.toByteArray()
+            quality -= 15
+        }
+    }
+
+    // ---- recommendations ---------------------------------------------------------------
+
+    fun loadRecommendations(refresh: Boolean) {
+        val playlist = currentPlaylist ?: return
+        if (_recommendations.value.loading) return
+        _recommendations.update { it.copy(loading = true, failed = false) }
+        viewModelScope.launch {
+            if (!refresh) shownRecommendationIds.clear()
+            val skip = shownRecommendationIds + playlist.contents.map { it.id }
+            runCatching { editor.recommendations(playlist.id, skip, RECOMMENDATION_COUNT) }
+                .onSuccess { uris ->
+                    val inPlaylist = playlist.contents.map { it.uri }.toSet()
+                    val fresh = uris.filterNot { it in inPlaylist }.take(RECOMMENDATION_PAGE)
+                    shownRecommendationIds += fresh.map { it.substringAfterLast(":") }
+                    _recommendations.value = PlaylistRecommendations(trackUris = fresh)
+                    preload(fresh)
+                }
+                .onFailure {
+                    Log.w(TAG, "playlist recommendations unavailable", it)
+                    _recommendations.value = PlaylistRecommendations(failed = true)
+                }
+        }
+    }
+
+    // ---- adding songs ----------------------------------------------------------------------
+
+    private val _songSearch = MutableStateFlow(SongSearch())
+    val songSearch: StateFlow<SongSearch> = _songSearch
+    private var searchJob: Job? = null
+
+    fun searchSongs(query: String) {
+        searchJob?.cancel()
+        if (query.isBlank()) {
+            _songSearch.value = SongSearch()
+            return
+        }
+        _songSearch.update { it.copy(query = query, loading = true) }
+        searchJob = viewModelScope.launch {
+            delay(300)
+            val uris = runCatching {
+                withContext(Dispatchers.IO) { spClient.search(query, "track", 0, 30).toList() }
+            }.getOrDefault(emptyList()).filter { it.startsWith("spotify:track:") }
+            preload(uris)
+            _songSearch.value = SongSearch(query = query, loading = false, trackUris = uris)
+        }
+    }
+
+    // ---- sorting, search, queue ----------------------------------------------------------
+
+    fun setSort(sort: PlaylistSort) {
+        _sort.value = sort
+        savedStateHandle[SORT_KEY] = sort.name
+        if (sort != PlaylistSort.Custom) loadAllTracks()
+    }
+
+    /** Title / artist / album sorting and search need every row's metadata, not just visible ones. */
+    fun loadAllTracks() {
+        val playlist = currentPlaylist ?: return
+        preload(playlist.contents.map { it.uri })
+    }
+
+    /** Every song of the playlist in its own order, fetching what isn't loaded yet. */
+    suspend fun allTracks(): List<Track> {
+        val playlist = currentPlaylist ?: return emptyList()
+        val missing = playlist.contents.map { it.uri }.distinct()
+            .filter { getTrackState(it) == null && it.startsWith("spotify:track:") }
+        missing.chunked(100).forEach { chunk ->
+            val fetched = runCatching {
+                withContext(Dispatchers.IO) { metadata.getTrackMetadata(chunk) }
+            }.getOrDefault(emptyList())
+            fetched.forEach { _trackMetadataMap[it.uri] = it }
+            _trackMetadata.update { current -> current + fetched.associateBy { it.uri } }
+        }
+        return playlist.contents.mapNotNull { getTrackState(it.uri) }
+    }
+
+    private fun preload(uris: List<String>) {
+        val missing = uris.distinct().filter { getTrackState(it) == null && it.startsWith("spotify:track:") }
+        if (missing.isEmpty()) return
+        viewModelScope.launch {
+            missing.chunked(100).forEach { chunk ->
+                val fetched = runCatching {
+                    withContext(Dispatchers.IO) { metadata.getTrackMetadata(chunk) }
+                }.getOrDefault(emptyList())
+                if (fetched.isNotEmpty()) {
+                    fetched.forEach { _trackMetadataMap[it.uri] = it }
+                    _trackMetadata.update { current -> current + fetched.associateBy { it.uri } }
+                }
+            }
+        }
+    }
+
+    /** Rows in display order for [sort], each keeping its index in the playlist's own order. */
+    fun sortedRows(rows: List<PlaylistRow>, sort: PlaylistSort, tracks: Map<String, Track>): List<PlaylistRow> =
+        when (sort) {
+            PlaylistSort.Custom -> rows
+            PlaylistSort.Title -> rows.sortedBy { tracks[it.trackUri]?.name?.lowercase() ?: "￿" }
+            PlaylistSort.Artist -> rows.sortedWith(
+                compareBy<PlaylistRow> { tracks[it.trackUri]?.artists?.firstOrNull()?.name?.lowercase() ?: "￿" }
+                    .thenBy { tracks[it.trackUri]?.album?.name?.lowercase() ?: "" }
+            )
+            PlaylistSort.Album -> rows.sortedWith(
+                compareBy<PlaylistRow> { tracks[it.trackUri]?.album?.name?.lowercase() ?: "￿" }
+                    .thenBy { it.index }
+            )
+            PlaylistSort.RecentlyAdded -> rows.sortedByDescending { it.addedAt }
+        }
+
+    fun addToQueue(uris: List<String>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            uris.forEach { spirc.addToQueue(it) }
+        }
+        toast(if (uris.size == 1) "Added to queue" else "Added ${uris.size} songs to queue")
+    }
+
+    private fun toast(message: String) {
+        InAppNotificationController.show(message, durationMillis = 2200L)
+    }
+
+    // ---- rows and metadata ---------------------------------------------------------------
 
     fun trackFlow(uri: String): Flow<Track?> =
         trackMetadata
@@ -197,22 +640,30 @@ class PlaylistDetailViewModel @Inject constructor(
         return fetched
     }
 
-    fun buildPlaylistRows(playlist: Playlist): List<PlaylistRow> =
-        playlist.contents.mapIndexed { index, item ->
+    /** Keys stay stable across removals and moves: the URI plus which occurrence of it this is. */
+    fun buildPlaylistRows(playlist: Playlist): List<PlaylistRow> {
+        val seen = HashMap<String, Int>()
+        return playlist.contents.mapIndexed { index, item ->
+            val occurrence = (seen[item.uri] ?: 0) + 1
+            seen[item.uri] = occurrence
             PlaylistRow(
-                key = "${playlist.uri}:$index:${item.uri}",
+                key = "${item.uri}#$occurrence",
                 trackUri = item.uri,
-                addedBy = item.attributes.addedBy
+                addedBy = item.attributes.addedBy,
+                index = index,
+                addedAt = item.attributes.timestamp,
             )
         }
+    }
 
     suspend fun getArtworkUrl(playlist: Playlist): String {
         return playlist.getCover(metadata) ?: "unknown cover"
     }
 
+    /** The owner first, then everyone who added songs. */
     suspend fun getAuthors(playlist: Playlist): List<Profile> = coroutineScope {
-        val ids = playlist.contents
-            .map { it.attributes.addedBy }
+        val ids = (listOf(playlist.ownerUsername) + playlist.contents.map { it.attributes.addedBy })
+            .filter { it.isNotBlank() }
             .distinct()
 
         ids.map { id ->
@@ -222,14 +673,14 @@ class PlaylistDetailViewModel @Inject constructor(
                 val jsonRaw = try {
                     userProfile.getUserProfile(id)
                 } catch (e: Exception) {
-                    e.printStackTrace()
+                    Log.w(TAG, "profile $id unavailable", e)
                     null
                 } ?: return@async null
 
                 val profile = try {
                     json.decodeFromString<Profile>(jsonRaw)
                 } catch (e: Exception) {
-                    e.printStackTrace()
+                    Log.w(TAG, "profile $id unreadable", e)
                     return@async null
                 }
 
@@ -244,12 +695,23 @@ class PlaylistDetailViewModel @Inject constructor(
     fun setAudio(audio: PlayableAudio) {
         playbackStateHolder.setAudio(audio)
     }
+
+    private companion object {
+        const val TAG = "PlaylistDetail"
+        const val COVER_SIZE = 640
+        const val MAX_COVER_BYTES = 256 * 1024
+        const val RECOMMENDATION_COUNT = 30
+        const val RECOMMENDATION_PAGE = 10
+    }
 }
 
 data class PlaylistRow(
     val key: String,
     val trackUri: String,
     val addedBy: String,
+    /** Position in the playlist's own (custom) order. */
+    val index: Int = 0,
+    val addedAt: Long = 0L,
 )
 
 sealed interface PlaylistUiState {
