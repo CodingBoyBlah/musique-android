@@ -100,6 +100,7 @@ fun FilterSortBottomSheet(
                 SortBy.POSITION to stringResource(R.string.sort_added_default),
                 SortBy.ARTIST_NAME to stringResource(R.string.sort_artist_name),
                 SortBy.TRACK_NAME to stringResource(R.string.sort_track_name),
+                SortBy.ALBUM_NAME to stringResource(R.string.sort_album_name),
                 SortBy.DURATION to stringResource(R.string.sort_duration)
             )
             SheetActionGroup {

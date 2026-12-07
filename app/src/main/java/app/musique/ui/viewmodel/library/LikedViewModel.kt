@@ -39,7 +39,8 @@ enum class SortBy {
     POSITION,       // Default - added index
     ARTIST_NAME,
     TRACK_NAME,
-    DURATION
+    DURATION,
+    ALBUM_NAME,
 }
 
 enum class ExplicitFilter {
@@ -280,6 +281,7 @@ class LikedViewModel @Inject constructor(
 
             SortBy.TRACK_NAME -> result.sortedBy { it.name.lowercase() }
             SortBy.DURATION -> result.sortedBy { it.duration }
+            SortBy.ALBUM_NAME -> result.sortedBy { it.album?.name?.lowercase() ?: "" }
         }
 
         if (!ascending) {
