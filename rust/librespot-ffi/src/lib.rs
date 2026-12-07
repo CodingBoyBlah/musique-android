@@ -35,6 +35,8 @@ mod catalog;
 mod library_v3;
 mod podcast_api;
 mod social_api;
+mod downloads;
+mod offline_player;
 
 use std::path::PathBuf;
 

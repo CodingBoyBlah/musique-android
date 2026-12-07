@@ -83,6 +83,9 @@ pub async fn initialize_session() -> Result<(), librespot_core::Error> {
         }
     };
     trace!("cache initialized");
+    // Offline downloads (downloads.rs): the cache also serves the signed-in account's downloads
+    // from filesDir/downloads/<account>, pinned outside the stream cache above.
+    crate::downloads::register_cache(&cache, &os_files_dir);
 
     let handle = rt.handle().clone();
     let mut session_config = SessionConfig {

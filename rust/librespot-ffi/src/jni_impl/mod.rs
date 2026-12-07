@@ -14,3 +14,4 @@ pub mod playback;
 pub mod session;
 mod spclient;
 pub mod spirc;
+pub mod downloads;
