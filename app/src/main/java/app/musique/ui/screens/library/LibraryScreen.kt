@@ -35,7 +35,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.ViewList
+import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -113,6 +113,7 @@ fun SharedTransitionScope.LibraryScreen(
     var deleteFolderEntry by remember { mutableStateOf<LibraryEntry?>(null) }
     var deletePlaylistEntry by remember { mutableStateOf<LibraryEntry?>(null) }
 
+    val goBack: () -> Unit = { backStack.removeLastOrNull() }
     val pinLimit: (Int) -> String = { context.getString(R.string.ylib_pin_limit, it) }
 
     val open: (LibraryEntry) -> Unit = { entry ->
@@ -193,9 +194,11 @@ fun SharedTransitionScope.LibraryScreen(
 
                 if (folderUri == null && (state.availableFilters.isNotEmpty() || state.selectedFilters.isNotEmpty())) {
                     item(key = "chips", span = full) {
+                        val context = LocalContext.current
                         FilterChips(
-                            available = state.availableFilters.map { it.id to it.name },
-                            selected = state.selectedFilters,
+                            available = state.availableFilters.map { it.id to it.name } +
+                                state.localFilters.map { it.id to context.getString(it.label) },
+                            selected = state.selectedFilters + listOfNotNull(state.selectedLocalFilter),
                             onToggle = viewModel::toggleFilter,
                             onClear = viewModel::clearFilters,
                             gridMode = state.grid,
@@ -213,13 +216,15 @@ fun SharedTransitionScope.LibraryScreen(
                     )
                 }
 
-                if (state.isLoading && state.items.isEmpty()) {
+                val visible = state.visibleItems
+                val waitingForLocal = state.localPass != null && visible.isEmpty() && state.hasMore
+                if ((state.isLoading && state.items.isEmpty()) || waitingForLocal) {
                     item(key = "loading", span = full) {
                         Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(color = MaterialTheme.colorScheme.primary, strokeWidth = 2.dp)
                         }
                     }
-                } else if (state.items.isEmpty()) {
+                } else if (visible.isEmpty()) {
                     item(key = "empty", span = full) {
                         when {
                             state.query.isNotBlank() -> LibraryEmptyState(
@@ -238,7 +243,7 @@ fun SharedTransitionScope.LibraryScreen(
                     }
                 }
 
-                items(state.items, key = { it.uri }, contentType = { if (state.grid) "tile" else "row" }) { entry ->
+                items(visible, key = { it.uri }, contentType = { if (state.grid) "tile" else "row" }) { entry ->
                     if (state.grid) {
                         LibraryGridTile(entry, onClick = { open(entry) }, onLongClick = { menuEntry = entry })
                     } else {
@@ -259,7 +264,7 @@ fun SharedTransitionScope.LibraryScreen(
         LargeTitleTopBar(
             title = folderName ?: state.folderName ?: stringResource(R.string.ylib_title),
             collapseFraction = collapseFraction,
-            onBack = if (folderUri != null) ({ backStack.removeLastOrNull(); Unit }) else null,
+            onBack = goBack.takeIf { folderUri != null },
             trailingContent = {
                 TopBarIconButton(
                     icon = Icons.Rounded.Search,
@@ -473,7 +478,7 @@ private fun SortRow(
         }
         Spacer(Modifier.weight(1f))
         Icon(
-            imageVector = if (grid) Icons.Rounded.ViewList else Icons.Rounded.GridView,
+            imageVector = if (grid) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
             contentDescription = stringResource(if (grid) R.string.ylib_view_list else R.string.ylib_view_grid),
             tint = MusiqueColors.textPrimary,
             modifier = Modifier

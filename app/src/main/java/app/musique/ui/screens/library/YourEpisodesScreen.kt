@@ -12,7 +12,13 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PauseCircle
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -67,7 +73,7 @@ fun androidx.compose.animation.SharedTransitionScope.YourEpisodesScreen(viewMode
     Box(Modifier.fillMaxSize().background(MusiqueColors.canvas)) {
         PullToRefreshBox(
             isRefreshing = isRefreshing,
-            onRefresh = { viewModel.loadEpisodeUris(force = true) },
+            onRefresh = { viewModel.refreshEpisodes() },
             modifier = Modifier.fillMaxSize(),
         ) {
             LazyColumn(
@@ -129,6 +135,17 @@ fun androidx.compose.animation.SharedTransitionScope.YourEpisodesScreen(viewMode
                         onArtworkClick = { backStack.add(Route.EpisodeScreen(episode.uri)) },
                         onShowNameClick = openShow,
                         isLiked = true,
+                        trailingContent = {
+                            val playingThis = currentAudio?.uri == episode.uri && isPlaying
+                            IconButton(onClick = { viewModel.playOrPauseEpisode(episode) }) {
+                                Icon(
+                                    if (playingThis) Icons.Rounded.PauseCircle else Icons.Rounded.PlayCircle,
+                                    contentDescription = stringResource(if (playingThis) R.string.episode_pause else R.string.detail_play),
+                                    tint = MusiqueColors.textPrimary,
+                                    modifier = Modifier.size(32.dp),
+                                )
+                            }
+                        },
                         modifier = Modifier.animateItem(),
                     )
                 }

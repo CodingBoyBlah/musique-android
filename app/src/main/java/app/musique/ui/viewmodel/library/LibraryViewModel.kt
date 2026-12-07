@@ -11,6 +11,7 @@ import app.musique.core.library.LibraryEntry
 import app.musique.core.library.LibraryKind
 import app.musique.core.library.LibraryPage
 import app.musique.core.library.LibraryPrefs
+import app.musique.core.library.LocalLibraryFilter
 import app.musique.core.library.PinResult
 import app.musique.core.model.Episode
 import app.musique.core.model.PlayableAudio
@@ -42,6 +43,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -67,9 +69,20 @@ data class LibraryUiState(
     val isLoading: Boolean = true,
     val isLoadingMore: Boolean = false,
     val error: String? = null,
+    /** Musique's own on-device chips (e.g. Downloaded), shown after Spotify's. */
+    val localFilters: List<LocalChip> = emptyList(),
+    val selectedLocalFilter: String? = null,
+    /** Uris the selected local filter lets through, or null when none is selected. */
+    val localPass: Set<String>? = null,
 ) {
     val hasMore: Boolean get() = items.size < total
+
+    /** What the list shows: Spotify's page, narrowed by the selected local filter. */
+    val visibleItems: List<LibraryEntry>
+        get() = localPass?.let { pass -> items.filter { it.uri in pass } } ?: items
 }
+
+data class LocalChip(val id: String, @param:androidx.annotation.StringRes val label: Int)
 
 /** A folder you can move a playlist or folder into, with its nesting depth for the picker. */
 data class FolderChoice(val uri: String, val name: String, val depth: Int)
@@ -85,9 +98,14 @@ class LibraryViewModel @Inject constructor(
     private val playbackStateHolder: PlaybackStateHolder,
     private val likedRepository: LikedRepository,
     private val playlistEditor: PlaylistEditor,
+    private val localFilters: Set<@JvmSuppressWildcards LocalLibraryFilter>,
 ) : ViewModel() {
 
-    private val _state = MutableStateFlow(LibraryUiState())
+    private var localJob: Job? = null
+
+    private val _state = MutableStateFlow(
+        LibraryUiState(localFilters = localFilters.sortedBy { it.id }.map { LocalChip(it.id, it.label) })
+    )
     val state: StateFlow<LibraryUiState> = _state.asStateFlow()
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -217,13 +235,30 @@ class LibraryViewModel @Inject constructor(
 
     /** Tapping a chip selects it (adding a sub-filter under the current one); tapping it again clears it. */
     fun toggleFilter(id: String) {
+        localFilters.firstOrNull { it.id == id }?.let { toggleLocalFilter(it); return }
         val current = _state.value.selectedFilters
         val next = if (id in current) current.takeWhile { it != id } else current + id
         _state.update { it.copy(selectedFilters = next, items = emptyList(), total = 0) }
         reload(showSpinner = true)
     }
 
+    private fun toggleLocalFilter(filter: LocalLibraryFilter) {
+        localJob?.cancel()
+        if (_state.value.selectedLocalFilter == filter.id) {
+            _state.update { it.copy(selectedLocalFilter = null, localPass = null) }
+            return
+        }
+        _state.update { it.copy(selectedLocalFilter = filter.id, localPass = emptySet()) }
+        localJob = viewModelScope.launch {
+            filter.passingUris().collect { pass -> _state.update { it.copy(localPass = pass) } }
+        }
+    }
+
     fun clearFilters() {
+        if (_state.value.selectedLocalFilter != null) {
+            localJob?.cancel()
+            _state.update { it.copy(selectedLocalFilter = null, localPass = null) }
+        }
         if (_state.value.selectedFilters.isEmpty()) return
         _state.update { it.copy(selectedFilters = emptyList(), items = emptyList(), total = 0) }
         reload(showSpinner = true)
@@ -421,6 +456,21 @@ class LibraryViewModel @Inject constructor(
     val isPlaying: StateFlow<Boolean> = playbackStateHolder.state
         .map { it.isPlaying }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    fun refreshEpisodes() {
+        isRefreshing.value = true
+        _isLoadingEpisodes.value = true
+        viewModelScope.launch {
+            loadEpisodeUris(force = true)
+            _isLoadingEpisodes.first { !it }
+            isRefreshing.value = false
+        }
+    }
+
+    /** Pauses or resumes the loaded episode, otherwise plays it from its resume point. */
+    fun playOrPauseEpisode(episode: Episode) {
+        if (currentAudio.value?.uri == episode.uri) spirc.playerPlayPause() else playEpisode(episode)
+    }
 
     fun playEpisode(episode: Episode) {
         val showUri = episode.showUri.ifBlank { _episodeShowUris.value[episode.uri].orEmpty() }.ifBlank { null }
