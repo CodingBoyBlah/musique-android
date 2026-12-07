@@ -936,3 +936,106 @@ mod tests {
         assert!(!head.is_fresh());
     }
 }
+
+/// PATCHED (Musique): downloads the whole (still encrypted) file `file_id` for
+/// offline listening, appending to `out` from its current length so that an
+/// interrupted download resumes where it stopped.
+///
+/// The file is fetched in 1 MiB ranges. Each range is retried a few times and
+/// a CDN mirror that keeps failing hands over to the next one, like streaming
+/// does. `progress(done, total)` runs after every range, and `cancelled` is
+/// checked between ranges. Returns the file's size once `out` holds all of it.
+pub async fn download_whole_file(
+    session: &Session,
+    file_id: FileId,
+    out: &mut fs::File,
+    cancelled: &AtomicBool,
+    mut progress: impl FnMut(usize, usize) + Send,
+) -> Result<usize, Error> {
+    const CHUNK: usize = 1024 * 1024;
+    const ATTEMPTS_PER_URL: usize = 3;
+
+    let cdn_url = CdnUrl::new(file_id).resolve_audio(session).await?;
+    let urls = cdn_url.try_get_urls()?;
+    let mut offset = out.metadata()?.len() as usize;
+    let mut file_size: Option<usize> = None;
+    let mut last_error: Option<Error> = None;
+
+    'urls: for url in &urls {
+        let mut failures = 0;
+        loop {
+            if cancelled.load(Ordering::Relaxed) {
+                return Err(Error::cancelled("download cancelled"));
+            }
+            if let Some(size) = file_size {
+                if offset >= size {
+                    return Ok(size);
+                }
+            }
+            match download_range(session, url, offset, CHUNK).await {
+                Ok(None) => {
+                    // A resumed part that already reaches the end (or beyond):
+                    // start over rather than trust bytes of unknown length.
+                    out.set_len(0)?;
+                    offset = 0;
+                }
+                Ok(Some((size, data))) => {
+                    // A resumed part longer than the file is not this file.
+                    if offset > size {
+                        out.set_len(0)?;
+                        offset = 0;
+                        continue;
+                    }
+                    out.seek(SeekFrom::Start(offset as u64))?;
+                    out.write_all(&data)?;
+                    offset += data.len();
+                    file_size = Some(size);
+                    failures = 0;
+                    progress(offset.min(size), size);
+                }
+                Err(e) => {
+                    warn!("Downloading {file_id} from {url} at {offset} failed: {e:?}");
+                    last_error = Some(e);
+                    failures += 1;
+                    if failures >= ATTEMPTS_PER_URL {
+                        continue 'urls;
+                    }
+                    tokio::time::sleep(Duration::from_millis(500 * failures as u64)).await;
+                }
+            }
+        }
+    }
+
+    Err(last_error.unwrap_or_else(|| CdnUrlError::Unresolved.into()))
+}
+
+/// Fetches `length` bytes at `offset` and the size of the whole file, or
+/// `None` when `offset` is past the end of the file.
+async fn download_range(
+    session: &Session,
+    url: &str,
+    offset: usize,
+    length: usize,
+) -> Result<Option<(usize, Bytes)>, Error> {
+    let mut streamer = session.spclient().stream_from_cdn(url, offset, length)?;
+    let response = tokio::time::timeout(Duration::from_secs(20), streamer.next())
+        .await
+        .map_err(|_| Error::from(AudioFileError::WaitTimeout))?
+        .ok_or(AudioFileError::NoData)??;
+    let status = response.status();
+    if status == StatusCode::RANGE_NOT_SATISFIABLE && offset > 0 {
+        return Ok(None);
+    }
+    if status != StatusCode::PARTIAL_CONTENT {
+        return Err(AudioFileError::StatusCode(status).into());
+    }
+    let (_, file_size) = content_range(&response)?;
+    let data = tokio::time::timeout(Duration::from_secs(60), response.into_body().collect())
+        .await
+        .map_err(|_| Error::from(AudioFileError::WaitTimeout))?
+        .map(http_body_util::Collected::to_bytes)?;
+    if data.is_empty() && offset < file_size {
+        return Err(AudioFileError::NoData.into());
+    }
+    Ok(Some((file_size, data)))
+}

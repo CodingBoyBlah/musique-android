@@ -93,6 +93,9 @@ impl AudioKeyManager {
     /// wait, up to three times, before the refusal is returned. A key that
     /// arrives ends the wait.
     pub async fn request(&self, track: SpotifyId, file: FileId) -> Result<AudioKey, Error> {
+        if let Some(key) = self.downloaded_key(file) {
+            return Ok(key);
+        }
         let pacer = self.pacer();
         pacer.request(|| self.request_now(track, file)).await
     }
@@ -103,8 +106,21 @@ impl AudioKeyManager {
     /// after a refusal it fails at once with [`AudioKeyError::BackingOff`]
     /// instead of asking, and a refusal is returned without asking again.
     pub async fn try_request(&self, track: SpotifyId, file: FileId) -> Result<AudioKey, Error> {
+        if let Some(key) = self.downloaded_key(file) {
+            return Ok(key);
+        }
         let pacer = self.pacer();
         pacer.ask(false, || self.request_now(track, file)).await
+    }
+
+    /// PATCHED (Musique): the key saved next to a downloaded file, so a
+    /// download plays with no connection to the access point (offline).
+    /// Keys never change for a file, so the saved one is always good.
+    fn downloaded_key(&self, file: FileId) -> Option<AudioKey> {
+        self.session()
+            .cache()
+            .and_then(|cache| cache.audio_key(file))
+            .map(AudioKey)
     }
 
     /// Whether the session is waiting after a refused key before it asks

@@ -1286,13 +1286,24 @@ impl PlayerTrackLoader {
             ],
         };
 
+        // PATCHED (Musique): a file downloaded for offline listening wins over
+        // the streaming bitrate, which may differ from the download quality.
+        // Without this, a download made at another quality was never used and
+        // playback needed the network.
+        let downloaded = self.session.cache().and_then(|cache| {
+            formats.iter().find_map(|format| match audio_item.files.get(format) {
+                Some(&file_id) if cache.is_downloaded(file_id) => Some((*format, file_id)),
+                _ => None,
+            })
+        });
+
         let (format, file_id) =
-            match formats
+            match downloaded.or_else(|| formats
                 .iter()
                 .find_map(|format| match audio_item.files.get(format) {
                     Some(&file_id) => Some((*format, file_id)),
                     _ => None,
-                }) {
+                })) {
                 Some(t) => t,
                 None => {
                     warn!(
@@ -1321,8 +1332,11 @@ impl PlayerTrackLoader {
         let cached = self
             .session
             .cache()
-            .and_then(|cache| cache.file_path(file_id))
-            .is_some_and(|path| path.exists());
+            .is_some_and(|cache| {
+                // PATCHED (Musique): a downloaded file needs no head either.
+                cache.is_downloaded(file_id)
+                    || cache.file_path(file_id).is_some_and(|path| path.exists())
+            });
         let head = async {
             if cached {
                 None

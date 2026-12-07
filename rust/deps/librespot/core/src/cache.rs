@@ -267,6 +267,12 @@ pub struct Cache {
     volume_location: Option<PathBuf>,
     audio_location: Option<PathBuf>,
     size_limiter: Option<Arc<FsSizeLimiter>>,
+    /// PATCHED (Musique): files the user downloaded for offline listening.
+    /// Kept apart from `audio_location` (which may sit in a cache dir the OS
+    /// clears) and never counted by `size_limiter`, so nothing evicts them.
+    /// Set once the signed-in account is known (see `set_download_location`)
+    /// and shared by every clone, so the session's cache picks it up too.
+    download_location: Arc<std::sync::RwLock<Option<PathBuf>>>,
 }
 
 impl Cache {
@@ -309,6 +315,7 @@ impl Cache {
             volume_location,
             audio_location,
             size_limiter,
+            download_location: Arc::new(std::sync::RwLock::new(None)),
         };
 
         Ok(cache)
@@ -423,6 +430,12 @@ impl Cache {
     }
 
     pub fn file(&self, file: FileId) -> Option<File> {
+        // PATCHED (Musique): a downloaded copy wins over the stream cache.
+        if let Some(path) = self.download_path(file) {
+            if let Ok(found) = File::open(&path) {
+                return Some(found);
+            }
+        }
         let path = self.file_path(file)?;
         match File::open(&path) {
             Ok(file) => {
@@ -461,6 +474,14 @@ impl Cache {
     }
 
     pub fn remove_file(&self, file: FileId) -> Result<(), Error> {
+        // PATCHED (Musique): `file` may have served a downloaded copy; when the
+        // player finds it unreadable, it has to go too or it is served again.
+        if let Some(path) = self.download_path(file) {
+            if path.exists() {
+                fs::remove_file(&path)?;
+                return Ok(());
+            }
+        }
         let path = self.file_path(file).ok_or(CacheError::Path)?;
 
         fs::remove_file(&path)?;
@@ -469,6 +490,126 @@ impl Cache {
         }
 
         Ok(())
+    }
+
+    // ---------------------------------------------------------------------
+    // PATCHED (Musique): offline downloads.
+    //
+    // Layout under the download location (one per account):
+    //   audio/<ab>/<rest of file id>   encrypted audio file, as the CDN serves it
+    //   keys/<file id>                 its 16 byte AES audio key
+    //   meta/<uri with _ for :>        raw metadata protobuf (track / episode)
+    // ---------------------------------------------------------------------
+
+    /// Stores downloads under `path` (outside the size limit), or stops
+    /// serving them with `None` (signed out / another account).
+    pub fn set_download_location(&self, path: Option<PathBuf>) -> Result<(), Error> {
+        if let Some(path) = &path {
+            for dir in ["audio", "keys", "meta"] {
+                fs::create_dir_all(path.join(dir))?;
+            }
+        }
+        *self
+            .download_location
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = path;
+        Ok(())
+    }
+
+    pub fn download_location(&self) -> Option<PathBuf> {
+        self.download_location
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Where the downloaded copy of `file` lives (whether or not it exists).
+    pub fn download_path(&self, file: FileId) -> Option<PathBuf> {
+        self.download_location().map(|location| {
+            let name = file.to_base16();
+            let mut path = location.join("audio");
+            path.push(&name[0..2]);
+            path.push(&name[2..]);
+            path
+        })
+    }
+
+    pub fn is_downloaded(&self, file: FileId) -> bool {
+        self.download_path(file).is_some_and(|path| path.is_file())
+    }
+
+    /// Where a download in progress is written before [`Self::commit_download`].
+    pub fn download_part_path(&self, file: FileId) -> Option<PathBuf> {
+        let path = self.download_path(file)?;
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        Some(path.with_extension("part"))
+    }
+
+    /// Publishes a finished download: the part file becomes the served file.
+    pub fn commit_download(&self, file: FileId) -> Result<PathBuf, Error> {
+        let path = self.download_path(file).ok_or(CacheError::Path)?;
+        fs::rename(path.with_extension("part"), &path)?;
+        Ok(path)
+    }
+
+    /// Removes the downloaded file and its key. Missing files are fine.
+    pub fn remove_download(&self, file: FileId) -> Result<(), Error> {
+        let part = self.download_path(file).map(|path| path.with_extension("part"));
+        for path in [self.download_path(file), part, self.key_path(file)]
+            .into_iter()
+            .flatten()
+        {
+            match fs::remove_file(&path) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn key_path(&self, file: FileId) -> Option<PathBuf> {
+        self.download_location()
+            .map(|location| location.join("keys").join(file.to_base16()))
+    }
+
+    /// The saved audio key of a downloaded file.
+    pub fn audio_key(&self, file: FileId) -> Option<[u8; 16]> {
+        let bytes = fs::read(self.key_path(file)?).ok()?;
+        bytes.try_into().ok()
+    }
+
+    pub fn save_audio_key(&self, file: FileId, key: &[u8; 16]) -> Result<(), Error> {
+        let path = self.key_path(file).ok_or(CacheError::Path)?;
+        fs::write(path, key)?;
+        Ok(())
+    }
+
+    fn metadata_path(&self, uri: &str) -> Option<PathBuf> {
+        let safe: String = uri
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        self.download_location()
+            .map(|location| location.join("meta").join(safe))
+    }
+
+    /// Raw metadata saved for offline use, keyed by the item's URI.
+    pub fn metadata(&self, uri: &str) -> Option<Vec<u8>> {
+        fs::read(self.metadata_path(uri)?).ok()
+    }
+
+    pub fn save_metadata(&self, uri: &str, bytes: &[u8]) -> Result<(), Error> {
+        let path = self.metadata_path(uri).ok_or(CacheError::Path)?;
+        fs::write(path, bytes)?;
+        Ok(())
+    }
+
+    pub fn remove_metadata(&self, uri: &str) {
+        if let Some(path) = self.metadata_path(uri) {
+            let _ = fs::remove_file(path);
+        }
     }
 }
 

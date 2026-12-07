@@ -48,6 +48,18 @@ pub trait Metadata: Send + Sized + 'static {
 
     // Request a metadata struct
     async fn get(session: &Session, id: &SpotifyUri) -> Result<Self, Error> {
+        // PATCHED (Musique): items downloaded for offline listening keep their
+        // metadata next to the audio. Use it first, so a download loads with
+        // no network at all (the app refreshes it whenever it syncs online).
+        let saved = session
+            .cache()
+            .and_then(|cache| cache.metadata(&id.to_uri()))
+            .and_then(|bytes| Self::Message::parse_from_bytes(&bytes).ok());
+        if let Some(msg) = saved {
+            if let Ok(parsed) = Self::parse(&msg, id) {
+                return Ok(parsed);
+            }
+        }
         let response = Self::request(session, id).await?;
         let msg = Self::Message::parse_from_bytes(&response)?;
         trace!("Received metadata: {msg:#?}");
