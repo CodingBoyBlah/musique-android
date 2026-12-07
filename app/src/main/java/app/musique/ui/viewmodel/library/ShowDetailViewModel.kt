@@ -149,6 +149,30 @@ class ShowDetailViewModel @Inject constructor(
         loadShowInternal(showUri, requestedOrder)
     }
 
+    private fun orderedUris(show: app.musique.core.model.Show, oldestFirst: Boolean = _uiState.value.oldestFirst) =
+        if (oldestFirst) show.episodes.reversed() else show.episodes
+
+    /** Newest first (Spotify's default) or oldest first; reloads the first page in that order. */
+    fun setOldestFirst(oldestFirst: Boolean) {
+        val state = _uiState.value
+        val show = state.show ?: return
+        if (state.oldestFirst == oldestFirst) return
+        _uiState.update { it.copy(oldestFirst = oldestFirst, episodes = emptyList(), hasMore = true, isLoadingMore = true) }
+        viewModelScope.launch {
+            val uris = orderedUris(show, oldestFirst).take(EPISODES_PAGE_SIZE)
+            val page = runCatching { withContext(Dispatchers.IO) { metadata.getEpisodeMetadata(uris) } }.getOrDefault(emptyList())
+            _uiState.update {
+                it.copy(episodes = page, isLoadingMore = false, hasMore = show.episodes.size > page.size)
+            }
+            saveState(_uiState.value)
+        }
+    }
+
+    fun setUnplayedOnly(unplayedOnly: Boolean) {
+        _uiState.update { it.copy(unplayedOnly = unplayedOnly) }
+        saveState(_uiState.value)
+    }
+
     fun setConsumptionOrder(order: ConsumptionOrder) {
         val showUri = _lastShowUri ?: return
         if (order == _uiState.value.consumptionOrder) return
@@ -171,6 +195,7 @@ class ShowDetailViewModel @Inject constructor(
     }
 
     private suspend fun loadShowInternal(showUri: String, order: ConsumptionOrder?) {
+        detailsFetched.clear()
         try {
             val show = withContext(Dispatchers.IO) {
                 metadata.getShowMetadata(showUri)
@@ -187,7 +212,8 @@ class ShowDetailViewModel @Inject constructor(
                 return
             }
 
-            val firstPageUris = show.episodes.take(EPISODES_PAGE_SIZE)
+            val oldestFirst = _uiState.value.oldestFirst
+            val firstPageUris = orderedUris(show, oldestFirst).take(EPISODES_PAGE_SIZE)
 
             val firstPage: List<Episode> = if (firstPageUris.isNotEmpty()) {
                 withContext(Dispatchers.IO) {
@@ -201,6 +227,8 @@ class ShowDetailViewModel @Inject constructor(
                 episodes = firstPage,
                 hasMore = show.episodes.size > firstPage.size,
                 consumptionOrder = order ?: show.consumptionOrder,
+                oldestFirst = oldestFirst,
+                unplayedOnly = _uiState.value.unplayedOnly,
             )
             _uiState.value = newState
             _isSaved.value = false
@@ -227,7 +255,7 @@ class ShowDetailViewModel @Inject constructor(
 
             try {
                 val alreadyLoaded = state.episodes.size
-                val nextUris = show.episodes
+                val nextUris = orderedUris(show)
                     .drop(alreadyLoaded)
                     .take(EPISODES_PAGE_SIZE)
 
@@ -260,12 +288,15 @@ class ShowDetailViewModel @Inject constructor(
         playbackStateHolder.setAudio(episode.toPlayableAudio())
     }
 
+    private val detailsFetched = mutableSetOf<String>()
+
     fun fetchEpisodeDetailsForShow() {
-        val episodes = _uiState.value.episodes
+        val episodes = _uiState.value.episodes.filter { it.uri !in detailsFetched }
         if (episodes.isEmpty()) return
+        detailsFetched += episodes.map { it.uri }
 
         viewModelScope.launch {
-            val updated = withContext(Dispatchers.IO) {
+            val fetched = withContext(Dispatchers.IO) {
                 episodes.map { episode ->
                     try {
                         val raw = spClient.getEpisodeDetails(episode.id)
@@ -286,24 +317,16 @@ class ShowDetailViewModel @Inject constructor(
                     }
                 }
             }
-            _uiState.update { it.copy(episodes = updated) }
+            val byUri = fetched.associateBy { it.uri }
+            _uiState.update { state -> state.copy(episodes = state.episodes.map { byUri[it.uri] ?: it }) }
             saveState(_uiState.value)
         }
     }
 
     fun playEpisode(episode: Episode) {
-        val showUri = _uiState.value.show?.uri
-        spirc.load(
-            showUri?.let { app.musique.core.model.OutifyUri.fromUriString(it) },
-            episode.toSpotifyUri()
+        playEpisodeFromResumePoint(
+            viewModelScope, spirc, spClient, playbackStateHolder, episode, _uiState.value.show?.uri,
         )
-        setEpisode(episode)
-        if (episode.resumePositionMs > 0 && !episode.fullyPlayed) {
-            viewModelScope.launch {
-                delay(600)
-                spirc.seekTo(episode.resumePositionMs)
-            }
-        }
     }
 
     fun playNextInSequence() {

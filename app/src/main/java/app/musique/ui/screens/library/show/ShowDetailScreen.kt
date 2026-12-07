@@ -111,7 +111,8 @@ fun SharedTransitionScope.ShowDetailScreen(
         uiState.show != null -> {
             val show = uiState.show!!
             val totalEpisodes = show.episodes.size
-            val episodes = uiState.episodes
+            val allEpisodes = uiState.episodes
+            val episodes = if (uiState.unplayedOnly) allEpisodes.filter { !it.fullyPlayed } else allEpisodes
             val isLoadingMore = uiState.isLoadingMore
             val hasMore = uiState.hasMore
             val effectiveOrder = uiState.consumptionOrder ?: show.consumptionOrder
@@ -127,8 +128,8 @@ fun SharedTransitionScope.ShowDetailScreen(
             val likedEpisodeIds by viewModel.likedEpisodeIds.collectAsState()
             val isSaved by viewModel.isSaved.collectAsState()
 
-            LaunchedEffect(episodes.size) {
-                if (episodes.isNotEmpty()) {
+            LaunchedEffect(allEpisodes.size) {
+                if (allEpisodes.isNotEmpty()) {
                     viewModel.fetchEpisodeDetailsForShow()
                 }
             }
@@ -252,10 +253,11 @@ fun SharedTransitionScope.ShowDetailScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            ConsumptionOrderMenu(
-                                selected = effectiveOrder,
-                                recommended = show.consumptionOrder,
-                                onSelect = { viewModel.setConsumptionOrder(it) },
+                            EpisodeSortFilterMenu(
+                                oldestFirst = uiState.oldestFirst,
+                                unplayedOnly = uiState.unplayedOnly,
+                                onOldestFirst = viewModel::setOldestFirst,
+                                onUnplayedOnly = viewModel::setUnplayedOnly,
                             )
                         }
                     }
@@ -277,9 +279,21 @@ fun SharedTransitionScope.ShowDetailScreen(
                                     onRowClick = remember(episode.uri) {
                                         { viewModel.playEpisode(episode) }
                                     },
-                                    onArtworkClick = { artworkClick(episode.uri) }
+                                    onArtworkClick = { artworkClick(episode.uri) },
+                                    onTitleClick = { artworkClick(episode.uri) },
                                 )
                             }
+                        }
+                    }
+
+                    if (uiState.unplayedOnly && episodes.isEmpty() && !hasMore) {
+                        item(key = "show_all_played") {
+                            Text(
+                                text = stringResource(R.string.show_no_unplayed),
+                                style = MusiqueType.rowSubtitle,
+                                color = MusiqueColors.textSecondary,
+                                modifier = Modifier.padding(horizontal = 24.dp, vertical = 24.dp),
+                            )
                         }
                     }
 
@@ -329,6 +343,54 @@ fun SharedTransitionScope.ShowDetailScreen(
     }
 }
 
+/** Spotify's episode list controls: newest or oldest first, and an Unplayed filter. */
+@Composable
+private fun EpisodeSortFilterMenu(
+    oldestFirst: Boolean,
+    unplayedOnly: Boolean,
+    onOldestFirst: (Boolean) -> Unit,
+    onUnplayedOnly: (Boolean) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }) {
+            Icon(
+                Icons.AutoMirrored.Rounded.Sort,
+                contentDescription = stringResource(R.string.library_change_episode_order),
+                tint = if (unplayedOnly || oldestFirst) androidx.compose.material3.MaterialTheme.colorScheme.primary else MusiqueColors.textSecondary,
+            )
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            listOf(false to R.string.show_sort_newest, true to R.string.show_sort_oldest).forEach { (oldest, label) ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(label)) },
+                    leadingIcon = if (oldest == oldestFirst) {
+                        { Icon(Icons.Rounded.Check, contentDescription = null) }
+                    } else null,
+                    onClick = {
+                        expanded = false
+                        onOldestFirst(oldest)
+                    },
+                )
+            }
+            androidx.compose.material3.HorizontalDivider()
+            listOf(false to R.string.show_filter_all, true to R.string.show_filter_unplayed).forEach { (unplayed, label) ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(label)) },
+                    leadingIcon = if (unplayed == unplayedOnly) {
+                        { Icon(Icons.Rounded.Check, contentDescription = null) }
+                    } else null,
+                    onClick = {
+                        expanded = false
+                        onUnplayedOnly(unplayed)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Suppress("unused")
 @Composable
 private fun ConsumptionOrderMenu(
     selected: ConsumptionOrder,

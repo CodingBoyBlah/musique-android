@@ -104,4 +104,16 @@ sealed interface Route : NavKey {
 
     @Serializable
     data object StatsScreen : Route, NavKey
+
+    /** A Spotify playlist folder from Your Library (spotify:user:<name>:folder:<id>). */
+    @Serializable
+    data class LibraryFolderScreen(val folderUri: String, val name: String) : Route, NavKey
+
+    /** Your Episodes: saved podcast episodes. */
+    @Serializable
+    data object YourEpisodesScreen : Route, NavKey
+
+    /** A podcast episode's page: description, play, mark as played, save, share. */
+    @Serializable
+    data class EpisodeScreen(val episodeUri: String) : Route, NavKey
 }

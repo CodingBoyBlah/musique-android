@@ -35,6 +35,7 @@ import app.musique.ui.screens.HomeSectionScreen
 import app.musique.ui.screens.SearchScreen
 import app.musique.ui.screens.library.LibraryScreen
 import app.musique.ui.screens.library.LikedScreen
+import app.musique.ui.screens.library.YourEpisodesScreen
 import app.musique.ui.screens.library.PlaylistScreen
 import app.musique.ui.screens.library.ProfileDetailScreen
 import app.musique.ui.screens.library.playlist.rememberSpecialPlaylistSlots
@@ -143,7 +144,8 @@ fun SharedTransitionScope.NavigationRoot(
                     },
                     onArtistClick = {
                         backStack.add(Route.ArtistScreen(it.uri))
-                    }
+                    },
+                    onFindSongs = { backStack.add(Route.SearchScreen) },
                 )
             }
 
@@ -151,6 +153,25 @@ fun SharedTransitionScope.NavigationRoot(
                 val viewModel: LibraryViewModel = hiltViewModel()
 
                 LibraryScreen(viewModel, backStack)
+            }
+
+            entry<Route.LibraryFolderScreen>(metadata = EntryScopedViewModels + navRank(4)) {
+                val viewModel: LibraryViewModel = hiltViewModel()
+                LibraryScreen(viewModel, backStack, folderUri = it.folderUri, folderName = it.name)
+            }
+
+            entry<Route.EpisodeScreen>(metadata = EntryScopedViewModels + navRank(5)) {
+                app.musique.ui.screens.library.show.EpisodeScreen(
+                    episodeUri = it.episodeUri,
+                    viewModel = hiltViewModel<app.musique.ui.viewmodel.library.EpisodeDetailViewModel>(),
+                    onBack = { backStack.popKeepingRoot() },
+                    onOpenShow = { uri -> backStack.add(Route.ShowScreen(uri)) },
+                )
+            }
+
+            entry<Route.YourEpisodesScreen>(metadata = navRank(3)) {
+                val viewModel: LibraryViewModel = hiltViewModel()
+                YourEpisodesScreen(viewModel, backStack)
             }
 
             entry<Route.SearchScreen>(metadata = navRank(2)) {
@@ -390,7 +411,7 @@ fun SharedTransitionScope.NavigationRoot(
                     onBack = {
                         backStack.popKeepingRoot()
                     },
-                    artworkClick = {},
+                    artworkClick = { uri -> backStack.add(Route.EpisodeScreen(uri)) },
                 )
             }
 

@@ -1,19 +1,14 @@
 package app.musique.ui.screens.library
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,913 +19,468 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Insights
-import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.CreateNewFolder
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.MicExternalOn
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Podcasts
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.ViewList
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
-import app.musique.ALBUM_COVER_URL
 import app.musique.R
 import app.musique.ScreenBottomPadding
-import app.musique.core.model.Album
-import app.musique.core.model.Artist
-import app.musique.core.model.CoverSize
-import app.musique.core.model.Playlist
-import app.musique.core.model.PlaylistFolder
-import app.musique.core.model.Profile
-import app.musique.core.model.getCover
-import app.musique.core.model.toColor
+import app.musique.core.library.LibraryEntry
+import app.musique.core.library.LibraryKind
 import app.musique.ui.GlobalPopupController
 import app.musique.ui.PopupSpec
 import app.musique.ui.components.ErrorScreen
-import app.musique.ui.components.bottomsheet.library.CreateFolderBottomSheet
-import app.musique.ui.components.bottomsheet.library.MoveToFolderBottomSheet
-import app.musique.ui.components.musique.AppleListRow
 import app.musique.ui.components.musique.CapsuleSearchField
-import app.musique.ui.components.musique.CategoryRow
-import app.musique.ui.components.musique.IconTile
 import app.musique.ui.components.musique.LargeTitleTopBar
-import app.musique.ui.components.musique.ListHairline
-import app.musique.ui.components.musique.RowMoreButton
-import app.musique.ui.components.musique.SectionHeader
-import app.musique.ui.components.musique.SquareCard
 import app.musique.ui.components.musique.TopBarIconButton
-import app.musique.ui.components.musique.rememberCollapseFraction
 import app.musique.ui.components.navigation.Route
-import app.musique.ui.components.rows.AlbumRow
-import app.musique.ui.components.rows.ArtistRow
-import app.musique.ui.components.rows.PlaylistRow
-import app.musique.ui.components.rows.ShowRow
-import app.musique.ui.components.rows.SwipeableEpisodeRowConfigured
-import app.musique.ui.components.user.UserChipAvatar
 import app.musique.ui.theme.MusiqueColors
 import app.musique.ui.theme.MusiqueDimens
 import app.musique.ui.theme.MusiqueType
-import app.musique.ui.viewmodel.library.LibraryTab
 import app.musique.ui.viewmodel.library.LibraryViewModel
-import kotlinx.coroutines.launch
 
-/** Sub pages of the Library tab. Songs is not here: it opens [Route.LikedScreen]. */
-private enum class LibraryPage { Overview, Playlists, Artists, Albums, Podcasts }
-
-private sealed class LibraryItem {
-    abstract val key: String
-
-    data class FolderHeader(val folder: PlaylistFolder, val isExpanded: Boolean) : LibraryItem() {
-        override val key get() = "folder:${folder.id}"
-    }
-
-    data class PlaylistRow(val playlist: Playlist, val folderId: String?) : LibraryItem() {
-        override val key get() = "playlist:${playlist.uri}"
-    }
-}
-
-/** One tile of the Recently Added grid. */
-private sealed class RecentItem {
-    abstract val key: String
-
-    data class PlaylistTile(val playlist: Playlist) : RecentItem() {
-        override val key get() = "recent_playlist:${playlist.uri}"
-    }
-
-    data class AlbumTile(val album: Album) : RecentItem() {
-        override val key get() = "recent_album:${album.uri}"
-    }
-}
-
+/**
+ * Your Library as in Spotify mobile: one list filtered by chips (Playlists, Albums, Artists,
+ * Podcasts & Shows and their sub-filters), sorted (Recents, Recently added, Alphabetical, Creator,
+ * Custom order), shown as a list or grid, with pins, folders and Liked Songs / Your Episodes on top.
+ * With [folderUri] it shows one folder's contents instead.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SharedTransitionScope.LibraryScreen(
     viewModel: LibraryViewModel,
     backStack: NavBackStack<NavKey>,
     modifier: Modifier = Modifier,
+    folderUri: String? = null,
+    folderName: String? = null,
 ) {
-    val libraryState by viewModel.libraryState.collectAsState()
+    val state by viewModel.state.collectAsState()
     val isRefreshing by viewModel.isRefreshing.collectAsState()
+    val username by viewModel.username.collectAsState()
+    val folders by viewModel.folders.collectAsState()
+    val context = LocalContext.current
 
+    LaunchedEffect(folderUri) { viewModel.start(folderUri) }
     LaunchedEffect(Unit) {
-        viewModel.loadPlaylistUris()
-        // Albums feed the Recently Added grid and the Artists list.
-        viewModel.loadAlbumUris()
+        viewModel.messages.collect { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
     }
 
-    var page by rememberSaveable { mutableStateOf(LibraryPage.Overview) }
-    BackHandler(enabled = page != LibraryPage.Overview) { page = LibraryPage.Overview }
+    var showSearch by rememberSaveable { mutableStateOf(false) }
+    var showCreate by remember { mutableStateOf(false) }
+    var showSort by remember { mutableStateOf(false) }
+    var menuEntry by remember { mutableStateOf<LibraryEntry?>(null) }
+    var moveEntry by remember { mutableStateOf<LibraryEntry?>(null) }
+    var newFolderFor by remember { mutableStateOf<LibraryEntry?>(null) }
+    var creatingFolder by remember { mutableStateOf(false) }
+    var renameEntry by remember { mutableStateOf<LibraryEntry?>(null) }
+    var deleteFolderEntry by remember { mutableStateOf<LibraryEntry?>(null) }
+    var deletePlaylistEntry by remember { mutableStateOf<LibraryEntry?>(null) }
 
-    var showCreateFolder by remember { mutableStateOf(false) }
-    var editingFolder by remember { mutableStateOf<PlaylistFolder?>(null) }
-    var movePlaylistUri by remember { mutableStateOf<String?>(null) }
-    var moveCurrentFolderId by remember { mutableStateOf<String?>(null) }
-    var deleteFolderId by remember { mutableStateOf<String?>(null) }
+    val pinLimit: (Int) -> String = { context.getString(R.string.ylib_pin_limit, it) }
 
-    if (libraryState.error != null && libraryState.playlists.isEmpty() &&
-        (page == LibraryPage.Overview || page == LibraryPage.Playlists)
-    ) {
-        ErrorScreen(
-            message = libraryState.error!!,
-            onRetry = { viewModel.retry() },
-            modifier = modifier,
-        )
+    val open: (LibraryEntry) -> Unit = { entry ->
+        when (entry.kind) {
+            LibraryKind.Playlist -> backStack.add(Route.PlaylistScreen(entry.uri))
+            LibraryKind.Album, LibraryKind.PreRelease -> backStack.add(Route.AlbumScreen(entry.uri))
+            LibraryKind.Artist -> backStack.add(Route.ArtistScreen(entry.uri))
+            LibraryKind.Show, LibraryKind.Audiobook -> backStack.add(Route.ShowScreen(entry.uri))
+            LibraryKind.Folder -> backStack.add(Route.LibraryFolderScreen(entry.uri, entry.name))
+            LibraryKind.LikedSongs -> backStack.add(Route.LikedScreen())
+            LibraryKind.YourEpisodes -> backStack.add(Route.YourEpisodesScreen)
+            LibraryKind.Event -> spotifyWebLink(entry.uri)?.let {
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) }
+            }
+        }
+    }
+
+    if (state.error != null && state.items.isEmpty() && !state.isLoading) {
+        Box(modifier.fillMaxSize().background(MusiqueColors.canvas)) {
+            ErrorScreen(message = state.error!!, onRetry = { viewModel.retry() })
+        }
         return
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MusiqueColors.canvas)
-    ) {
-        AnimatedContent(
-            targetState = page,
-            transitionSpec = {
-                val forward = targetState != LibraryPage.Overview
-                (slideInHorizontally { if (forward) it / 4 else -it / 4 } + fadeIn()) togetherWith
-                    (slideOutHorizontally { if (forward) -it / 4 else it / 4 } + fadeOut())
-            },
-            label = "libraryPage",
-        ) { current ->
-            PullToRefreshBox(
-                isRefreshing = isRefreshing,
-                onRefresh = { viewModel.refresh() },
+    val gridState = rememberLazyGridState()
+    val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val collapseFraction by remember {
+        derivedStateOf {
+            if (gridState.firstVisibleItemIndex > 0) 1f
+            else (gridState.firstVisibleItemScrollOffset / 120f).coerceIn(0f, 1f)
+        }
+    }
+    val nearEnd by remember {
+        derivedStateOf {
+            val last = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            last >= gridState.layoutInfo.totalItemsCount - 12
+        }
+    }
+    LaunchedEffect(nearEnd, state.items.size, state.hasMore) {
+        if (nearEnd && state.hasMore) viewModel.loadMore()
+    }
+
+    val columns = if (state.grid) 3 else 1
+    val full: (androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> GridItemSpan) = { GridItemSpan(maxLineSpan) }
+
+    Box(modifier.fillMaxSize().background(MusiqueColors.canvas)) {
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = { viewModel.refresh() },
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(columns),
+                state = gridState,
+                horizontalArrangement = Arrangement.spacedBy(if (state.grid) 12.dp else 0.dp),
+                contentPadding = PaddingValues(
+                    top = topPadding(statusBar),
+                    bottom = ScreenBottomPadding + 16.dp,
+                    start = if (state.grid) MusiqueDimens.screenPadding else 0.dp,
+                    end = if (state.grid) MusiqueDimens.screenPadding else 0.dp,
+                ),
                 modifier = Modifier.fillMaxSize(),
             ) {
-                when (current) {
-                    LibraryPage.Overview -> LibraryOverview(
-                        viewModel = viewModel,
-                        playlists = libraryState.playlists,
-                        albums = libraryState.albums,
-                        onOpenPage = { page = it },
-                        onOpenLiked = { backStack.add(Route.LikedScreen()) },
-                        onOpenStats = { backStack.add(Route.StatsScreen) },
-                        onOpenBlends = { backStack.add(Route.BlendScreen()) },
-                        onOpenPlaylist = { backStack.add(Route.PlaylistScreen(it)) },
-                        onOpenAlbum = { backStack.add(Route.AlbumScreen(it)) },
-                        onCreatePlaylist = { GlobalPopupController.show(PopupSpec.CreatePlaylist()) },
-                    )
-
-                    else -> LibraryCategoryPage(
-                        page = current,
-                        viewModel = viewModel,
-                        backStack = backStack,
-                        onBack = { page = LibraryPage.Overview },
-                        onCreateFolder = { showCreateFolder = true },
-                        onEditFolder = { editingFolder = it },
-                        onDeleteFolder = { deleteFolderId = it.id },
-                        onMovePlaylist = { uri, folderId ->
-                            movePlaylistUri = uri
-                            moveCurrentFolderId = folderId
-                        },
-                    )
-                }
-            }
-        }
-    }
-
-    if (showCreateFolder || editingFolder != null) {
-        val folder = editingFolder
-        CreateFolderBottomSheet(
-            initialName = folder?.name ?: "",
-            initialColor = folder?.toColor() ?: Color(0xFF1DB954),
-            folderId = folder?.id,
-            onDismiss = {
-                showCreateFolder = false
-                editingFolder = null
-            },
-            onCreated = { newFolder ->
-                if (folder != null) viewModel.updateFolder(newFolder)
-                else viewModel.createFolder(newFolder)
-            }
-        )
-    }
-
-    movePlaylistUri?.let { uri ->
-        MoveToFolderBottomSheet(
-            folders = libraryState.folders,
-            currentFolderId = moveCurrentFolderId,
-            onDismiss = {
-                movePlaylistUri = null
-                moveCurrentFolderId = null
-            },
-            onSelectFolder = { folderId -> viewModel.movePlaylistToFolder(uri, folderId) }
-        )
-    }
-
-    deleteFolderId?.let { folderId ->
-        val folder = libraryState.folders.find { it.id == folderId }
-        AlertDialog(
-            onDismissRequest = { deleteFolderId = null },
-            title = { Text(stringResource(R.string.folder_delete)) },
-            text = { Text(stringResource(R.string.folder_delete_confirm, folder?.name ?: "")) },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.deleteFolder(folderId)
-                    deleteFolderId = null
-                }) {
-                    Text(stringResource(R.string.common_delete), color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { deleteFolderId = null }) {
-                    Text(stringResource(R.string.common_cancel))
-                }
-            }
-        )
-    }
-}
-
-private fun topContentPadding(statusBar: Dp) = statusBar + MusiqueDimens.topBarHeight + 4.dp
-
-@Composable
-private fun LibraryOverview(
-    viewModel: LibraryViewModel,
-    playlists: List<Playlist>,
-    albums: List<Album>,
-    onOpenPage: (LibraryPage) -> Unit,
-    onOpenLiked: () -> Unit,
-    onOpenStats: () -> Unit,
-    onOpenBlends: () -> Unit,
-    onOpenPlaylist: (String) -> Unit,
-    onOpenAlbum: (String) -> Unit,
-    onCreatePlaylist: () -> Unit,
-) {
-    val listState = rememberLazyListState()
-    val collapseFraction = rememberCollapseFraction(listState)
-    val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val accent = MaterialTheme.colorScheme.primary
-
-    val recent = remember(playlists, albums) { buildRecentlyAdded(playlists, albums) }
-
-    Box(Modifier.fillMaxSize()) {
-        LazyColumn(
-            state = listState,
-            contentPadding = PaddingValues(
-                top = topContentPadding(statusBar),
-                bottom = ScreenBottomPadding + 16.dp,
-            ),
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            item(key = "categories") {
-                val categories = listOf(
-                    Triple(Icons.AutoMirrored.Rounded.QueueMusic, R.string.library_cat_playlists) { onOpenPage(LibraryPage.Playlists) },
-                    Triple(Icons.Rounded.MicExternalOn, R.string.library_cat_artists) { onOpenPage(LibraryPage.Artists) },
-                    Triple(Icons.Rounded.Album, R.string.library_cat_albums) { onOpenPage(LibraryPage.Albums) },
-                    Triple(Icons.Rounded.MusicNote, R.string.library_cat_songs, onOpenLiked),
-                    Triple(Icons.Rounded.Podcasts, R.string.library_cat_podcasts) { onOpenPage(LibraryPage.Podcasts) },
-                    Triple(Icons.Rounded.Insights, R.string.library_cat_stats, onOpenStats),
-                    Triple(Icons.Rounded.Groups, R.string.blends_title, onOpenBlends),
-                )
-                Column(Modifier.fillMaxWidth()) {
-                    categories.forEachIndexed { index, (icon, label, onClick) ->
-                        CategoryRow(
-                            icon = icon,
-                            label = stringResource(label),
-                            onClick = onClick,
-                            accentColor = accent,
+                if (showSearch || state.query.isNotEmpty()) {
+                    item(key = "search", span = full) {
+                        CapsuleSearchField(
+                            query = state.query,
+                            onQueryChange = viewModel::setQuery,
+                            placeholder = stringResource(R.string.ylib_search_placeholder),
+                            autoFocus = state.query.isEmpty(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = if (state.grid) 0.dp else MusiqueDimens.screenPadding)
+                                .padding(bottom = 10.dp),
                         )
-                        if (index < categories.lastIndex) ListHairline()
                     }
                 }
-            }
 
-            if (recent.isNotEmpty()) {
-                item(key = "recent_header") {
-                    SectionHeader(
-                        title = stringResource(R.string.library_recently_added),
-                        modifier = Modifier.padding(top = 28.dp, bottom = 14.dp),
+                if (folderUri == null && (state.availableFilters.isNotEmpty() || state.selectedFilters.isNotEmpty())) {
+                    item(key = "chips", span = full) {
+                        FilterChips(
+                            available = state.availableFilters.map { it.id to it.name },
+                            selected = state.selectedFilters,
+                            onToggle = viewModel::toggleFilter,
+                            onClear = viewModel::clearFilters,
+                            gridMode = state.grid,
+                        )
+                    }
+                }
+
+                item(key = "sort", span = full) {
+                    SortRow(
+                        label = state.sortName ?: stringResource(R.string.ylib_sort_default),
+                        grid = state.grid,
+                        onSort = { if (state.availableSorts.isNotEmpty()) showSort = true },
+                        onToggleGrid = viewModel::toggleGrid,
+                        gridMode = state.grid,
                     )
                 }
-                val rows = recent.chunked(2)
-                items(rows, key = { row -> row.joinToString("|") { it.key } }) { row ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = MusiqueDimens.screenPadding)
-                            .padding(bottom = 18.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        row.forEach { item ->
-                            RecentTile(
-                                item = item,
-                                viewModel = viewModel,
-                                onOpenPlaylist = onOpenPlaylist,
-                                onOpenAlbum = onOpenAlbum,
-                                modifier = Modifier.weight(1f),
+
+                if (state.isLoading && state.items.isEmpty()) {
+                    item(key = "loading", span = full) {
+                        Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary, strokeWidth = 2.dp)
+                        }
+                    }
+                } else if (state.items.isEmpty()) {
+                    item(key = "empty", span = full) {
+                        when {
+                            state.query.isNotBlank() -> LibraryEmptyState(
+                                stringResource(R.string.ylib_no_match, state.query),
+                                stringResource(R.string.ylib_no_match_body),
+                            )
+                            folderUri != null -> LibraryEmptyState(
+                                stringResource(R.string.ylib_empty_folder),
+                                stringResource(R.string.ylib_empty_folder_body),
+                            )
+                            else -> LibraryEmptyState(
+                                stringResource(R.string.ylib_empty),
+                                stringResource(R.string.ylib_empty_body),
                             )
                         }
-                        if (row.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+
+                items(state.items, key = { it.uri }, contentType = { if (state.grid) "tile" else "row" }) { entry ->
+                    if (state.grid) {
+                        LibraryGridTile(entry, onClick = { open(entry) }, onLongClick = { menuEntry = entry })
+                    } else {
+                        LibraryListRow(entry, onClick = { open(entry) }, onLongClick = { menuEntry = entry })
+                    }
+                }
+
+                if (state.isLoadingMore) {
+                    item(key = "more", span = full) {
+                        Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(Modifier.size(22.dp), color = MaterialTheme.colorScheme.primary, strokeWidth = 2.dp)
+                        }
                     }
                 }
             }
         }
 
         LargeTitleTopBar(
-            title = stringResource(R.string.library_title),
+            title = folderName ?: state.folderName ?: stringResource(R.string.ylib_title),
             collapseFraction = collapseFraction,
+            onBack = if (folderUri != null) ({ backStack.removeLastOrNull(); Unit }) else null,
             trailingContent = {
                 TopBarIconButton(
-                    icon = Icons.Rounded.Add,
-                    contentDescription = stringResource(R.string.library_new_playlist),
-                    onClick = onCreatePlaylist,
-                    tint = accent,
-                )
-            },
-        )
-    }
-}
-
-@Composable
-private fun RecentTile(
-    item: RecentItem,
-    viewModel: LibraryViewModel,
-    onOpenPlaylist: (String) -> Unit,
-    onOpenAlbum: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    when (item) {
-        is RecentItem.PlaylistTile -> {
-            val playlist = item.playlist
-            val artworkUrl by produceState<String?>(null, playlist.uri) {
-                value = viewModel.getArtworkUrl(playlist)
-            }
-            SquareCard(
-                title = playlist.attributes.name,
-                subtitle = stringResource(R.string.detail_playlist_type),
-                imageUrl = artworkUrl,
-                size = null,
-                onClick = { onOpenPlaylist(playlist.uri) },
-                onLongClick = { GlobalPopupController.show(PopupSpec.PlaylistInfo(playlist, artworkUrl)) },
-                modifier = modifier,
-            )
-        }
-
-        is RecentItem.AlbumTile -> {
-            val album = item.album
-            SquareCard(
-                title = album.name,
-                subtitle = album.artists.joinToString(", ") { it.name }
-                    .ifBlank { stringResource(R.string.detail_album_type) },
-                imageUrl = album.coverUrl(),
-                size = null,
-                onClick = { onOpenAlbum(album.uri) },
-                modifier = modifier,
-            )
-        }
-    }
-}
-
-@Composable
-private fun SharedTransitionScope.LibraryCategoryPage(
-    page: LibraryPage,
-    viewModel: LibraryViewModel,
-    backStack: NavBackStack<NavKey>,
-    onBack: () -> Unit,
-    onCreateFolder: () -> Unit,
-    onEditFolder: (PlaylistFolder) -> Unit,
-    onDeleteFolder: (PlaylistFolder) -> Unit,
-    onMovePlaylist: (String, String?) -> Unit,
-) {
-    val libraryState by viewModel.libraryState.collectAsState()
-    val listState = rememberLazyListState()
-    val collapseFraction = rememberCollapseFraction(listState)
-    val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val scope = rememberCoroutineScope()
-    val accent = MaterialTheme.colorScheme.primary
-
-    var query by rememberSaveable(page) { mutableStateOf("") }
-    var expandedFolderIds by remember { mutableStateOf(setOf<String>()) }
-    val libraryArtists = remember(libraryState.albums) { artistsFromAlbums(libraryState.albums) }
-
-    // Podcasts shows saved shows or saved episodes; the view model loads each on selection.
-    LaunchedEffect(page) {
-        if (page == LibraryPage.Podcasts) {
-            val tab = libraryState.selectedTab
-            viewModel.selectTab(if (tab == LibraryTab.Episodes) LibraryTab.Episodes else LibraryTab.Shows)
-        }
-    }
-    val podcastTab = if (libraryState.selectedTab == LibraryTab.Episodes) LibraryTab.Episodes else LibraryTab.Shows
-
-    val title = stringResource(
-        when (page) {
-            LibraryPage.Playlists -> R.string.library_cat_playlists
-            LibraryPage.Artists -> R.string.library_cat_artists
-            LibraryPage.Albums -> R.string.library_cat_albums
-            else -> R.string.library_cat_podcasts
-        }
-    )
-    val placeholder = stringResource(
-        when (page) {
-            LibraryPage.Playlists -> R.string.search_library_playlists
-            LibraryPage.Artists -> R.string.library_search_artists
-            LibraryPage.Albums -> R.string.search_library_albums
-            else -> if (podcastTab == LibraryTab.Episodes) R.string.search_library_episodes
-            else R.string.search_library_shows
-        }
-    )
-
-    Box(Modifier.fillMaxSize()) {
-        LazyColumn(
-            state = listState,
-            contentPadding = PaddingValues(
-                top = topContentPadding(statusBar),
-                bottom = ScreenBottomPadding + 16.dp,
-            ),
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            item(key = "search") {
-                CapsuleSearchField(
-                    query = query,
-                    onQueryChange = { query = it },
-                    placeholder = placeholder,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = MusiqueDimens.screenPadding)
-                        .padding(bottom = 12.dp),
-                )
-            }
-
-            when (page) {
-                LibraryPage.Playlists -> playlistItems(
-                    folders = libraryState.folders,
-                    playlists = libraryState.playlists,
-                    query = query,
-                    expandedFolderIds = expandedFolderIds,
-                    onToggleFolder = { id ->
-                        expandedFolderIds = if (id in expandedFolderIds) expandedFolderIds - id else expandedFolderIds + id
+                    icon = Icons.Rounded.Search,
+                    contentDescription = stringResource(R.string.ylib_search),
+                    onClick = {
+                        if (showSearch && state.query.isNotEmpty()) viewModel.setQuery("")
+                        showSearch = !showSearch
                     },
-                    accent = accent,
-                    viewModel = viewModel,
-                    backStack = backStack,
-                    onCreateFolder = onCreateFolder,
-                    onEditFolder = onEditFolder,
-                    onDeleteFolder = onDeleteFolder,
-                    onMovePlaylist = onMovePlaylist,
                 )
-
-                LibraryPage.Albums -> {
-                    val albums = libraryState.albums.filter {
-                        query.isBlank() || it.name.contains(query, ignoreCase = true) ||
-                            it.artists.any { a -> a.name.contains(query, ignoreCase = true) }
-                    }
-                    statusItem(
-                        loading = libraryState.isLoadingAlbums && albums.isEmpty(),
-                        empty = albums.isEmpty(),
-                        loadingText = R.string.search_loading_albums,
-                        emptyText = if (query.isBlank()) R.string.library_albums_empty else R.string.library_albums_no_match,
-                    )
-                    items(albums, key = { it.uri }, contentType = { "album" }) { album ->
-                        AlbumRow(
-                            album = album,
-                            artworkUrl = album.coverUrl(),
-                            onRowClick = { backStack.add(Route.AlbumScreen(album.uri)) },
-                            modifier = Modifier.animateItem(),
-                        )
-                    }
-                }
-
-                LibraryPage.Artists -> {
-                    val artists = libraryArtists.filter { query.isBlank() || it.name.contains(query, ignoreCase = true) }
-                    statusItem(
-                        loading = libraryState.isLoadingAlbums && artists.isEmpty(),
-                        empty = artists.isEmpty(),
-                        loadingText = R.string.search_loading_albums,
-                        emptyText = if (query.isBlank()) R.string.library_artists_empty else R.string.library_artists_no_match,
-                    )
-                    items(artists, key = { it.uri }, contentType = { "artist" }) { artist ->
-                        ArtistRow(
-                            artist = artist,
-                            artworkUrl = artist.portraits.firstOrNull()
-                                ?: artist.covers.firstOrNull()?.let { ALBUM_COVER_URL + it.uri },
-                            onRowClick = { backStack.add(Route.ArtistScreen(artist.uri)) },
-                            modifier = Modifier.animateItem(),
-                        )
-                    }
-                }
-
-                else -> {
-                    item(key = "podcast_segments") {
-                        PodcastSegments(
-                            selected = podcastTab,
-                            onSelect = { viewModel.selectTab(it) },
-                            accent = accent,
-                        )
-                    }
-                    if (podcastTab == LibraryTab.Shows) {
-                        val shows = libraryState.shows.filter {
-                            query.isBlank() || it.name.contains(query, ignoreCase = true) ||
-                                it.publisher.contains(query, ignoreCase = true)
-                        }
-                        statusItem(
-                            loading = libraryState.isLoadingShows && shows.isEmpty(),
-                            empty = shows.isEmpty(),
-                            loadingText = R.string.search_loading_shows,
-                            emptyText = if (query.isBlank()) R.string.library_shows_empty else R.string.library_shows_no_match,
-                        )
-                        items(shows, key = { it.uri }, contentType = { "show" }) { show ->
-                            ShowRow(
-                                show = show,
-                                onRowClick = { backStack.add(Route.ShowScreen(show.uri)) },
-                                modifier = Modifier.animateItem(),
-                            )
-                        }
-                    } else {
-                        val episodes = libraryState.episodes.filter {
-                            query.isBlank() || it.name.contains(query, ignoreCase = true) ||
-                                it.showName.contains(query, ignoreCase = true)
-                        }
-                        statusItem(
-                            loading = libraryState.isLoadingEpisodes && episodes.isEmpty(),
-                            empty = episodes.isEmpty(),
-                            loadingText = R.string.search_loading_episodes,
-                            emptyText = if (query.isBlank()) R.string.library_episodes_empty else R.string.library_episodes_no_match,
-                        )
-                        items(episodes, key = { it.uri }, contentType = { "episode" }) { episode ->
-                            val showUri = episode.showUri.ifBlank {
-                                libraryState.episodeShowUris[episode.uri]
-                            } ?: ""
-                            val openShow: () -> Unit = {
-                                if (showUri.isNotBlank()) {
-                                    backStack.add(Route.ShowScreen(showUri))
-                                } else {
-                                    scope.launch {
-                                        val details = viewModel.resolveEpisodeDetails(episode.id)
-                                        if (details != null && details.showUri.isNotBlank()) {
-                                            backStack.add(Route.ShowScreen(details.showUri))
-                                        }
-                                    }
-                                }
-                            }
-                            SwipeableEpisodeRowConfigured(
-                                episode = episode,
-                                onRowClick = { viewModel.playEpisode(episode) },
-                                onArtworkClick = openShow,
-                                onShowNameClick = openShow,
-                                isLiked = true,
-                                modifier = Modifier.animateItem(),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        LargeTitleTopBar(
-            title = title,
-            collapseFraction = collapseFraction,
-            onBack = onBack,
-            trailingContent = {
-                if (page == LibraryPage.Playlists) {
+                if (folderUri == null) {
                     TopBarIconButton(
-                        icon = Icons.Rounded.CreateNewFolder,
-                        contentDescription = stringResource(R.string.library_new_folder),
-                        onClick = onCreateFolder,
-                        tint = accent,
+                        icon = Icons.Rounded.Insights,
+                        contentDescription = stringResource(R.string.ylib_stats),
+                        onClick = { backStack.add(Route.StatsScreen) },
                     )
                     TopBarIconButton(
                         icon = Icons.Rounded.Add,
-                        contentDescription = stringResource(R.string.library_new_playlist),
-                        onClick = { GlobalPopupController.show(PopupSpec.CreatePlaylist()) },
-                        tint = accent,
+                        contentDescription = stringResource(R.string.ylib_create),
+                        onClick = { showCreate = true },
+                        tint = MaterialTheme.colorScheme.primary,
                     )
                 }
             },
         )
     }
-}
 
-private fun LazyListScope.statusItem(
-    loading: Boolean,
-    empty: Boolean,
-    loadingText: Int,
-    emptyText: Int,
-) {
-    if (!loading && !empty) return
-    item(key = "status") {
-        Text(
-            text = stringResource(if (loading) loadingText else emptyText),
-            style = MusiqueType.rowSubtitle,
-            color = MusiqueColors.textSecondary,
-            modifier = Modifier.padding(horizontal = MusiqueDimens.screenPadding, vertical = 24.dp),
+    if (showCreate) {
+        LibraryCreateSheet(
+            onPlaylist = { GlobalPopupController.show(PopupSpec.CreatePlaylist()) },
+            onBlend = { backStack.add(Route.BlendScreen()) },
+            onFolder = { creatingFolder = true },
+            onDismiss = { showCreate = false },
+        )
+    }
+
+    if (showSort) {
+        LibrarySortSheet(
+            sorts = state.availableSorts,
+            selected = state.sort,
+            onSelect = viewModel::setSort,
+            onDismiss = { showSort = false },
+        )
+    }
+
+    menuEntry?.let { entry ->
+        val own = entry.kind == LibraryKind.Playlist && username != null && entry.ownerUsername == username
+        val inLibraryRoot = entry.kind == LibraryKind.Playlist || entry.kind == LibraryKind.Folder
+        val actions = LibraryItemActions(
+            onPin = if (entry.canPin && entry.depth == 0) ({ viewModel.setPinned(entry, !entry.pinned, pinLimit) }) else null,
+            onAddToFolder = if (inLibraryRoot) ({
+                viewModel.loadFolders()
+                moveEntry = entry
+            }) else null,
+            onRemoveFromFolder = if (inLibraryRoot && folderUri != null) ({ viewModel.moveToFolder(entry, null) }) else null,
+            onEdit = if (own) ({ viewModel.editPlaylist(entry) }) else null,
+            onRename = if (entry.kind == LibraryKind.Folder) ({ renameEntry = entry }) else null,
+            onRemove = when (entry.kind) {
+                LibraryKind.Playlist -> if (own) ({ deletePlaylistEntry = entry }) else ({ viewModel.removeFromLibrary(entry) })
+                LibraryKind.Album, LibraryKind.Artist, LibraryKind.Show, LibraryKind.Audiobook ->
+                    ({ viewModel.removeFromLibrary(entry) })
+                else -> null
+            },
+            removeIsDelete = own,
+            onDeleteFolder = if (entry.kind == LibraryKind.Folder) ({ deleteFolderEntry = entry }) else null,
+            canShare = spotifyWebLink(entry.uri) != null,
+        )
+        LibraryItemSheet(entry = entry, actions = actions, onDismiss = { menuEntry = null })
+    }
+
+    moveEntry?.let { entry ->
+        MoveToLibraryFolderSheet(
+            folders = folders,
+            excludeUri = entry.uri,
+            showRoot = folderUri != null,
+            onSelect = { target -> viewModel.moveToFolder(entry, target) },
+            onNewFolder = { newFolderFor = entry },
+            onDismiss = { moveEntry = null },
+        )
+    }
+
+    if (creatingFolder || newFolderFor != null) {
+        FolderNameDialog(
+            title = stringResource(R.string.ylib_folder_name_title),
+            initial = stringResource(R.string.ylib_folder_default_name),
+            confirmLabel = stringResource(R.string.ylib_create),
+            onConfirm = { name ->
+                viewModel.createFolder(name, newFolderFor)
+                creatingFolder = false
+                newFolderFor = null
+            },
+            onDismiss = {
+                creatingFolder = false
+                newFolderFor = null
+            },
+        )
+    }
+
+    renameEntry?.let { entry ->
+        FolderNameDialog(
+            title = stringResource(R.string.ylib_folder_rename_title),
+            initial = entry.name,
+            confirmLabel = stringResource(R.string.common_save),
+            onConfirm = { name ->
+                viewModel.renameFolder(entry, name)
+                renameEntry = null
+            },
+            onDismiss = { renameEntry = null },
+        )
+    }
+
+    deleteFolderEntry?.let { entry ->
+        LibraryConfirmDialog(
+            title = stringResource(R.string.ylib_delete_folder),
+            body = stringResource(R.string.ylib_delete_folder_body, entry.name),
+            confirm = stringResource(R.string.common_delete),
+            onConfirm = {
+                viewModel.deleteFolder(entry)
+                deleteFolderEntry = null
+            },
+            onDismiss = { deleteFolderEntry = null },
+        )
+    }
+
+    deletePlaylistEntry?.let { entry ->
+        LibraryConfirmDialog(
+            title = stringResource(R.string.ylib_delete_playlist),
+            body = stringResource(R.string.ylib_delete_playlist_body, entry.name),
+            confirm = stringResource(R.string.common_delete),
+            onConfirm = {
+                viewModel.removeFromLibrary(entry)
+                deletePlaylistEntry = null
+            },
+            onDismiss = { deletePlaylistEntry = null },
         )
     }
 }
 
-private fun LazyListScope.playlistItems(
-    folders: List<PlaylistFolder>,
-    playlists: List<Playlist>,
-    query: String,
-    expandedFolderIds: Set<String>,
-    onToggleFolder: (String) -> Unit,
-    accent: Color,
-    viewModel: LibraryViewModel,
-    backStack: NavBackStack<NavKey>,
-    onCreateFolder: () -> Unit,
-    onEditFolder: (PlaylistFolder) -> Unit,
-    onDeleteFolder: (PlaylistFolder) -> Unit,
-    onMovePlaylist: (String, String?) -> Unit,
-) {
-    val filtered = if (query.isBlank()) playlists else playlists.filter { p ->
-        p.attributes.name.contains(query, ignoreCase = true) ||
-            p.ownerUsername.contains(query, ignoreCase = true)
-    }
-    val flatItems = buildFlatList(folders, filtered, expandedFolderIds)
-
-    if (query.isBlank()) {
-        item(key = "new_playlist") {
-            AppleListRow(
-                title = stringResource(R.string.library_new_playlist),
-                titleColor = accent,
-                onClick = { GlobalPopupController.show(PopupSpec.CreatePlaylist()) },
-                leading = { IconTile(Icons.AutoMirrored.Rounded.PlaylistAdd, iconTint = accent) },
-            )
-        }
-        item(key = "new_folder") {
-            AppleListRow(
-                title = stringResource(R.string.library_new_folder),
-                titleColor = accent,
-                onClick = onCreateFolder,
-                leading = { IconTile(Icons.Rounded.CreateNewFolder, iconTint = accent) },
-            )
-        }
-    }
-
-    if (flatItems.isEmpty()) {
-        item(key = "playlists_empty") {
-            Text(
-                text = stringResource(
-                    if (query.isBlank()) R.string.library_playlists_empty else R.string.library_playlists_no_match
-                ),
-                style = MusiqueType.rowSubtitle,
-                color = MusiqueColors.textSecondary,
-                modifier = Modifier.padding(horizontal = MusiqueDimens.screenPadding, vertical = 24.dp),
-            )
-        }
-    }
-
-    items(
-        items = flatItems,
-        key = { it.key },
-        contentType = {
-            when (it) {
-                is LibraryItem.FolderHeader -> "folder_header"
-                is LibraryItem.PlaylistRow -> "playlist"
-            }
-        }
-    ) { item ->
-        when (item) {
-            is LibraryItem.FolderHeader -> FolderRow(
-                folder = item.folder,
-                isExpanded = item.isExpanded,
-                onToggleExpand = { onToggleFolder(item.folder.id) },
-                onEdit = { onEditFolder(item.folder) },
-                onDelete = { onDeleteFolder(item.folder) },
-            )
-
-            is LibraryItem.PlaylistRow -> PlaylistRowContent(
-                playlist = item.playlist,
-                folderId = item.folderId,
-                backStack = backStack,
-                viewModel = viewModel,
-                onMovePlaylist = onMovePlaylist,
-            )
-        }
-    }
-}
+private fun topPadding(statusBar: Dp) = statusBar + MusiqueDimens.topBarHeight + 4.dp
 
 @Composable
-private fun PodcastSegments(
-    selected: LibraryTab,
-    onSelect: (LibraryTab) -> Unit,
-    accent: Color,
+private fun FilterChips(
+    available: List<Pair<String, String>>,
+    selected: List<String>,
+    onToggle: (String) -> Unit,
+    onClear: () -> Unit,
+    gridMode: Boolean,
 ) {
-    Row(
+    // Selected chips first (with a clear button), then what Spotify offers next (sub-filters).
+    val names = available.toMap()
+    val chips = selected.map { it to (names[it] ?: it) } + available.filterNot { it.first in selected }
+    LazyRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = MusiqueDimens.screenPadding)
-            .padding(bottom = 8.dp),
+        contentPadding = PaddingValues(horizontal = if (gridMode) 0.dp else MusiqueDimens.screenPadding),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
     ) {
-        listOf(
-            LibraryTab.Shows to R.string.search_section_shows,
-            LibraryTab.Episodes to R.string.library_cat_episodes,
-        ).forEach { (tab, label) ->
-            val isSelected = tab == selected
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(if (isSelected) accent else MusiqueColors.cardRaised)
-                    .clickable { onSelect(tab) }
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-            ) {
-                Text(
-                    text = stringResource(label),
-                    style = MusiqueType.button,
-                    color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MusiqueColors.textPrimary,
-                    maxLines = 1,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun FolderRow(
-    folder: PlaylistFolder,
-    isExpanded: Boolean,
-    onToggleExpand: () -> Unit,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    var menuOpen by remember { mutableStateOf(false) }
-    AppleListRow(
-        title = folder.name,
-        subtitle = stringResource(R.string.count_playlists, folder.playlistIds.size),
-        onClick = onToggleExpand,
-        leading = {
-            IconTile(
-                icon = Icons.Rounded.Folder,
-                containerColor = folder.toColor(),
-                iconTint = Color.White,
-            )
-        },
-        trailing = {
-            Icon(
-                imageVector = if (isExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-                contentDescription = stringResource(if (isExpanded) R.string.library_collapse else R.string.library_expand),
-                tint = MusiqueColors.textTertiary,
-                modifier = Modifier.size(22.dp),
-            )
-            Box {
-                RowMoreButton(onClick = { menuOpen = true })
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.library_edit_folder)) },
-                        onClick = {
-                            menuOpen = false
-                            onEdit()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(stringResource(R.string.folder_delete), color = MaterialTheme.colorScheme.error)
-                        },
-                        onClick = {
-                            menuOpen = false
-                            onDelete()
-                        },
+        if (selected.isNotEmpty()) {
+            item(key = "clear") {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(MusiqueColors.cardRaised)
+                        .clickable(onClick = onClear),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.ylib_clear_filters),
+                        tint = MusiqueColors.textPrimary,
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
-        },
-    )
+        }
+        items(chips, key = { it.first }) { (id, name) ->
+            LibraryChipPill(label = name, selected = id in selected, onClick = { onToggle(id) })
+        }
+    }
 }
 
 @Composable
-private fun PlaylistRowContent(
-    playlist: Playlist,
-    folderId: String?,
-    backStack: NavBackStack<NavKey>,
-    viewModel: LibraryViewModel,
-    onMovePlaylist: (String, String?) -> Unit,
+private fun SortRow(
+    label: String,
+    grid: Boolean,
+    onSort: () -> Unit,
+    onToggleGrid: () -> Unit,
+    gridMode: Boolean,
 ) {
-    val artworkUrl by produceState<String?>(null, playlist.uri) {
-        value = viewModel.getArtworkUrl(playlist)
-    }
-    val authors by produceState<List<Profile>>(emptyList(), playlist.uri) {
-        value = viewModel.getAuthors(playlist).take(2)
-    }
-
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = if (folderId != null) 20.dp else 0.dp),
+            .padding(horizontal = if (gridMode) 0.dp else MusiqueDimens.screenPadding)
+            .padding(top = 4.dp, bottom = 8.dp),
     ) {
-        Box(modifier = Modifier.weight(1f)) {
-            PlaylistRow(
-                playlist = playlist,
-                artworkUrl = artworkUrl,
-                onRowClick = { backStack.add(Route.PlaylistScreen(playlist.uri)) },
-                onRowLongClick = {
-                    GlobalPopupController.show(PopupSpec.PlaylistInfo(playlist, artworkUrl))
-                },
-                trailingContent = {
-                    Row(horizontalArrangement = Arrangement.spacedBy((-4).dp)) {
-                        authors.forEach { author ->
-                            UserChipAvatar(
-                                artworkUrl = author.imageUrl,
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .clickable { backStack.add(Route.ProfileScreen(author.uri)) },
-                            )
-                        }
-                    }
-                },
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .clip(CircleShape)
+                .clickable(onClick = onSort)
+                .padding(vertical = 6.dp, horizontal = 2.dp),
+        ) {
+            Icon(
+                Icons.AutoMirrored.Rounded.Sort,
+                contentDescription = stringResource(R.string.ylib_sort_title),
+                tint = MusiqueColors.textPrimary,
+                modifier = Modifier.size(18.dp),
             )
+            Spacer(Modifier.width(6.dp))
+            Text(label, style = MusiqueType.navLabel, color = MusiqueColors.textPrimary)
         }
-        var menuOpen by remember { mutableStateOf(false) }
-        Box(Modifier.padding(end = 4.dp)) {
-            RowMoreButton(onClick = { menuOpen = true })
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.library_move_to_folder)) },
-                    leadingIcon = { Icon(Icons.Rounded.Folder, contentDescription = null) },
-                    onClick = {
-                        menuOpen = false
-                        onMovePlaylist(playlist.uri, folderId)
-                    },
-                )
-            }
-        }
+        Spacer(Modifier.weight(1f))
+        Icon(
+            imageVector = if (grid) Icons.Rounded.ViewList else Icons.Rounded.GridView,
+            contentDescription = stringResource(if (grid) R.string.ylib_view_list else R.string.ylib_view_grid),
+            tint = MusiqueColors.textPrimary,
+            modifier = Modifier
+                .clip(CircleShape)
+                .clickable(onClick = onToggleGrid)
+                .padding(6.dp)
+                .size(20.dp),
+        )
     }
-}
-
-private fun Album.coverUrl(): String? =
-    (getCover(CoverSize.LARGE) ?: getCover(CoverSize.MEDIUM) ?: covers.firstOrNull())
-        ?.let { ALBUM_COVER_URL + it.uri }
-
-/** Distinct album artists in library order, so the Artists page has something to list. */
-private fun artistsFromAlbums(albums: List<Album>): List<Artist> =
-    albums.flatMap { it.artists }
-        .filter { it.uri.isNotBlank() }
-        .distinctBy { it.uri }
-        .sortedBy { it.name.lowercase() }
-
-/** Newest playlists (by revision timestamp) interleaved with saved albums, newest first. */
-private fun buildRecentlyAdded(playlists: List<Playlist>, albums: List<Album>): List<RecentItem> {
-    val recentPlaylists = playlists.sortedByDescending { it.timestamp }.take(8).map { RecentItem.PlaylistTile(it) }
-    val recentAlbums = albums.take(8).map { RecentItem.AlbumTile(it) }
-    val result = mutableListOf<RecentItem>()
-    for (i in 0 until maxOf(recentPlaylists.size, recentAlbums.size)) {
-        recentPlaylists.getOrNull(i)?.let(result::add)
-        recentAlbums.getOrNull(i)?.let(result::add)
-    }
-    return result.take(12)
-}
-
-private fun buildFlatList(
-    folders: List<PlaylistFolder>,
-    playlists: List<Playlist>,
-    expandedFolderIds: Set<String>,
-): List<LibraryItem> {
-    val items = mutableListOf<LibraryItem>()
-    val organizedUris = folders.flatMap { it.playlistIds }.toSet()
-    val byUri = playlists.associateBy { it.uri }
-
-    for (folder in folders) {
-        val exp = folder.id in expandedFolderIds
-        items.add(LibraryItem.FolderHeader(folder, exp))
-        if (exp) {
-            for (uri in folder.playlistIds) {
-                byUri[uri]?.let { items.add(LibraryItem.PlaylistRow(it, folder.id)) }
-            }
-        }
-    }
-
-    for (p in playlists) {
-        if (p.uri !in organizedUris) items.add(LibraryItem.PlaylistRow(p, null))
-    }
-    return items
 }

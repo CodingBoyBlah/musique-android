@@ -105,6 +105,7 @@ fun SharedTransitionScope.LikedScreen(
     onBack: () -> Unit,
     onArtistClick: (Artist) -> Unit,
     onArtworkClick: (Album) -> Unit,
+    onFindSongs: () -> Unit = {},
 ) {
     val spirc = viewModel.spirc
     val tracks by viewModel.likedTracks.collectAsState()
@@ -259,6 +260,36 @@ fun SharedTransitionScope.LikedScreen(
                                 .fillMaxWidth()
                                 .padding(horizontal = MusiqueDimens.screenPadding, vertical = 4.dp)
                         )
+                    }
+                }
+
+                if (tracks.isEmpty() && totalCount == 0 && !isRefreshing && searchQuery.isBlank()) {
+                    item(key = "liked_empty") {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 32.dp, vertical = 40.dp),
+                        ) {
+                            Text(
+                                stringResource(R.string.liked_empty_title),
+                                style = MusiqueType.sectionTitle,
+                                color = MusiqueColors.textPrimary,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            )
+                            Text(
+                                stringResource(R.string.liked_empty_body),
+                                style = MusiqueType.body,
+                                color = MusiqueColors.textSecondary,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            app.musique.ui.components.bottomsheet.PillButton(
+                                text = stringResource(R.string.liked_find_songs),
+                                onClick = onFindSongs,
+                            )
+                        }
                     }
                 }
 

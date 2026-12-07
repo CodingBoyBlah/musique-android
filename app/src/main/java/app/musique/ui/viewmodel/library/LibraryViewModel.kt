@@ -1,45 +1,47 @@
 package app.musique.ui.viewmodel.library
 
 import android.util.Log
-import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.musique.core.EpisodeDetails
 import app.musique.core.SpClient
-import app.musique.core.UserProfile
-import app.musique.core.model.Album
+import app.musique.core.library.LibraryChip
+import app.musique.core.library.LibraryClient
+import app.musique.core.library.LibraryEntry
+import app.musique.core.library.LibraryKind
+import app.musique.core.library.LibraryPage
+import app.musique.core.library.LibraryPrefs
+import app.musique.core.library.PinResult
 import app.musique.core.model.Episode
-import app.musique.core.model.OutifyUri
 import app.musique.core.model.PlayableAudio
-import app.musique.core.model.Playlist
-import app.musique.core.model.PlaylistFolder
-import app.musique.core.model.Profile
-import app.musique.core.model.Show
-import app.musique.core.model.Track
-import app.musique.core.model.getCover
 import app.musique.core.model.toOutifyUri
 import app.musique.core.model.toPlayableAudio
-import app.musique.core.model.toSpotifyUri
 import app.musique.core.spirc.SpircController
 import app.musique.core.spirc.SpircWrapper
 import app.musique.data.metadata.Metadata
 import app.musique.data.repository.LikedRepository
-import app.musique.data.repository.SettingsRepository
+import app.musique.data.repository.PlaylistEditor
+import app.musique.data.repository.PlaylistLibraryChanges
 import app.musique.playback.PlaybackStateHolder
+import app.musique.ui.GlobalPopupController
+import app.musique.ui.PopupSpec
 import dagger.hilt.android.lifecycle.HiltViewModel
 import jakarta.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -47,286 +49,360 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 
-enum class LibraryTab { Playlists, Albums, Shows, Episodes }
+private const val PAGE_SIZE = 50
 
-data class LibraryState(
-    val playlists: List<Playlist> = emptyList(),
-    val albums: List<Album> = emptyList(),
-    val shows: List<Show> = emptyList(),
-    val episodes: List<Episode> = emptyList(),
-    val tracks: List<Track> = emptyList(),
-    val folders: List<PlaylistFolder> = emptyList(),
-    val selectedTab: LibraryTab = LibraryTab.Playlists,
+data class LibraryUiState(
+    val items: List<LibraryEntry> = emptyList(),
+    val total: Int = 0,
+    val availableFilters: List<LibraryChip> = emptyList(),
+    val selectedFilters: List<String> = emptyList(),
+    val availableSorts: List<LibraryChip> = emptyList(),
+    val sort: String? = null,
+    val sortName: String? = null,
+    val grid: Boolean = false,
+    val query: String = "",
+    val folderUri: String? = null,
+    val folderName: String? = null,
+    val isLoading: Boolean = true,
+    val isLoadingMore: Boolean = false,
     val error: String? = null,
-    val isLoadingAlbums: Boolean = false,
-    val isLoadingShows: Boolean = false,
-    val isLoadingEpisodes: Boolean = false,
-    val isLoadingTracks: Boolean = false,
-    val episodeShowUris: Map<String, String> = emptyMap(),
-)
+) {
+    val hasMore: Boolean get() = items.size < total
+}
+
+/** A folder you can move a playlist or folder into, with its nesting depth for the picker. */
+data class FolderChoice(val uri: String, val name: String, val depth: Int)
 
 @HiltViewModel
 class LibraryViewModel @Inject constructor(
     private val metadata: Metadata,
-    private val json: Json,
-    private val userProfile: UserProfile,
-    private val settingsRepository: SettingsRepository,
+    private val library: LibraryClient,
+    private val prefs: LibraryPrefs,
     private val spClient: SpClient,
     private val spirc: SpircWrapper,
     private val spircController: SpircController,
     private val playbackStateHolder: PlaybackStateHolder,
     private val likedRepository: LikedRepository,
+    private val playlistEditor: PlaylistEditor,
 ) : ViewModel() {
+
+    private val _state = MutableStateFlow(LibraryUiState())
+    val state: StateFlow<LibraryUiState> = _state.asStateFlow()
+
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    /** One-off notices for a snackbar or toast ("You can pin up to 4 items", errors). */
+    val messages: SharedFlow<String> = _messages
+
+    private val _folders = MutableStateFlow<List<FolderChoice>>(emptyList())
+    val folders: StateFlow<List<FolderChoice>> = _folders
+
+    val isRefreshing = MutableStateFlow(false)
+
+    private var started = false
+    private var loadJob: Job? = null
+    private val queryFlow = MutableStateFlow("")
+
+    private val _username = MutableStateFlow<String?>(null)
+    /** Signed-in username, to tell your own playlists (edit, delete) from followed ones. */
+    val username: StateFlow<String?> = _username
 
     init {
         viewModelScope.launch {
-            metadata.syncLikedPlaylists()
+            _username.value = withContext(Dispatchers.IO) { runCatching { spClient.username() }.getOrNull() }
         }
-        // Created, followed and deleted playlists show up (or go) at once, new ones on top.
+        viewModelScope.launch { runCatching { metadata.syncLikedPlaylists() } }
+        // Created, followed and deleted playlists elsewhere show up here too.
         viewModelScope.launch {
-            app.musique.data.repository.PlaylistLibraryChanges.changes.collect { change ->
-                val uri = change.uri
-                val updated = when (change) {
-                    is app.musique.data.repository.PlaylistLibraryChanges.Added ->
-                        listOf(uri) + playlistUris.value.filterNot { it.substringAfterLast(":") == uri.substringAfterLast(":") }
-                    is app.musique.data.repository.PlaylistLibraryChanges.Removed ->
-                        playlistUris.value.filterNot { it.substringAfterLast(":") == uri.substringAfterLast(":") }
-                }
-                playlistUris.value = updated
-                settingsRepository.saveCachedUris(updated)
+            PlaylistLibraryChanges.changes.collect {
+                delay(800)
+                reload(showSpinner = false)
+            }
+        }
+        @OptIn(FlowPreview::class)
+        viewModelScope.launch {
+            queryFlow.drop(1).debounce(300).distinctUntilChanged().collect { reload(showSpinner = false) }
+        }
+    }
+
+    /** Starts the root library (null) or one folder's contents. Safe to call on every composition. */
+    fun start(folderUri: String? = null) {
+        if (started) return
+        started = true
+        viewModelScope.launch {
+            val view = if (folderUri == null) prefs.load() else prefs.load().copy(filters = emptyList())
+            _state.update {
+                it.copy(sort = view.sort, grid = view.grid, selectedFilters = view.filters, folderUri = folderUri)
+            }
+            library.cached(view.filters, view.sort, folderUri)?.let { cached ->
+                if (_state.value.items.isEmpty()) applyPage(cached, append = false, isLoading = true)
+            }
+            reload(showSpinner = _state.value.items.isEmpty())
+        }
+    }
+
+    private fun applyPage(page: LibraryPage, append: Boolean, isLoading: Boolean = false) {
+        _state.update { current ->
+            val items = if (append) (current.items + page.items).distinctBy { it.uri } else page.items
+            current.copy(
+                items = items,
+                total = page.total,
+                availableFilters = page.availableFilters,
+                selectedFilters = page.selectedFilters.map { it.id }.ifEmpty { current.selectedFilters },
+                availableSorts = page.availableSorts.ifEmpty { current.availableSorts },
+                sort = page.selectedSort?.id ?: current.sort,
+                sortName = page.selectedSort?.name ?: current.sortName,
+                folderName = page.folderName ?: current.folderName,
+                isLoading = isLoading,
+                isLoadingMore = false,
+                error = null,
+            )
+        }
+    }
+
+    private fun reload(showSpinner: Boolean) {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
+            val s = _state.value
+            if (showSpinner) _state.update { it.copy(isLoading = true, error = null) }
+            try {
+                val page = library.page(s.selectedFilters, s.sort, s.query, s.folderUri, 0, PAGE_SIZE)
+                // Spotify drops filters it no longer offers (e.g. a sub-filter after the main one changed).
+                applyPage(page, append = false)
+                if (s.folderUri == null && s.query.isBlank()) persistView()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("LibraryViewModel", "libraryV3 failed", e)
+                _state.update { it.copy(isLoading = false, error = e.message ?: "Couldn't load Your Library") }
+            } finally {
+                isRefreshing.value = false
             }
         }
     }
 
-    private val _headerArtwork = mutableStateOf<String?>(null)
-    val headerArtwork = _headerArtwork
+    fun loadMore() {
+        val s = _state.value
+        if (s.isLoading || s.isLoadingMore || !s.hasMore) return
+        _state.update { it.copy(isLoadingMore = true) }
+        viewModelScope.launch {
+            try {
+                val page = library.page(s.selectedFilters, s.sort, s.query, s.folderUri, s.items.size, PAGE_SIZE)
+                applyPage(page, append = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.update { it.copy(isLoadingMore = false) }
+            }
+        }
+    }
 
-    private val playlistUris = MutableStateFlow<List<String>>(emptyList())
-    private var playlistsLoaded = false
+    private fun persistView() {
+        val s = _state.value
+        viewModelScope.launch { prefs.save(LibraryPrefs.View(s.sort, s.grid, s.selectedFilters)) }
+    }
 
-    private val albumUris = MutableStateFlow<List<String>>(emptyList())
-    private var albumsLoaded = false
+    fun refresh() {
+        isRefreshing.value = true
+        reload(showSpinner = false)
+        if (episodesLoaded) loadEpisodeUris(force = true)
+    }
 
-    private val showUris = MutableStateFlow<List<String>>(emptyList())
-    private var showsLoaded = false
+    fun retry() {
+        viewModelScope.launch {
+            spircController.restartAndAwaitReady("library retry")
+            reload(showSpinner = true)
+        }
+    }
+
+    /** Tapping a chip selects it (adding a sub-filter under the current one); tapping it again clears it. */
+    fun toggleFilter(id: String) {
+        val current = _state.value.selectedFilters
+        val next = if (id in current) current.takeWhile { it != id } else current + id
+        _state.update { it.copy(selectedFilters = next, items = emptyList(), total = 0) }
+        reload(showSpinner = true)
+    }
+
+    fun clearFilters() {
+        if (_state.value.selectedFilters.isEmpty()) return
+        _state.update { it.copy(selectedFilters = emptyList(), items = emptyList(), total = 0) }
+        reload(showSpinner = true)
+    }
+
+    fun setSort(id: String) {
+        if (id == _state.value.sort) return
+        _state.update { it.copy(sort = id, sortName = it.availableSorts.firstOrNull { s -> s.id == id }?.name) }
+        reload(showSpinner = true)
+    }
+
+    fun toggleGrid() {
+        _state.update { it.copy(grid = !it.grid) }
+        if (_state.value.folderUri == null) persistView()
+    }
+
+    fun setQuery(query: String) {
+        _state.update { it.copy(query = query) }
+        queryFlow.value = query
+    }
+
+    // --- Item actions -----------------------------------------------------------------------
+
+    private fun message(text: String) {
+        _messages.tryEmit(text)
+    }
+
+    private fun replace(uri: String, change: (LibraryEntry) -> LibraryEntry?) {
+        _state.update { s ->
+            s.copy(items = s.items.mapNotNull { if (it.uri == uri) change(it) else it })
+        }
+    }
+
+    fun setPinned(entry: LibraryEntry, pinned: Boolean, limitMessage: (Int) -> String) {
+        replace(entry.uri) { it.copy(pinned = pinned) }
+        viewModelScope.launch {
+            when (val result = library.setPinned(entry.uri, pinned)) {
+                PinResult.Done -> reload(showSpinner = false)
+                is PinResult.LimitReached -> {
+                    replace(entry.uri) { it.copy(pinned = false) }
+                    message(limitMessage(result.limit))
+                }
+
+                is PinResult.Failed -> {
+                    replace(entry.uri) { it.copy(pinned = !pinned) }
+                    message(result.reason)
+                }
+            }
+        }
+    }
+
+    /** Remove an album, artist, show or audiobook from Your Library, unfollow or delete a playlist. */
+    fun removeFromLibrary(entry: LibraryEntry) {
+        val before = _state.value
+        _state.update { s -> s.copy(items = s.items.filterNot { it.uri == entry.uri }, total = (s.total - 1).coerceAtLeast(0)) }
+        viewModelScope.launch {
+            val ok = runCatching {
+                when (entry.kind) {
+                    LibraryKind.Playlist -> playlistEditor.setInLibrary(entry.uri.substringAfterLast(":"), false)
+                    else -> {
+                        val removed = withContext(Dispatchers.IO) { spClient.deleteItems(arrayOf(entry.uri)) }
+                        check(removed) { "Spotify didn't remove it" }
+                        val id = entry.uri.substringAfterLast(":")
+                        when (entry.kind) {
+                            LibraryKind.Album -> metadata.removeLikedAlbum(entry.uri)
+                            LibraryKind.Show -> likedRepository.removeLikedShow(id)
+                            else -> Unit
+                        }
+                    }
+                }
+            }
+            ok.onFailure { e ->
+                _state.value = before.copy(query = _state.value.query)
+                message(e.message ?: "Couldn't remove it")
+            }
+        }
+    }
+
+    fun createFolder(name: String, moveInto: LibraryEntry? = null) {
+        viewModelScope.launch {
+            runCatching {
+                val uri = library.createFolder(name)
+                if (moveInto != null && uri.isNotBlank()) library.moveToFolder(moveInto.uri, uri)
+            }.onFailure { message(it.message ?: "Couldn't create the folder") }
+            reload(showSpinner = false)
+            _folders.value = emptyList()
+        }
+    }
+
+    fun renameFolder(entry: LibraryEntry, name: String) {
+        replace(entry.uri) { it.copy(name = name) }
+        viewModelScope.launch {
+            runCatching { library.renameFolder(entry.uri, name) }
+                .onFailure { message(it.message ?: "Couldn't rename the folder") }
+            reload(showSpinner = false)
+            _folders.value = emptyList()
+        }
+    }
+
+    fun deleteFolder(entry: LibraryEntry) {
+        viewModelScope.launch {
+            runCatching { library.deleteFolder(entry.uri) }
+                .onFailure { message(it.message ?: "Couldn't delete the folder") }
+            reload(showSpinner = false)
+            _folders.value = emptyList()
+        }
+    }
+
+    /** Move a playlist or folder into [folderUri], or out to the top of Your Library when null. */
+    fun moveToFolder(entry: LibraryEntry, folderUri: String?) {
+        if (_state.value.folderUri != folderUri) {
+            _state.update { s -> s.copy(items = s.items.filterNot { it.uri == entry.uri }) }
+        }
+        viewModelScope.launch {
+            runCatching { library.moveToFolder(entry.uri, folderUri) }
+                .onFailure { message(it.message ?: "Couldn't move it") }
+            reload(showSpinner = false)
+        }
+    }
+
+    /** Every folder in Your Library (nested ones indented), for the "Add to folder" picker. */
+    fun loadFolders() {
+        viewModelScope.launch {
+            val result = mutableListOf<FolderChoice>()
+            suspend fun walk(folderUri: String?, depth: Int) {
+                if (depth > 4) return
+                val page = runCatching {
+                    library.page(listOf("Playlists"), "Alphabetical", "", folderUri, 0, 200)
+                }.getOrNull() ?: return
+                page.items.filter { it.kind == LibraryKind.Folder }.forEach { folder ->
+                    result += FolderChoice(folder.uri, folder.name, depth)
+                    if (folder.folderFolders > 0) walk(folder.uri, depth + 1)
+                }
+            }
+            walk(null, 0)
+            _folders.value = result
+        }
+    }
+
+    /** Opens Spotify's edit details sheet with the playlist's real visibility and collaborative state. */
+    fun editPlaylist(entry: LibraryEntry) {
+        viewModelScope.launch {
+            val id = entry.uri.substringAfterLast(":")
+            val page = runCatching { playlistEditor.pageState(id) }.getOrNull()
+            val playlist = runCatching { metadata.getPlaylistMetadata(entry.uri, allowCached = true) }.getOrNull()
+            GlobalPopupController.show(
+                PopupSpec.ModifyPlaylist(
+                    playlistId = id,
+                    name = playlist?.attributes?.name ?: entry.name,
+                    description = playlist?.attributes?.description.orEmpty(),
+                    public = page?.isPublic ?: false,
+                    collaborative = playlist?.attributes?.isCollaborative ?: false,
+                )
+            )
+        }
+    }
+
+    // --- Your Episodes ----------------------------------------------------------------------
 
     private val episodeUris = MutableStateFlow<List<String>>(emptyList())
     private var episodesLoaded = false
-
-    private val _authors = MutableStateFlow<Map<String, Profile>>(emptyMap())
-    val authors: StateFlow<Map<String, Profile>> = _authors
-    val isRefreshing = MutableStateFlow(false)
-
-    private val artworkCache = mutableMapOf<String, String?>()
-    private val authorsCache = mutableMapOf<String, List<Profile>>()
-
-    private val foldersFlow = settingsRepository.folders
-
-    private val _error = MutableStateFlow<String?>(null)
-    private val _selectedTab = MutableStateFlow(LibraryTab.Playlists)
-    val selectedTab: StateFlow<LibraryTab> = _selectedTab
-
-    private val _isLoadingAlbums = MutableStateFlow(false)
-    private val _isLoadingShows = MutableStateFlow(false)
     private val _isLoadingEpisodes = MutableStateFlow(false)
-    private val _isLoadingTracks = MutableStateFlow(false)
-
+    val isLoadingEpisodes: StateFlow<Boolean> = _isLoadingEpisodes
     private val _episodeShowUris = MutableStateFlow<Map<String, String>>(emptyMap())
-
-    fun selectTab(tab: LibraryTab) {
-        _selectedTab.value = tab
-        when (tab) {
-            LibraryTab.Albums -> loadAlbumUris()
-            LibraryTab.Shows -> loadShowUris()
-            LibraryTab.Episodes -> loadEpisodeUris()
-            else -> {}
-        }
-    }
-
-    @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
-    val playlists: StateFlow<List<Playlist>> =
-        playlistUris
-            .flatMapLatest { uris ->
-                if (uris.isEmpty()) {
-                    flow { emit(emptyList()) }
-                } else {
-                    metadata.observePlaylists(uris)
-                }
-            }
-            .debounce(50)
-            .stateIn(
-                viewModelScope,
-                SharingStarted.WhileSubscribed(5000),
-                emptyList()
-            )
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val albums: StateFlow<List<Album>> =
-        albumUris
-            .flatMapLatest { uris ->
-                if (uris.isEmpty()) {
-                    flow { emit(emptyList()) }
-                } else {
-                    metadata.observeAlbums(uris)
-                }
-            }
-            .stateIn(
-                viewModelScope,
-                SharingStarted.WhileSubscribed(5000),
-                emptyList()
-            )
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val shows: StateFlow<List<Show>> =
-        showUris
-            .flatMapLatest { uris ->
-                if (uris.isEmpty()) {
-                    flow { emit(emptyList()) }
-                } else {
-                    metadata.observeShows(uris)
-                }
-            }
-            .stateIn(
-                viewModelScope,
-                SharingStarted.WhileSubscribed(5000),
-                emptyList()
-            )
+    val episodeShowUris: StateFlow<Map<String, String>> = _episodeShowUris
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val episodes: StateFlow<List<Episode>> =
         episodeUris
-            .flatMapLatest { uris ->
-                if (uris.isEmpty()) {
-                    flow { emit(emptyList()) }
-                } else {
-                    metadata.observeEpisodes(uris)
-                }
-            }
-            .stateIn(
-                viewModelScope,
-                SharingStarted.WhileSubscribed(5000),
-                emptyList()
-            )
-
-    val libraryState: StateFlow<LibraryState> = combine(
-        listOf(
-            playlists,
-            albums,
-            shows,
-            episodes,
-            foldersFlow,
-            _selectedTab,
-            _error,
-            _isLoadingAlbums,
-            _isLoadingShows,
-            _isLoadingEpisodes,
-            _isLoadingTracks,
-            _episodeShowUris
-        )
-    ) { values ->
-        LibraryState(
-            playlists = values[0] as List<Playlist>,
-            albums = values[1] as List<Album>,
-            shows = values[2] as List<Show>,
-            episodes = values[3] as List<Episode>,
-            folders = values[4] as List<PlaylistFolder>,
-            selectedTab = values[5] as LibraryTab,
-            error = values[6] as String?,
-            isLoadingAlbums = values[7] as Boolean,
-            isLoadingShows = values[8] as Boolean,
-            isLoadingEpisodes = values[9] as Boolean,
-            isLoadingTracks = values[10] as Boolean,
-            episodeShowUris = values[11] as Map<String, String>,
-        )
-    }.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5000),
-        LibraryState()
-    )
-
-    suspend fun getArtworkUrl(playlist: Playlist): String? {
-        artworkCache[playlist.uri]?.let { return it }
-        val url = playlist.getCover(metadata)
-        artworkCache[playlist.uri] = url
-        return url
-    }
-
-    fun loadPlaylistUris(force: Boolean = false) {
-        if (!force && playlistsLoaded) return
-        viewModelScope.launch {
-            isRefreshing.value = true
-            _error.value = null
-
-            val cached = settingsRepository.cachedUris.first()
-            if (cached.isNotEmpty()) {
-                playlistUris.value = cached
-            }
-
-            runCatching {
-                metadata.getPlaylistUris()
-            }.onSuccess { uris ->
-                playlistUris.value = uris
-                settingsRepository.saveCachedUris(uris)
-                playlistsLoaded = true
-            }.onFailure { e ->
-                Log.w("LibraryViewModel", "Failed to fetch playlist URIs", e)
-                _error.value = e.message ?: "Failed to load library"
-            }
-
-            isRefreshing.value = false
-        }
-    }
-
-    fun loadAlbumUris(force: Boolean = false) {
-        if (!force && albumsLoaded) return
-        viewModelScope.launch {
-            _isLoadingAlbums.value = true
-
-            runCatching {
-                val raw = withContext(Dispatchers.IO) { spClient.getSavedItems(SpClient.ALBUMS) }
-                raw.split(",").filter { it.isNotBlank() }
-            }.onSuccess { uris ->
-                albumUris.value = uris
-                albumsLoaded = true
-            }.onFailure { e ->
-                Log.w("LibraryViewModel", "Failed to fetch album URIs", e)
-            }
-
-            _isLoadingAlbums.value = false
-        }
-    }
-
-    fun loadShowUris(force: Boolean = false) {
-        if (!force && showsLoaded) return
-        viewModelScope.launch {
-            _isLoadingShows.value = true
-
-            runCatching {
-                val raw = withContext(Dispatchers.IO) { spClient.getSavedItems(SpClient.SHOWS) }
-                raw.split(",").filter { it.isNotBlank() }
-            }.onSuccess { uris ->
-                showUris.value = uris
-                showsLoaded = true
-            }.onFailure { e ->
-                Log.w("LibraryViewModel", "Failed to fetch show URIs", e)
-            }
-
-            _isLoadingShows.value = false
-        }
-    }
+            .flatMapLatest { uris -> if (uris.isEmpty()) flow { emit(emptyList()) } else metadata.observeEpisodes(uris) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun loadEpisodeUris(force: Boolean = false) {
         if (!force && episodesLoaded) return
         viewModelScope.launch {
             _isLoadingEpisodes.value = true
-
             runCatching {
                 val pairs = metadata.getSavedEpisodeInfo()
-                val uris = pairs.map { it.first }
-                val showMap = pairs.associate { it.first to it.second }
-                uris to showMap
+                pairs.map { it.first } to pairs.associate { it.first to it.second }
             }.onSuccess { (uris, showMap) ->
                 episodeUris.value = uris
                 _episodeShowUris.value = showMap
@@ -334,7 +410,6 @@ class LibraryViewModel @Inject constructor(
             }.onFailure { e ->
                 Log.w("LibraryViewModel", "Failed to fetch episode URIs", e)
             }
-
             _isLoadingEpisodes.value = false
         }
     }
@@ -347,120 +422,16 @@ class LibraryViewModel @Inject constructor(
         .map { it.isPlaying }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
-    fun load(track: Track) {
-        spirc.load(OutifyUri.Liked, track.toSpotifyUri())
-    }
-
-    fun loadHeaderArtwork(playlists: List<Playlist>) {
-        if (_headerArtwork.value != null) return
-        if (playlists.isNotEmpty()) {
-            viewModelScope.launch {
-                _headerArtwork.value =
-                    getArtworkUrl(playlists.random())
-            }
-        }
-    }
-
-    suspend fun getAuthors(playlist: Playlist): List<Profile> = coroutineScope {
-        authorsCache[playlist.uri]?.let { return@coroutineScope it }
-
-        val ids = playlist.contents
-            .map { it.attributes.addedBy }
-            .distinct()
-
-        val profiles = ids.map { id ->
-            async(Dispatchers.IO) {
-                _authors.value[id]?.let { return@async it }
-
-                val jsonRaw = try {
-                    userProfile.getUserProfile(id)
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                    null
-                } ?: return@async null
-
-                val profile = try {
-                    json.decodeFromString<Profile>(jsonRaw)
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                    return@async null
-                }
-
-                _authors.update { current -> current + (id to profile) }
-                profile
-            }
-        }.awaitAll()
-            .filterNotNull()
-
-        authorsCache[playlist.uri] = profiles
-        profiles
-    }
-
-    fun retry() {
-        viewModelScope.launch {
-            spircController.restartAndAwaitReady("library retry")
-            refresh()
-        }
-    }
-
     fun playEpisode(episode: Episode) {
-        spirc.load(episode.toOutifyUri())
-        playbackStateHolder.setAudio(episode.toPlayableAudio())
+        val showUri = episode.showUri.ifBlank { _episodeShowUris.value[episode.uri].orEmpty() }.ifBlank { null }
+        playEpisodeFromResumePoint(viewModelScope, spirc, spClient, playbackStateHolder, episode, showUri)
     }
 
-    suspend fun resolveEpisodeDetails(episodeId: String): EpisodeDetails? {
-        return withContext(Dispatchers.IO) {
-            runCatching {
-                val raw = spClient.getEpisodeDetails(episodeId)
-                val checked = spClient.checkAndHandleError(raw, "resolveEpisodeDetails:$episodeId")
-                EpisodeDetails.fromJson(checked)
-            }.getOrNull()
-        }
-    }
-
-    fun refresh() {
-        playlistsLoaded = false
-        artworkCache.clear()
-        authorsCache.clear()
-        loadPlaylistUris(force = true)
-        loadAlbumUris(force = true)
-        loadShowUris(force = true)
-        loadEpisodeUris(force = true)
-    }
-
-    fun createFolder(folder: PlaylistFolder) {
-        viewModelScope.launch {
-            val current = settingsRepository.folders.first()
-            settingsRepository.saveFolders(current + folder)
-        }
-    }
-
-    fun updateFolder(folder: PlaylistFolder) {
-        viewModelScope.launch {
-            val current = settingsRepository.folders.first()
-            settingsRepository.saveFolders(current.map { if (it.id == folder.id) folder else it })
-        }
-    }
-
-    fun deleteFolder(folderId: String) {
-        viewModelScope.launch {
-            val current = settingsRepository.folders.first()
-            settingsRepository.saveFolders(current.filter { it.id != folderId })
-        }
-    }
-
-    fun movePlaylistToFolder(playlistUri: String, folderId: String?) {
-        viewModelScope.launch {
-            val current = settingsRepository.folders.first()
-            val updated = current.map { folder ->
-                if (folder.id == folderId) {
-                    if (playlistUri in folder.playlistIds) folder
-                    else folder.copy(playlistIds = folder.playlistIds + playlistUri)
-                } else {
-                    folder.copy(playlistIds = folder.playlistIds - playlistUri)
-                }
-            }
-            settingsRepository.saveFolders(updated)
-        }
+    suspend fun resolveEpisodeDetails(episodeId: String): EpisodeDetails? = withContext(Dispatchers.IO) {
+        runCatching {
+            val raw = spClient.getEpisodeDetails(episodeId)
+            val checked = spClient.checkAndHandleError(raw, "resolveEpisodeDetails:$episodeId")
+            EpisodeDetails.fromJson(checked)
+        }.getOrNull()
     }
 }

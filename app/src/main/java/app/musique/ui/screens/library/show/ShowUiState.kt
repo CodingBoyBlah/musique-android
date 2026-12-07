@@ -16,4 +16,8 @@ data class ShowUiState(
     val consumptionOrder: ConsumptionOrder? = null,
     val hasMore: Boolean = false,
     val error: String? = null,
+    /** Oldest episodes first instead of Spotify's newest-first list. */
+    val oldestFirst: Boolean = false,
+    /** Hide episodes you've finished. */
+    val unplayedOnly: Boolean = false,
 )
