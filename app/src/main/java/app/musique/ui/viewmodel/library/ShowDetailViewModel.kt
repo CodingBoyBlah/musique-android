@@ -49,7 +49,11 @@ class ShowDetailViewModel @Inject constructor(
     private val likedRepository: LikedRepository,
     private val episodeDao: EpisodeDao,
     private val savedStateHandle: SavedStateHandle,
+    private val library: app.musique.core.library.LibraryClient,
 ) : ViewModel() {
+
+    /** Episodes you marked as played, which count as played next to finished resume points. */
+    val finishedEpisodes: StateFlow<Set<String>?> = library.finishedEpisodes
 
     private val _uiState = MutableStateFlow(
         savedStateHandle.get<String>(SHOW_STATE_KEY)?.let {
@@ -63,6 +67,7 @@ class ShowDetailViewModel @Inject constructor(
     val uiState: StateFlow<ShowUiState> = _uiState
 
     init {
+        viewModelScope.launch { runCatching { library.loadFinished() } }
         // Restoring user selected consumption order
         savedStateHandle.get<String>("consumption_order")?.let { name ->
             runCatching { ConsumptionOrder.valueOf(name) }.getOrNull()?.let { restored ->

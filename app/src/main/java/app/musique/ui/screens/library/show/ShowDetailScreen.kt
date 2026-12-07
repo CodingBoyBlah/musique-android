@@ -112,7 +112,10 @@ fun SharedTransitionScope.ShowDetailScreen(
             val show = uiState.show!!
             val totalEpisodes = show.episodes.size
             val allEpisodes = uiState.episodes
-            val episodes = if (uiState.unplayedOnly) allEpisodes.filter { !it.fullyPlayed } else allEpisodes
+            val finished by viewModel.finishedEpisodes.collectAsState()
+            val episodes = if (uiState.unplayedOnly) {
+                allEpisodes.filter { !it.fullyPlayed && finished?.contains(it.uri) != true }
+            } else allEpisodes
             val isLoadingMore = uiState.isLoadingMore
             val hasMore = uiState.hasMore
             val effectiveOrder = uiState.consumptionOrder ?: show.consumptionOrder

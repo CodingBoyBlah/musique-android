@@ -24,6 +24,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.TaskAlt
+import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -201,6 +203,15 @@ fun EpisodeScreen(
                                 if (state.isSaved) R.string.episode_remove_from_your_episodes else R.string.episode_add_to_your_episodes
                             ),
                             tint = if (state.isSaved) MaterialTheme.colorScheme.primary else MusiqueColors.textPrimary,
+                        )
+                    }
+                    IconButton(onClick = viewModel::toggleMarkedPlayed) {
+                        Icon(
+                            imageVector = if (state.fullyPlayed) Icons.Rounded.TaskAlt else Icons.Outlined.TaskAlt,
+                            contentDescription = stringResource(
+                                if (state.fullyPlayed) R.string.episode_mark_unplayed else R.string.episode_mark_played
+                            ),
+                            tint = if (state.fullyPlayed) MaterialTheme.colorScheme.primary else MusiqueColors.textPrimary,
                         )
                     }
                     IconButton(onClick = { shareSpotifyLink(context, episode.uri, episode.name) }) {

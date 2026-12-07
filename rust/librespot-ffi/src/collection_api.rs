@@ -86,6 +86,31 @@ pub async fn saved_tracks(session: &Session) -> Result<Vec<SavedItem>, Error> {
 
 /// Complete membership snapshot for one type, authenticated by the playback session.
 pub async fn saved_items(session: &Session, kind: CollectionType) -> Result<Vec<SavedItem>, Error> {
+    saved_items_in(session, kind, kind.set()).await
+}
+
+/// Episodes you marked as played, the `markedasfinished` set the official clients write.
+const FINISHED_SET: &str = "markedasfinished";
+
+pub async fn finished_episodes(session: &Session) -> Result<Vec<SavedItem>, Error> {
+    saved_items_in(session, CollectionType::Episodes, FINISHED_SET).await
+}
+
+/// Mark episodes as played (or back to unplayed), like "Mark as played" in Spotify.
+pub async fn set_finished(session: &Session, uris: &[String], finished: bool) -> Result<(), Error> {
+    let mut items = Vec::new();
+    for uri in uris {
+        if CollectionType::from_uri(uri)? != Some(CollectionType::Episodes) {
+            return Err(Error::invalid_argument("only episodes can be marked as played"));
+        }
+        if !items.contains(&uri.as_str()) {
+            items.push(uri.as_str());
+        }
+    }
+    write_sets(session, vec![(FINISHED_SET, items)], finished).await
+}
+
+async fn saved_items_in(session: &Session, kind: CollectionType, set: &str) -> Result<Vec<SavedItem>, Error> {
     let username = session.username();
     let expected = crate::collection_session::identity(session)?;
     collect_pages(kind, |token| {
@@ -93,7 +118,7 @@ pub async fn saved_items(session: &Session, kind: CollectionType) -> Result<Vec<
         let expected = &expected;
         async move {
             crate::collection_session::ensure_current(expected)?;
-            let body = page_request(username, kind.set(), &token)?;
+            let body = page_request(username, set, &token)?;
             let raw = crate::sync_request::paced(|| {
                 let expected = &expected;
                 let body = &body;
@@ -192,7 +217,10 @@ fn headers() -> HeaderMap {
 
 /// Save/remove native collection items. Other URI types must use their own APIs.
 pub async fn set_saved(session: &Session, uris: &[String], saved: bool) -> Result<(), Error> {
-    let batches = write_batches(uris)?;
+    write_sets(session, write_batches(uris)?, saved).await
+}
+
+async fn write_sets(session: &Session, batches: Vec<(&str, Vec<&str>)>, saved: bool) -> Result<(), Error> {
     let expected = crate::collection_session::identity(session)?;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)

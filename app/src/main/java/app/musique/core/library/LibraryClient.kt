@@ -30,6 +30,10 @@ class LibraryNative @Inject constructor() {
     external fun renameFolder(folderUri: String, name: String): String?
     external fun deleteFolder(folderUri: String): String?
     external fun moveToFolder(itemUri: String, folderUri: String?): String?
+
+    /** Episodes marked as played (the `markedasfinished` collection set), as a JSON array of uris. */
+    external fun finishedEpisodes(): String?
+    external fun setFinished(uris: Array<String>, finished: Boolean): String?
 }
 
 enum class LibraryKind { Playlist, Album, Artist, Show, Audiobook, Folder, LikedSongs, YourEpisodes, PreRelease, Event }
@@ -137,6 +141,27 @@ class LibraryClient @Inject constructor(
     suspend fun renameFolder(folderUri: String, name: String) = io { native.renameFolder(folderUri, name); Unit }
     suspend fun deleteFolder(folderUri: String) = io { native.deleteFolder(folderUri); Unit }
     suspend fun moveToFolder(itemUri: String, folderUri: String?) = io { native.moveToFolder(itemUri, folderUri); Unit }
+
+    private val finished = kotlinx.coroutines.flow.MutableStateFlow<Set<String>?>(null)
+
+    /** Episodes you marked as played; loaded once, then kept in step with [setFinished]. */
+    val finishedEpisodes: kotlinx.coroutines.flow.StateFlow<Set<String>?> = finished
+
+    suspend fun loadFinished(force: Boolean = false): Set<String> {
+        finished.value?.takeIf { !force }?.let { return it }
+        val loaded = io {
+            val raw = native.finishedEpisodes().orEmpty()
+            (json.parseToJsonElement(raw) as JsonArray).mapNotNull { (it as? JsonPrimitive)?.content }.toSet()
+        }
+        finished.value = loaded
+        return loaded
+    }
+
+    /** Mark as played, or back to unplayed, like Spotify's "Mark as played". */
+    suspend fun setFinished(episodeUri: String, isFinished: Boolean) {
+        io { native.setFinished(arrayOf(episodeUri), isFinished) }
+        finished.value = finished.value?.let { if (isFinished) it + episodeUri else it - episodeUri }
+    }
 
     fun clearCache() {
         runCatching { File(context.cacheDir, "library_v3").deleteRecursively() }

@@ -3,6 +3,7 @@ package app.musique.ui.viewmodel.library
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.musique.core.SpClient
+import app.musique.core.library.LibraryClient
 import app.musique.core.model.Episode
 import app.musique.core.model.PlayableAudio
 import app.musique.core.spirc.SpircWrapper
@@ -29,6 +30,8 @@ data class EpisodeUiState(
     val fullyPlayed: Boolean = false,
     val resumePositionMs: Long = 0,
     val isSaved: Boolean = false,
+    /** In your "marked as played" set (Spotify shows it as played even with a partial resume point). */
+    val markedPlayed: Boolean = false,
     val error: String? = null,
 )
 
@@ -39,6 +42,7 @@ class EpisodeDetailViewModel @Inject constructor(
     private val spirc: SpircWrapper,
     private val playbackStateHolder: PlaybackStateHolder,
     private val likedRepository: LikedRepository,
+    private val library: LibraryClient,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(EpisodeUiState())
@@ -77,11 +81,15 @@ class EpisodeDetailViewModel @Inject constructor(
                     isSaved = saved,
                 )
             }
+            launch {
+                val marked = runCatching { library.loadFinished() }.getOrNull()?.contains(episode.uri) == true
+                _state.update { it.copy(markedPlayed = marked, fullyPlayed = it.fullyPlayed || marked) }
+            }
             fetchEpisodeDetails(spClient, episode.id)?.let { details ->
                 _state.update {
                     it.copy(
                         showUri = details.showUri.ifBlank { it.showUri },
-                        fullyPlayed = details.fullyPlayed,
+                        fullyPlayed = details.fullyPlayed || it.markedPlayed,
                         resumePositionMs = details.resumePositionMs,
                     )
                 }
@@ -97,6 +105,19 @@ class EpisodeDetailViewModel @Inject constructor(
             return
         }
         playEpisodeFromResumePoint(viewModelScope, spirc, spClient, playbackStateHolder, episode, s.showUri)
+    }
+
+    /** Mark as played, or back to unplayed (Spotify's "Mark as not started" only clears your mark). */
+    fun toggleMarkedPlayed() {
+        val s = _state.value
+        val episode = s.episode ?: return
+        val mark = !s.fullyPlayed
+        _state.update { it.copy(markedPlayed = mark, fullyPlayed = mark) }
+        viewModelScope.launch {
+            runCatching { library.setFinished(episode.uri, mark) }.onFailure {
+                _state.update { it.copy(markedPlayed = s.markedPlayed, fullyPlayed = s.fullyPlayed) }
+            }
+        }
     }
 
     /** Add to / remove from Your Episodes. */

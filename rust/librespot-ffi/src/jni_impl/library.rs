@@ -150,3 +150,35 @@ pub extern "system" fn move_to_folder(
         finish(&mut env, "move the item", result)
     })
 }
+
+/// Episodes marked as played, as a JSON array of uris.
+#[unsafe(export_name = "Java_app_musique_core_library_LibraryNative_finishedEpisodes")]
+pub extern "system" fn finished_episodes(mut env: JNIEnv, _this: JObject) -> jstring {
+    crate::jni_utils::guard("LibraryNative.finishedEpisodes", std::ptr::null_mut(), || {
+        let result = (|| {
+            let session = session()?;
+            let items = block(crate::collection_api::finished_episodes(&session))?;
+            let uris: Vec<&str> = items.iter().map(|item| item.uri.as_str()).collect();
+            serde_json::to_string(&uris).map_err(Error::internal)
+        })();
+        finish(&mut env, "load played episodes", result)
+    })
+}
+
+#[unsafe(export_name = "Java_app_musique_core_library_LibraryNative_setFinished")]
+pub extern "system" fn set_finished(
+    mut env: JNIEnv,
+    _this: JObject,
+    uris: JObjectArray,
+    finished: jboolean,
+) -> jstring {
+    crate::jni_utils::guard("LibraryNative.setFinished", std::ptr::null_mut(), || {
+        let result = (|| {
+            let uris = strings(&mut env, &uris)?;
+            let session = session()?;
+            block(crate::collection_api::set_finished(&session, &uris, finished != 0))?;
+            Ok(String::new())
+        })();
+        finish(&mut env, "mark the episode", result)
+    })
+}

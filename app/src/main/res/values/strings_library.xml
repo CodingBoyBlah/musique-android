@@ -88,6 +88,8 @@
     <string name="episode_resume">Resume</string>
     <string name="episode_description">Episode description</string>
     <string name="episode_details">Episode details</string>
+    <string name="episode_mark_played">Mark as played</string>
+    <string name="episode_mark_unplayed">Mark as unplayed</string>
     <string name="show_sort_newest">Newest first</string>
     <string name="show_sort_oldest">Oldest first</string>
     <string name="show_filter_unplayed">Unplayed</string>
