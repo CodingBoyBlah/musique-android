@@ -125,6 +125,39 @@ class LibraryClient @Inject constructor(
         page
     }
 
+    /**
+     * Every library playlist [account] can add songs to (own or collaborative), folders included,
+     * in Spotify's library order. Used by "Add to playlist", which must not depend on which
+     * playlists happen to be cached locally.
+     */
+    suspend fun editablePlaylists(account: String): List<LibraryEntry> {
+        val playlists = LinkedHashMap<String, LibraryEntry>()
+        val folders = mutableSetOf<String>()
+        val remaining = mutableListOf<String?>(null)
+        while (remaining.isNotEmpty()) {
+            val folder = remaining.removeAt(0)
+            var offset = 0
+            do {
+                val page = page(
+                    filters = listOf("Playlists"), order = null, folderUri = folder,
+                    offset = offset, limit = 200, cacheFirstPage = false,
+                )
+                for (entry in page.items) {
+                    when (entry.kind) {
+                        LibraryKind.Playlist -> {
+                            val owner = entry.ownerUsername ?: entry.ownerUri?.removePrefix("spotify:user:")
+                            if (owner == account || entry.canEditItems) playlists.putIfAbsent(entry.uri, entry)
+                        }
+                        LibraryKind.Folder -> if (folders.add(entry.uri)) remaining.add(entry.uri)
+                        else -> Unit
+                    }
+                }
+                offset += page.items.size
+            } while (page.items.isNotEmpty() && offset < page.total)
+        }
+        return playlists.values.toList()
+    }
+
     /** All owned library playlists, including ones inside folders. */
     suspend fun ownedPlaylistUris(account: String): Set<String> {
         val playlists = mutableSetOf<String>()

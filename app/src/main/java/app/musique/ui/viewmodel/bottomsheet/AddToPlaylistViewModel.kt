@@ -3,6 +3,9 @@ package app.musique.ui.viewmodel.bottomsheet
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.musique.core.SpClient
+import app.musique.core.library.LibraryClient
+import app.musique.core.library.LibraryEntry
+import app.musique.core.model.PlaylistAttributes
 import app.musique.core.model.CoverSize
 import app.musique.core.model.Playlist
 import app.musique.core.model.Track
@@ -16,6 +19,7 @@ import app.musique.ui.notifications.InAppNotificationController
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
@@ -30,7 +34,20 @@ class AddToPlaylistViewModel @Inject constructor(
     private val spClient: SpClient,
     private val metadata: Metadata,
     private val editor: PlaylistEditor,
+    private val library: LibraryClient,
 ) : ViewModel() {
+    /** Spotify's own list of playlists you can edit; the Room cache only knows opened ones. */
+    private val libraryPlaylists = MutableStateFlow<List<LibraryEntry>>(emptyList())
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            val account = runCatching { spClient.username() }.getOrNull() ?: return@launch
+            runCatching { library.editablePlaylists(account) }
+                .onSuccess { libraryPlaylists.value = it }
+                .onFailure { if (it is CancellationException) throw it }
+        }
+    }
+
     private val usernameFlow = flow {
         emit(spClient.username() ?: "no-username")
     }.flowOn(Dispatchers.IO).stateIn(
@@ -59,9 +76,10 @@ class AddToPlaylistViewModel @Inject constructor(
         usernameFlow,
         metadata.observeLikedPlaylistUris(),
         editor.newLibraryPlaylists,
-    ) { playlists, username, libraryUris, newPlaylists ->
-        val inLibrary = libraryUris.toSet() + newPlaylists.keys
-        playlists
+        libraryPlaylists,
+    ) { playlists, username, libraryUris, newPlaylists, fromLibrary ->
+        val inLibrary = libraryUris.toSet() + newPlaylists.keys + fromLibrary.map { it.uri }
+        val cached = playlists
             .filter { it.canModify(username) && !it.playlist.isDeletedByOwner }
             .filter { inLibrary.isEmpty() || it.playlist.uri in inLibrary }
             .sortedByDescending { it.playlist.timestamp }
@@ -71,6 +89,11 @@ class AddToPlaylistViewModel @Inject constructor(
                 val artwork = artworkCache.getOrPut(key) { playlist.getCover(metadata, CoverSize.MEDIUM) }
                 PlaylistUi(playlist = playlist, artworkUrl = artwork)
             }
+        // Library order first (Spotify's recents), then anything only the cache knows about.
+        val byUri = cached.associateBy { it.playlist.uri }
+        val libraryOrder = fromLibrary.mapTo(HashSet()) { it.uri }
+        fromLibrary.map { entry -> byUri[entry.uri] ?: entry.toPlaylistUi(username) } +
+            cached.filter { it.playlist.uri !in libraryOrder }
     }
         .flowOn(Dispatchers.Default)
         .stateIn(
@@ -146,6 +169,26 @@ class AddToPlaylistViewModel @Inject constructor(
     private fun toast(message: String) {
         InAppNotificationController.show(message, durationMillis = 2000L)
     }
+
+    private fun LibraryEntry.toPlaylistUi(account: String) = PlaylistUi(
+        playlist = Playlist(
+            id = uri.substringAfterLast(':'),
+            uri = uri,
+            ownerUsername = ownerUsername ?: ownerUri?.removePrefix("spotify:user:") ?: account,
+            revision = "",
+            length = songCount ?: 0,
+            attributes = PlaylistAttributes(
+                name = name,
+                description = "",
+                isCollaborative = canEditItems && (ownerUsername ?: account) != account,
+                isDeletedByOwner = false,
+                pictureId = "",
+            ),
+            contents = emptyList(),
+            timestamp = 0L,
+        ),
+        artworkUrl = imageUrl,
+    )
 
     data class PlaylistUi(
         val playlist: Playlist,
