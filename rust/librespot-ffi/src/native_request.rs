@@ -57,8 +57,13 @@ pub async fn request_guarded(
                 format!("{} {}", token.token_type, token.access_token),
             )
             .header(CLIENT_TOKEN, client_token)
-            .header("app-platform", "WebPlayer")
-            .body(Bytes::copy_from_slice(body))?;
+            .header("app-platform", "WebPlayer");
+        let request = if method == Method::GET && endpoint.starts_with("/playlist/v2/user/") {
+            request.header(http::header::CACHE_CONTROL, "no-cache")
+        } else {
+            request
+        };
+        let request = request.body(Bytes::copy_from_slice(body))?;
         ensure_current(expected)?;
         // HttpClient retries explicit 429s, but not transport failures after a mutation.
         guard()?;

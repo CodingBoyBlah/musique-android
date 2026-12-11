@@ -3,18 +3,38 @@ use crate::{
     collection_session::{self, CollectionSession},
     native_request,
 };
-use http::Method;
-use librespot_core::{Error, Session, SpotifyId, SpotifyUri};
+use http::{Method, StatusCode};
+use librespot_core::{Error, Session, SpotifyId, SpotifyUri, http_client::HttpClientError};
 use librespot_protocol::playlist4_external::{
     Add, ChangeInfo, CreateListReply, Delta, Item, ItemAttributes, ItemAttributesPartialState,
-    ListAttributeKind, ListAttributes, ListAttributesPartialState, ListChanges, Mov, Op, OpList, Rem,
+    ListAttributeKind, ListAttributes, ListAttributesPartialState, ListChanges, Mov, Op, Rem,
     SelectedListContent, SourceInfo, UpdateItemAttributes, UpdateListAttributes, op::Kind,
     source_info::Client,
 };
 use protobuf::{Message, MessageField};
 use std::collections::HashSet;
+use std::time::Duration;
 
 const PAGE: usize = 1000;
+
+#[derive(Debug, thiserror::Error)]
+#[error("playlist revision conflict; refresh and retry")]
+struct RevisionConflict;
+
+#[derive(Debug, thiserror::Error)]
+#[error("couldn't add the new playlist to Your Library: {source}")]
+pub(crate) struct PlaylistSaveError {
+    pub(crate) id: String,
+    source: Error,
+}
+
+fn is_revision_conflict(error: &Error) -> bool {
+    error.error.is::<RevisionConflict>()
+        || matches!(
+            error.error.downcast_ref::<HttpClientError>(),
+            Some(HttpClientError::StatusCode(StatusCode::CONFLICT))
+        )
+}
 
 pub fn playlist_id(id: &str) -> Result<String, Error> {
     Ok(SpotifyId::from_base62(id)?.to_base62())
@@ -193,9 +213,7 @@ pub(crate) async fn edit(
     .await?;
     let reply = SelectedListContent::parse_from_bytes(&raw)?;
     if reply.multiple_heads() || reply.changes_require_resync() {
-        return Err(Error::unavailable(
-            "playlist revision conflict; refresh and retry",
-        ));
+        return Err(Error::unavailable(RevisionConflict));
     }
     if reply.revision().is_empty() && reply.resulting_revisions.is_empty() {
         return Err(Error::data_loss("playlist edit was not confirmed"));
@@ -335,6 +353,12 @@ async fn visibility(
     edit(session, expected, &path, &content, vec![op]).await
 }
 
+fn create_changes(attributes: Op) -> ListChanges {
+    let mut body = changes(&[], vec![attributes]);
+    body.clear_base_revision();
+    body
+}
+
 pub async fn create(
     session: &Session,
     name: &str,
@@ -344,15 +368,38 @@ pub async fn create(
 ) -> Result<String, Error> {
     validate_attributes(name, public, collaborative)?;
     let expected = collection_session::identity(session)?;
-    // Creation takes an OpList, unlike the ListChanges used by /changes.
-    let mut ops = OpList::new();
-    ops.ops.push(attributes(name, description, collaborative));
-    let raw = post(session, &expected, "/playlist/v2/playlist", &ops).await?;
+    let attributes = attributes(name, description, collaborative);
+    let body = create_changes(attributes.clone());
+    let raw = post(session, &expected, "/playlist/v2/playlist", &body).await?;
     let reply = CreateListReply::parse_from_bytes(&raw)?;
     let uri = playlist_uri(reply.uri())?;
-    save_at_top(session, &expected, &uri).await?;
     let id = uri.trim_start_matches("spotify:playlist:").to_owned();
-    visibility(session, &expected, &id, public).await?;
+    let path = format!("/playlist/v2/playlist/{id}");
+    // Spotify can drop the attributes in the create request. Apply them to the new list.
+    let naming = match snapshot(session, &expected, &path).await {
+        Ok(content) => edit(session, &expected, &path, &content, vec![attributes]).await,
+        Err(error) => Err(error),
+    };
+    if let Err(error) = naming {
+        log::warn!("naming new playlist {id}: {error}");
+    }
+
+    save_at_top(session, &expected, &uri)
+        .await
+        .map_err(|source| {
+            Error::new(
+                source.kind,
+                PlaylistSaveError {
+                    id: id.clone(),
+                    source,
+                },
+            )
+        })?;
+    if public {
+        if let Err(error) = visibility(session, &expected, &id, true).await {
+            log::warn!("visibility of new playlist {id}: {error}");
+        }
+    }
     Ok(id)
 }
 
@@ -363,20 +410,63 @@ async fn save_at_top(
     uri: &str,
 ) -> Result<(), Error> {
     let path = rootlist_path(expected);
-    let content = snapshot(session, expected, &path).await?;
-    let present = content
-        .contents
-        .items
-        .iter()
-        .any(|item| playlist_uri(item.uri()).ok().as_deref() == Some(uri));
-    if present {
-        return Ok(());
+    let path = path.as_str();
+    save_with_fresh_rootlist(
+        uri,
+        || snapshot(session, expected, path),
+        |content| async move {
+            let mut insert = Add::new();
+            insert.set_from_index(0);
+            insert.items.push(item(uri));
+            let mut op = Op::new();
+            op.set_kind(Kind::ADD);
+            op.add = MessageField::some(insert);
+            edit(session, expected, path, &content, vec![op]).await
+        },
+    )
+    .await
+}
+
+async fn save_with_fresh_rootlist<S, SF, W, WF>(
+    uri: &str,
+    mut read: S,
+    mut write: W,
+) -> Result<(), Error>
+where
+    S: FnMut() -> SF,
+    SF: Future<Output = Result<SelectedListContent, Error>>,
+    W: FnMut(SelectedListContent) -> WF,
+    WF: Future<Output = Result<(), Error>>,
+{
+    const RETRIES: usize = 3;
+    let mut rejected_revisions = HashSet::new();
+    for attempt in 0..=RETRIES + 1 {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        let content = read().await?;
+        if content
+            .contents
+            .items
+            .iter()
+            .any(|item| playlist_uri(item.uri()).ok().as_deref() == Some(uri))
+        {
+            return Ok(());
+        }
+        // A resync response can follow an applied write. Wait for the read to move past
+        // that base revision before trying another insert, and use the last read to confirm.
+        if attempt > RETRIES || rejected_revisions.contains(content.revision()) {
+            continue;
+        }
+        let revision = content.revision().to_vec();
+        match write(content).await {
+            Err(error) if is_revision_conflict(&error) => {
+                rejected_revisions.insert(revision);
+            }
+            result => return result,
+        }
     }
-    let mut op = add(&[uri.to_owned()]);
-    let insert = op.add.mut_or_insert_default();
-    insert.set_add_last(false);
-    insert.set_add_first(true);
-    edit(session, expected, &path, &content, vec![op]).await
+    Err(Error::unavailable(RevisionConflict))
 }
 
 /// Follow (save to library) or unfollow one playlist. Deleting your own playlist is the same
@@ -857,17 +947,51 @@ mod tests {
     }
 
     #[test]
-    fn creation_uses_an_op_list_and_preserves_all_editable_attributes() {
-        let mut create = OpList::new();
-        create.ops.push(attributes("日本語 🎧", "", true));
-        let decoded = OpList::parse_from_bytes(&create.write_to_bytes().unwrap()).unwrap();
-        let values = &decoded.ops[0].update_list_attributes.new_attributes.values;
+    fn creation_uses_list_changes_without_a_base_revision() {
+        let create = create_changes(attributes("日本語 🎧", "A description", true));
+        let decoded = ListChanges::parse_from_bytes(&create.write_to_bytes().unwrap()).unwrap();
+        assert!(!decoded.has_base_revision());
+        assert!(decoded.want_resulting_revisions());
+        assert_eq!(decoded.deltas.len(), 1);
+        let delta = &decoded.deltas[0];
+        assert_eq!(delta.info.source.client(), Client::CLIENT);
+        assert_eq!(delta.ops.len(), 1);
+        let op = &delta.ops[0];
+        assert_eq!(op.kind(), Kind::UPDATE_LIST_ATTRIBUTES);
+        let values = &op.update_list_attributes.new_attributes.values;
         assert_eq!(values.name(), "日本語 🎧");
-        assert_eq!(values.description(), "");
+        assert_eq!(values.description(), "A description");
         assert!(values.collaborative());
         assert!(validate_attributes("", false, false).is_err());
         assert!(validate_attributes("name", true, true).is_err());
         assert!(validate_attributes("name", false, true).is_ok());
+    }
+
+    #[tokio::test]
+    async fn follows_with_a_fresh_revision_and_accepts_an_already_applied_insert() {
+        use std::future::ready;
+
+        let target = uri("playlist", 1);
+        let legacy = target.replacen("spotify:playlist:", "spotify:user:owner:playlist:", 1);
+        let mut reads = [
+            page(0, 0, b"before", &[]),
+            page(0, 0, b"before", &[]),
+            page(0, 0, b"fresh", &[]),
+            page(0, 1, b"applied", &[legacy]),
+        ]
+        .into_iter();
+        let mut written_revisions = Vec::new();
+        save_with_fresh_rootlist(
+            &target,
+            || ready(Ok(reads.next().unwrap())),
+            |content| {
+                written_revisions.push(content.revision().to_vec());
+                ready(Err(Error::unavailable(RevisionConflict)))
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(written_revisions, [b"before".to_vec(), b"fresh".to_vec()]);
     }
 
     #[tokio::test]

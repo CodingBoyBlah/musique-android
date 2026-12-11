@@ -1,6 +1,6 @@
 use jni::{
     JNIEnv,
-    objects::{JClass, JObjectArray, JString},
+    objects::{JClass, JObjectArray, JString, JThrowable, JValue},
     sys::{jboolean, jint, jobjectArray, jstring},
 };
 use librespot_core::{SpotifyId, SpotifyUri};
@@ -674,10 +674,33 @@ pub extern "system" fn create_playlist(
         },
         Err(e) => {
             error!("create_playlist api call failed: {e}");
-            throw_exception(&mut env, format!("create_playlist failed: {e}"));
+            let message = format!("create_playlist failed: {e}");
+            if let SpotifyApiError::Librespot(error) = &e
+                && let Some(pending) = error.error.downcast_ref::<crate::playlist_api::PlaylistSaveError>()
+            {
+                if let Err(error) = throw_playlist_save_exception(&mut env, &pending.id, &message) {
+                    error!("couldn't report the existing playlist id: {error}");
+                    if !env.exception_check().unwrap_or(true) {
+                        throw_exception(&mut env, message);
+                    }
+                }
+            } else {
+                throw_exception(&mut env, message);
+            }
             return std::ptr::null_mut();
         }
     }
+}
+
+fn throw_playlist_save_exception(env: &mut JNIEnv, id: &str, message: &str) -> jni::errors::Result<()> {
+    let id = env.new_string(id)?;
+    let message = env.new_string(message)?;
+    let exception = env.new_object(
+        "app/musique/core/PlaylistSaveException",
+        "(Ljava/lang/String;Ljava/lang/String;)V",
+        &[JValue::Object(&id), JValue::Object(&message)],
+    )?;
+    env.throw(JThrowable::from(exception))
 }
 
 #[unsafe(export_name = "Java_app_musique_core_SpClient_modifyPlaylist")]
