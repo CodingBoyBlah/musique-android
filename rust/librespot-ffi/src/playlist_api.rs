@@ -212,8 +212,13 @@ pub(crate) async fn edit(
     )
     .await?;
     let reply = SelectedListContent::parse_from_bytes(&raw)?;
+    // Both flags mean the server merged our ops onto a newer head (or wants the client to
+    // refetch); the change itself WAS applied, exactly as the official clients treat it.
+    // Reporting them as a conflict rolled back successful edits and made retries duplicate
+    // playlists. Real conflicts come back as HTTP 409, which `is_revision_conflict` catches.
     if reply.multiple_heads() || reply.changes_require_resync() {
-        return Err(Error::unavailable(RevisionConflict));
+        log::debug!("playlist edit merged on {path} (multiple_heads={}, resync={})",
+            reply.multiple_heads(), reply.changes_require_resync());
     }
     if reply.revision().is_empty() && reply.resulting_revisions.is_empty() {
         return Err(Error::data_loss("playlist edit was not confirmed"));
