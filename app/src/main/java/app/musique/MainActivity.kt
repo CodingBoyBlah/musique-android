@@ -142,7 +142,8 @@ import app.musique.ui.viewmodel.player.PlayerViewModel
 import app.musique.ui.viewmodel.player.QueueViewModel
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
@@ -162,7 +163,7 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var listeningTracker: app.musique.core.history.ListeningTracker
 
-    private val deepLinkFlow = MutableSharedFlow<Uri>(extraBufferCapacity = 1)
+    private val deepLinkChannel = Channel<Uri>(Channel.BUFFERED)
 
     @Volatile
     private var assistContentRoute: Route? = null
@@ -211,7 +212,7 @@ class MainActivity : ComponentActivity() {
         }
 
         intent?.data?.let {
-            deepLinkFlow.tryEmit(it)
+            deepLinkChannel.trySend(it)
         }
 
         setContent {
@@ -226,7 +227,7 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
 
         intent.data?.let {
-            deepLinkFlow.tryEmit(it)
+            deepLinkChannel.trySend(it)
         }
     }
 
@@ -244,7 +245,7 @@ class MainActivity : ComponentActivity() {
         val entryViewModelStoreProvider = rememberViewModelStoreProvider()
 
         LaunchedEffect(Unit) {
-            deepLinkFlow.collect { uri ->
+            deepLinkChannel.receiveAsFlow().collect { uri ->
                 val path = uri.lastPathSegment?.lowercase() ?: ""
                 if (path.endsWith(".outify")) {
                     PendingBackupImport.offer(uri)
@@ -759,11 +760,11 @@ class MainActivity : ComponentActivity() {
 
         // spotify:x:y (opaque)
         if (uri.scheme == "spotify" && uri.host == null) {
+            if (SpotifyLinkResolver.isBlendLink(uri)) {
+                return Route.BlendScreen(SpotifyLinkResolver.blendInvitationId(uri))
+            }
             val ssp = uri.schemeSpecificPart ?: return null
             val parts = ssp.split(":")
-            if (parts.firstOrNull() == "blend") {
-                return Route.BlendScreen(parts.drop(1).lastOrNull { it.isNotBlank() && it != "invitation" })
-            }
             if (parts.size == 2) {
                 val type = parts[0]
 
@@ -780,6 +781,9 @@ class MainActivity : ComponentActivity() {
 
         // spotify://x/y
         if (uri.scheme == "spotify" && uri.host != null) {
+            if (SpotifyLinkResolver.isBlendLink(uri)) {
+                return Route.BlendScreen(SpotifyLinkResolver.blendInvitationId(uri))
+            }
             val id = uri.lastPathSegment ?: return null
             val internalUri = "spotify:${uri.host}:$id"
             return when (uri.host) {
@@ -792,12 +796,12 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // https://open.spotify.com/x/y
-        if (uri.scheme == "https" && uri.host == "open.spotify.com") {
-            if (uri.pathSegments.firstOrNull() == "blend") {
+        // https://open.spotify.com/(intl-xx/)x/y
+        if ((uri.scheme == "https" || uri.scheme == "http") && uri.host.equals("open.spotify.com", ignoreCase = true)) {
+            if (SpotifyLinkResolver.isBlendLink(uri)) {
                 return Route.BlendScreen(SpotifyLinkResolver.blendInvitationId(uri))
             }
-            val segments = uri.pathSegments
+            val segments = SpotifyLinkResolver.openSpotifySegments(uri)
             if (segments.size >= 2) {
                 val type = segments[0]
                 val id = segments[1]

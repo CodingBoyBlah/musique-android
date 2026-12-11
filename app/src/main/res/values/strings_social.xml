@@ -31,6 +31,18 @@
     <string name="blend_invite_deleted">This Blend was deleted</string>
     <string name="blend_invite_full">This Blend is full</string>
     <string name="blend_open">Open Blend</string>
+    <string name="blend_invite_sheet_title">Invite to Blend</string>
+    <string name="blend_invite_sheet_body">Send this link to a friend. Once they join, Spotify creates your Blend playlist automatically.</string>
+    <string name="blend_share_link">Share invite</string>
+    <string name="blend_copy_link">Copy link</string>
+    <string name="blend_status_pending">Pending</string>
+    <string name="blend_status_pending_body">Waiting for your friend to open the link and join.</string>
+    <string name="blend_status_joined">Joined</string>
+    <string name="blend_status_joined_body">Your Blend playlist is ready.</string>
+    <string name="blend_check_status">Check status</string>
+    <string name="blend_join_with_link">Join with an invite link</string>
+    <string name="blend_join_link_hint">Paste a Spotify Blend invite link</string>
+    <string name="blend_join_link_invalid">That doesn\'t look like a Spotify Blend invite link</string>
 
     <!-- Special playlists -->
     <string name="special_made_for">Made for %1$s</string>
