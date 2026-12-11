@@ -7,8 +7,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -22,6 +24,8 @@ import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -58,6 +62,10 @@ class PlaylistMenuActions(
     val onOpenOwner: (() -> Unit)? = null,
     val isExcludedFromTaste: Boolean = false,
     val onToggleExcludeFromTaste: (() -> Unit)? = null,
+    val onGoToRadio: (() -> Unit)? = null,
+    val isPinned: Boolean = false,
+    val onTogglePin: (() -> Unit)? = null,
+    val onAddToFolder: (() -> Unit)? = null,
 )
 
 /** Spotify's playlist context menu, in the Cider sheet style. */
@@ -136,6 +144,9 @@ fun PlaylistActionsSheet(
                                 if (isPublic) R.string.playlist_make_private else R.string.playlist_make_public
                             ),
                             icon = if (isPublic) Icons.Rounded.Lock else Icons.Rounded.Public,
+                            supportingText = if (playlist.attributes.isCollaborative) {
+                                stringResource(R.string.playlist_collaborative_private_note)
+                            } else null,
                             enabled = !playlist.attributes.isCollaborative,
                             onClick = { run(toggle) },
                         )
@@ -198,6 +209,46 @@ fun PlaylistActionsSheet(
                             icon = Icons.Rounded.Person,
                             onClick = { run(open) },
                         )
+                    }
+                }
+            }
+
+            if (actions.onGoToRadio != null || actions.onTogglePin != null || actions.onAddToFolder != null) {
+                SheetActionGroup {
+                    val rows = buildList<@Composable () -> Unit> {
+                        actions.onGoToRadio?.let { radio ->
+                            add {
+                                SheetActionRow(
+                                    label = stringResource(R.string.playlist_go_to_radio),
+                                    icon = Icons.Rounded.Radio,
+                                    onClick = { run(radio) },
+                                )
+                            }
+                        }
+                        actions.onTogglePin?.let { togglePin ->
+                            add {
+                                SheetActionRow(
+                                    label = stringResource(
+                                        if (actions.isPinned) R.string.playlist_unpin else R.string.playlist_pin
+                                    ),
+                                    icon = if (actions.isPinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
+                                    onClick = { run(togglePin) },
+                                )
+                            }
+                        }
+                        actions.onAddToFolder?.let { addToFolder ->
+                            add {
+                                SheetActionRow(
+                                    label = stringResource(R.string.ylib_add_to_folder),
+                                    icon = Icons.AutoMirrored.Rounded.DriveFileMove,
+                                    onClick = { run(addToFolder) },
+                                )
+                            }
+                        }
+                    }
+                    rows.forEachIndexed { index, row ->
+                        if (index > 0) SheetDivider()
+                        row()
                     }
                 }
             }

@@ -258,6 +258,12 @@ class PlaylistDetailViewModel @Inject constructor(
         }
     }
 
+    fun refreshPageStateIfMissing() {
+        if (_pageState.value == null) {
+            currentPlaylist?.let { loadPageState(it) }
+        }
+    }
+
     /** Re-reads Spotify's copy without the loading skeleton, once local edits have settled. */
     private fun reloadQuietly() {
         val uri = currentPlaylist?.uri ?: return
@@ -425,29 +431,83 @@ class PlaylistDetailViewModel @Inject constructor(
 
     /** Name, description and cover from the edit screen, plus the reordered / removed rows. */
     fun saveEdits(name: String, description: String, keep: List<Int>, cover: CoverChange) {
-        val playlist = currentPlaylist ?: return
-        val trimmedName = name.trim().ifBlank { playlist.attributes.name }
+        val before = currentPlaylist ?: return
+        val trimmedName = name.trim().ifBlank { before.attributes.name }
         val trimmedDescription = description.trim()
-        val detailsChanged = trimmedName != playlist.attributes.name ||
-            trimmedDescription != playlist.attributes.description
-        applyEdit(keep)
-        if (detailsChanged) {
-            updateDetails(
-                name = trimmedName,
-                description = trimmedDescription,
-                isPublic = null,
-                collaborative = playlist.attributes.isCollaborative,
-            )
-        }
-        when (cover) {
-            CoverChange.Keep -> Unit
-            CoverChange.Remove -> removeCover()
-            is CoverChange.Replace -> setCover(cover.image)
+        val itemsChanged = keep != before.contents.indices.toList()
+        val detailsChanged = trimmedName != before.attributes.name ||
+            trimmedDescription != before.attributes.description
+        if (!itemsChanged && !detailsChanged && cover == CoverChange.Keep) return
+
+        val optimistic = before.copy(
+            contents = if (itemsChanged) keep.map { before.contents[it] } else before.contents,
+            length = if (itemsChanged) keep.size else before.length,
+            attributes = if (detailsChanged) {
+                before.attributes.copy(name = trimmedName, description = trimmedDescription)
+            } else before.attributes,
+        )
+        _uiState.value = PlaylistUiState.Success(optimistic)
+
+        viewModelScope.launch {
+            pendingEdits++
+            try {
+                if (itemsChanged) {
+                    runCatching { editor.applyEdit(before, keep) }
+                        .onFailure {
+                            Log.w(TAG, "playlist edit failed", it)
+                            toast(it.message ?: "Couldn't change the playlist")
+                        }
+                }
+                if (detailsChanged) {
+                    runCatching {
+                        val visibility = _pageState.value?.isPublic ?: editor.pageState(before.id).isPublic
+                        val collaborative = before.attributes.isCollaborative
+                        editor.updateDetails(
+                            before.id,
+                            trimmedName,
+                            trimmedDescription,
+                            visibility && !collaborative,
+                            collaborative,
+                        )
+                    }.onFailure {
+                        toast(it.message ?: "Couldn't save the playlist")
+                    }
+                }
+                when (cover) {
+                    CoverChange.Keep -> Unit
+                    CoverChange.Remove -> {
+                        _coverBusy.value = true
+                        runCatching { editor.removePicture(before.id) }
+                            .onFailure { toast(it.message ?: "Couldn't remove the cover") }
+                        _coverBusy.value = false
+                    }
+                    is CoverChange.Replace -> {
+                        _coverBusy.value = true
+                        runCatching {
+                            val jpeg = withContext(Dispatchers.IO) { squareJpeg(cover.image) }
+                            editor.setPicture(before.id, jpeg)
+                        }.onFailure {
+                            Log.w(TAG, "cover upload failed", it)
+                            toast(it.message ?: "Couldn't change the cover")
+                        }
+                        _coverBusy.value = false
+                    }
+                }
+            } finally {
+                pendingEdits--
+                reloadQuietly()
+            }
         }
     }
 
     /** [isPublic] null keeps the current visibility (read from Spotify if not known yet). */
-    private fun updateDetails(name: String, description: String, isPublic: Boolean?, collaborative: Boolean) {
+    private fun updateDetails(
+        name: String,
+        description: String,
+        isPublic: Boolean?,
+        collaborative: Boolean,
+        successMessage: String? = null,
+    ) {
         val before = currentPlaylist ?: return
         val beforeState = _pageState.value
         val after = before.copy(
@@ -466,7 +526,15 @@ class PlaylistDetailViewModel @Inject constructor(
                 editor.updateDetails(before.id, name, description, visibility && !collaborative, collaborative)
             }
             pendingEdits--
-            result.onFailure {
+            result.onSuccess {
+                if (successMessage != null) toast(successMessage)
+                reloadQuietly()
+                runCatching { editor.pageState(before.id) }
+                    .onSuccess { freshState ->
+                        _pageState.value = freshState
+                        _isSaved.value = freshState.inLibrary || before.uri in editor.newLibraryPlaylists.value
+                    }
+            }.onFailure {
                 val current = currentPlaylist
                 if (current != null) {
                     _uiState.value = PlaylistUiState.Success(current.copy(attributes = before.attributes))
@@ -484,8 +552,8 @@ class PlaylistDetailViewModel @Inject constructor(
             description = playlist.attributes.description,
             isPublic = isPublic,
             collaborative = playlist.attributes.isCollaborative && !isPublic,
+            successMessage = if (isPublic) "Playlist is now public" else "Playlist is now private",
         )
-        toast(if (isPublic) "Playlist is now public" else "Playlist is now private")
     }
 
     /** Collaborative playlists are always private on Spotify. */
@@ -496,8 +564,8 @@ class PlaylistDetailViewModel @Inject constructor(
             description = playlist.attributes.description,
             isPublic = if (collaborative) false else null,
             collaborative = collaborative,
+            successMessage = if (collaborative) "Playlist is now collaborative" else "Playlist is no longer collaborative",
         )
-        toast(if (collaborative) "Playlist is now collaborative" else "Playlist is no longer collaborative")
     }
 
     suspend fun inviteLink(): String? {

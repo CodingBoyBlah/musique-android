@@ -335,6 +335,9 @@ fun SharedTransitionScope.NavigationRoot(
                     onBack = {
                         backStack.popKeepingRoot()
                     },
+                    onOpenPlaylist = { uri ->
+                        backStack.add(Route.PlaylistScreen(uri))
+                    },
                     onArtworkClick = { track ->
                         val albumUri = track.album?.uri
                         if (albumUri != null) {

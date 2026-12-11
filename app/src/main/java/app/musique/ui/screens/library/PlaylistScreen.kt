@@ -75,6 +75,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import app.musique.ALBUM_COVER_URL
 import app.musique.R
 import app.musique.ScreenBottomPadding
@@ -99,11 +100,13 @@ import app.musique.ui.components.bottomsheet.PillButton
 import app.musique.ui.components.bottomsheet.playlist.AddSongsToPlaylistSheet
 import app.musique.ui.components.bottomsheet.playlist.AddableTrackRow
 import app.musique.ui.components.bottomsheet.playlist.PlaylistActionsSheet
+import app.musique.ui.components.bottomsheet.playlist.PlaylistCollaboratorsSheet
 import app.musique.ui.components.bottomsheet.playlist.PlaylistMenuActions
 import app.musique.ui.components.bottomsheet.playlist.PlaylistSortSheet
 import app.musique.ui.components.musique.CapsuleSearchField
 import app.musique.ui.components.musique.CiderDetailTrackRow
 import app.musique.ui.components.musique.CiderDetailTrackSkeletonRow
+import app.musique.ui.components.musique.CreatorAvatar
 import app.musique.ui.components.musique.DetailFloatingTopBar
 import app.musique.ui.components.musique.DetailHeroHeader
 import app.musique.ui.components.musique.DetailPaletteGradientBackdrop
@@ -122,7 +125,9 @@ import app.musique.ui.theme.MusiqueColors
 import app.musique.ui.theme.MusiqueDimens
 import app.musique.ui.theme.MusiqueType
 import app.musique.ui.theme.rememberArtworkPalette
+import app.musique.ui.viewmodel.detail.PlaylistCollaborator
 import app.musique.ui.viewmodel.detail.PlaylistDetailViewModel
+import app.musique.ui.viewmodel.detail.PlaylistSocialViewModel
 import app.musique.ui.viewmodel.detail.PlaylistSort
 import app.musique.ui.viewmodel.detail.PlaylistUiState
 import kotlinx.coroutines.launch
@@ -144,8 +149,10 @@ fun SharedTransitionScope.PlaylistScreen(
     onArtistClick: (artist: Artist) -> Unit,
     onAuthorClick: (profile: Profile) -> Unit,
     onBack: () -> Unit,
+    onOpenPlaylist: (String) -> Unit = {},
     header: (@Composable (playlist: Playlist, artworkUrl: String?) -> Unit)? = null,
     rowAccessory: (@Composable (trackUri: String) -> Unit)? = null,
+    socialViewModel: PlaylistSocialViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsState()
 
@@ -175,9 +182,11 @@ fun SharedTransitionScope.PlaylistScreen(
             val playlist = (uiState as PlaylistUiState.Success).playlist ?: return
             PlaylistContent(
                 viewModel = viewModel,
+                socialViewModel = socialViewModel,
                 playlist = playlist,
                 onArtworkClick = onArtworkClick,
                 onAuthorClick = onAuthorClick,
+                onOpenPlaylist = onOpenPlaylist,
                 onBack = onBack,
                 header = header,
                 rowAccessory = rowAccessory,
@@ -190,9 +199,11 @@ fun SharedTransitionScope.PlaylistScreen(
 @Composable
 private fun PlaylistContent(
     viewModel: PlaylistDetailViewModel,
+    socialViewModel: PlaylistSocialViewModel,
     playlist: Playlist,
     onArtworkClick: (track: Track) -> Unit,
     onAuthorClick: (profile: Profile) -> Unit,
+    onOpenPlaylist: (String) -> Unit,
     onBack: () -> Unit,
     header: (@Composable (playlist: Playlist, artworkUrl: String?) -> Unit)?,
     rowAccessory: (@Composable (trackUri: String) -> Unit)? = null,
@@ -212,6 +223,10 @@ private fun PlaylistContent(
     val coverBusy by viewModel.coverBusy.collectAsState()
     val loadedTrackMetadata by viewModel.trackMetadata.collectAsState()
     val authorMap by viewModel.authors.collectAsState()
+    val socialAuthorMap by socialViewModel.authorProfiles.collectAsState()
+    val collaborators by socialViewModel.collaborators.collectAsState()
+    val isPinned by socialViewModel.isPinned.collectAsState()
+    val folders by socialViewModel.folders.collectAsState()
     val hiddenTrackUris by viewModel.hiddenTrackUris.collectAsState()
     val isExcludedFromTaste by viewModel.isExcludedFromTaste.collectAsState()
     val spirc = viewModel.spirc
@@ -229,6 +244,9 @@ private fun PlaylistContent(
     var showSort by remember { mutableStateOf(false) }
     var showAddSongs by remember { mutableStateOf(false) }
     var showEdit by remember { mutableStateOf(false) }
+    var showCollaborators by remember { mutableStateOf(false) }
+    var showMoveToFolder by remember { mutableStateOf(false) }
+    var showNewFolderDialog by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
 
     var artworkUrl by remember { mutableStateOf<String?>(null) }
@@ -239,6 +257,13 @@ private fun PlaylistContent(
     }
     LaunchedEffect(playlist.uri, tracks.size) {
         authors = viewModel.getAuthors(playlist)
+    }
+    LaunchedEffect(playlist.uri, tracks.size, playlist.attributes.isCollaborative) {
+        socialViewModel.loadCollaborators(playlist)
+        socialViewModel.loadPinned(playlist.uri)
+    }
+    LaunchedEffect(showMenu) {
+        if (showMenu) viewModel.refreshPageStateIfMissing()
     }
     // The total duration in the header and title / artist sorting need every song's metadata.
     LaunchedEffect(playlist.uri, tracks.size, sort, searchQuery.isNotBlank()) {
@@ -292,11 +317,52 @@ private fun PlaylistContent(
             spirc.load(playlistUri, app.musique.core.model.OutifyUri.fromUriString(trackUri))
         }
     }
+    val mergedAuthors = remember(authorMap, socialAuthorMap) { authorMap + socialAuthorMap }
     val primaryAuthor = authors.firstOrNull { it.uri.substringAfterLast(":") == playlist.ownerUsername }
+        ?: socialAuthorMap[playlist.ownerUsername]
         ?: authors.firstOrNull()
-    val creatorName = primaryAuthor?.name?.takeIf { it.isNotBlank() }
+        ?: playlist.ownerUsername.takeIf { it.isNotBlank() }?.let { owner ->
+            Profile(
+                uri = "spotify:user:$owner",
+                name = owner,
+                followersCount = null,
+                followingCount = null,
+                color = 0,
+                allowFollows = null,
+            )
+        }
+    val ownerDisplayName = primaryAuthor?.name?.takeIf { it.isNotBlank() }
         ?: playlist.ownerUsername.ifBlank { stringResource(R.string.detail_unknown_creator) }
-    val creatorAvatars = remember(authors) { authors.mapNotNull { it.imageUrl } }
+    val headerPeople: List<PlaylistCollaborator> = remember(collaborators, authors, playlist.ownerUsername, ownerDisplayName) {
+        if (collaborators.isNotEmpty()) collaborators
+        else authors.map { profile ->
+            val u = profile.uri.substringAfterLast(":")
+            PlaylistCollaborator(
+                username = u,
+                name = profile.name?.takeIf { it.isNotBlank() } ?: u,
+                imageUrl = profile.imageUrl,
+                isOwner = u == playlist.ownerUsername,
+                profile = profile,
+            )
+        }
+    }
+    val hasCollaborators = headerPeople.size > 1
+    val creatorName = when {
+        headerPeople.size == 2 -> stringResource(
+            R.string.playlist_creator_pair,
+            headerPeople[0].name,
+            headerPeople[1].name,
+        )
+        headerPeople.size > 2 -> stringResource(
+            R.string.playlist_creator_many,
+            headerPeople[0].name,
+            headerPeople.size - 1,
+        )
+        else -> ownerDisplayName
+    }
+    val creatorAvatars = remember(headerPeople) {
+        headerPeople.map { CreatorAvatar(imageUrl = it.imageUrl, label = it.name) }
+    }
 
     val loadedTotalMs = remember(loadedTrackMetadata, playlistRows) {
         playlistRows.sumOf { loadedTrackMetadata[it.trackUri]?.duration ?: 0L }
@@ -341,18 +407,12 @@ private fun PlaylistContent(
     }
 
     fun invite() {
-        scope.launch {
-            val link = viewModel.inviteLink() ?: return@launch
-            copyToClipboard(context, playlist.attributes.name, link)
-            InAppNotificationController.show(context.getString(R.string.playlist_invite_copied), durationMillis = 2000L)
-            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                putExtra(Intent.EXTRA_TEXT, context.getString(R.string.playlist_invite_message, link))
-                type = "text/plain"
-            }
-            context.startActivity(
-                Intent.createChooser(shareIntent, context.getString(R.string.playlist_invite_collaborators))
+        GlobalPopupController.show(
+            PopupSpec.PlaylistInvite(
+                playlistId = playlist.id,
+                playlistName = playlist.attributes.name,
             )
-        }
+        )
     }
 
     fun openTrackMenu(track: Track, row: Int, isLiked: Boolean) {
@@ -397,10 +457,14 @@ private fun PlaylistContent(
                                 title = playlist.attributes.name,
                                 artworkUrl = artworkUrl,
                                 creatorName = creatorName,
-                                creatorAvatarUrls = creatorAvatars,
+                                creatorAvatars = creatorAvatars,
                                 metadataLine = metadataLine,
                                 description = playlist.attributes.description.takeIf { it.isNotBlank() },
-                                onCreatorClick = primaryAuthor?.let { author -> { onAuthorClick(author) } },
+                                onCreatorClick = if (hasCollaborators) {
+                                    { showCollaborators = true }
+                                } else {
+                                    primaryAuthor?.let { author -> { onAuthorClick(author) } }
+                                },
                                 monochrome = LocalUiSettings.current.monochromePlaylists,
                             )
                         }
@@ -563,7 +627,7 @@ private fun PlaylistContent(
                                 val longPressAction = remember(swipeSettings, resolved) {
                                     buildLongPressAction(swipeSettings, swipeHandler, resolved)
                                 }
-                                val author = authorMap[row.addedBy]
+                                val author = mergedAuthors[row.addedBy]
 
                                 SwipeableRowWithGestures(
                                     startGestures = startGestures,
@@ -600,7 +664,7 @@ private fun PlaylistContent(
                                         onMoreClick = { openTrackMenu(resolved, row.index, isLiked) },
                                         trailingAccessory = if (rowAccessory != null) {
                                             { rowAccessory(row.trackUri) }
-                                        } else if (author != null && authors.size > 1) {
+                                        } else if (author != null && (authors.size > 1 || headerPeople.size > 1)) {
                                             {
                                                 UserChipAvatar(
                                                     artworkUrl = author.imageUrl,
@@ -704,10 +768,12 @@ private fun PlaylistContent(
     }
 
     if (showMenu) {
+        val inLibraryForActions = isOwner || isSaved
+        val pinLimit: (Int) -> String = { context.getString(R.string.ylib_pin_limit, it) }
         PlaylistActionsSheet(
             playlist = playlist,
             artworkUrl = artworkUrl,
-            ownerName = creatorName,
+            ownerName = ownerDisplayName,
             isOwner = isOwner,
             isPublic = isPublic,
             inLibrary = isSaved,
@@ -718,8 +784,11 @@ private fun PlaylistContent(
                 onEdit = if (canEditItems) {
                     { showEdit = true }
                 } else null,
-                onTogglePublic = if (isOwner && pageState != null) {
-                    { viewModel.setPublic(!isPublic) }
+                onTogglePublic = if (isOwner) {
+                    {
+                        if (pageState != null) viewModel.setPublic(!isPublic)
+                        else viewModel.refreshPageStateIfMissing()
+                    }
                 } else null,
                 onToggleCollaborative = if (isOwner) {
                     { viewModel.setCollaborative(!playlist.attributes.isCollaborative) }
@@ -734,12 +803,18 @@ private fun PlaylistContent(
                     { confirmDelete = true }
                 } else null,
                 onAddToQueue = {
-                    viewModel.addToQueue(sortedRows.map { it.trackUri })
+                    val queueUris = unhiddenFilteredRows.map { it.trackUri }
+                    if (queueUris.isEmpty()) {
+                        InAppNotificationController.show(context.getString(R.string.playlist_empty_queue_toast))
+                    } else {
+                        viewModel.addToQueue(queueUris)
+                    }
                 },
                 onAddToOtherPlaylist = {
                     scope.launch {
                         val all = viewModel.allTracks()
                         if (all.isNotEmpty()) GlobalPopupController.show(PopupSpec.AddToPlaylist(all))
+                        else InAppNotificationController.show(context.getString(R.string.playlist_empty_queue_toast))
                     }
                 },
                 onShare = { shareLink() },
@@ -752,8 +827,79 @@ private fun PlaylistContent(
                 onToggleExcludeFromTaste = if (isOwner) {
                     { viewModel.toggleExcludeFromTaste() }
                 } else null,
+                onGoToRadio = {
+                    scope.launch {
+                        val radioUri = socialViewModel.radioPlaylistUri(playlist.uri)
+                        if (radioUri != null) {
+                            onOpenPlaylist(radioUri)
+                        } else {
+                            InAppNotificationController.show(context.getString(R.string.playlist_radio_unavailable))
+                        }
+                    }
+                },
+                isPinned = isPinned,
+                onTogglePin = if (inLibraryForActions) {
+                    {
+                        socialViewModel.togglePin(
+                            playlistUri = playlist.uri,
+                            pinnedToast = context.getString(R.string.playlist_pinned_toast),
+                            unpinnedToast = context.getString(R.string.playlist_unpinned_toast),
+                            limitMessage = pinLimit,
+                        )
+                    }
+                } else null,
+                onAddToFolder = if (inLibraryForActions) {
+                    {
+                        socialViewModel.loadFolders()
+                        showMoveToFolder = true
+                    }
+                } else null,
             ),
             onDismiss = { showMenu = false },
+        )
+    }
+
+    if (showCollaborators && hasCollaborators) {
+        PlaylistCollaboratorsSheet(
+            collaborators = headerPeople,
+            onMemberClick = onAuthorClick,
+            onInvite = if (canInvite) {
+                { invite() }
+            } else null,
+            onDismiss = { showCollaborators = false },
+        )
+    }
+
+    if (showMoveToFolder) {
+        MoveToLibraryFolderSheet(
+            folders = folders,
+            excludeUri = playlist.uri,
+            showRoot = true,
+            onSelect = { target ->
+                val message = context.getString(
+                    if (target == null) R.string.playlist_moved_to_library else R.string.playlist_moved_to_folder
+                )
+                socialViewModel.moveToFolder(playlist.uri, target, message)
+            },
+            onNewFolder = { showNewFolderDialog = true },
+            onDismiss = { showMoveToFolder = false },
+        )
+    }
+
+    if (showNewFolderDialog) {
+        FolderNameDialog(
+            title = stringResource(R.string.ylib_folder_name_title),
+            initial = stringResource(R.string.ylib_folder_default_name),
+            confirmLabel = stringResource(R.string.ylib_create),
+            onConfirm = { name ->
+                showNewFolderDialog = false
+                socialViewModel.createFolderAndMove(
+                    playlistUri = playlist.uri,
+                    folderName = name,
+                    successMessage = context.getString(R.string.playlist_moved_to_folder),
+                )
+            },
+            onDismiss = { showNewFolderDialog = false },
         )
     }
 
