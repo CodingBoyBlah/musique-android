@@ -287,16 +287,8 @@ class MainActivity : ComponentActivity() {
             assistContentRoute = currentRoute as? Route
         }
 
-        val selectedId = when (currentRoute) {
-            Route.HomeScreen, is Route.HomeSectionScreen -> "home"
-            Route.LibraryScreen, is Route.LikedScreen, is Route.LibraryFolderScreen, Route.YourEpisodesScreen -> "library"
-            Route.SearchScreen, is Route.BrowseCategoryScreen, is Route.BrowseSectionScreen -> "search"
-            is Route.ArtistScreen -> "detail_artist"
-            is Route.AlbumScreen, is Route.TrackScreen -> "detail_album"
-            is Route.PlaylistScreen -> "detail_playlist"
-            is Route.ProfileScreen -> "detail_profile"
-            is Route.ShowScreen -> "detail_show"
-            else -> null
+        val selectedId = backStack.asReversed().firstNotNullOfOrNull { route ->
+            routes.firstOrNull { it.route == route }?.id
         }
 
         val sheetState = rememberQueueBottomSheetState()
