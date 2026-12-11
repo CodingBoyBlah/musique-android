@@ -806,7 +806,10 @@ fn handle_event(event: PlayerEvent) {
 
         PlayerEvent::TrackChanged { audio_item } => {
             clear_command_ack();
-            LAST_POSITION.store(0, std::sync::atomic::Ordering::Relaxed);
+            if current_track().as_deref() != Some(audio_item.track_id.to_uri().as_str()) {
+                LAST_POSITION.store(0, Ordering::Relaxed);
+                update_current_track(audio_item.track_id.clone());
+            }
             crate::jni_utils::playback::on_player_track_update(audio_item.track_id.clone());
         }
 

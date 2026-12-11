@@ -1363,6 +1363,12 @@ impl SpircTask {
                 }
                 finish_guarded_transfer(remote, guard, reply, async {
                     if let Some(request) = resume {
+                        if self.connect_state.is_active()
+                            && matches!(self.play_status, SpircPlayStatus::Playing { .. } | SpircPlayStatus::LoadingPlay { .. })
+                        {
+                            // The current decoder already owns the restore point.
+                            return Ok(true);
+                        }
                         // Keep restoring the old queue in the guarded command: a
                         // separate Load could activate us after a declined transfer.
                         self.handle_activate();
@@ -1699,41 +1705,49 @@ impl SpircTask {
         Ok(())
     }
 
-    async fn handle_connection_id_update(&mut self, connection_id: String) -> Result<(), Error> {
-        trace!("Received connection ID update: {connection_id:?}");
-        self.record_cluster(None);
-        self.connection_generation = self.session.dealer().connection_generation().unwrap_or(0);
-        // The initial response below is authoritative for the new connection;
-        // don't later restamp buffered updates from the previous socket as fresh.
-        while self
-            .connect_state_update
-            .next()
-            .now_or_never()
-            .flatten()
-            .is_some()
-        {}
-        self.session.set_connection_id(&connection_id);
-
-        let cluster = match self
-            .connect_state
-            .notify_new_device_appeared(&self.session)
-            .await
-        {
-            Ok(res) => Cluster::parse_from_bytes(&res).ok(),
-            Err(why) => {
-                error!("{why:?}");
-                None
-            }
+    async fn register_connection(&mut self, mut connection_id: String) -> Result<Option<Cluster>, Error> {
+        while let Some(Some(Ok(newest))) = self.connection_id_update.next().now_or_never() {
+            connection_id = newest;
         }
-        .ok_or(SpircError::FailedDealerSetup)?;
+        let Some(generation) = self.session.dealer().connection_generation() else {
+            return Ok(None);
+        };
+        self.record_cluster(None);
+        self.connection_generation = generation;
+        // Registration supplies the authoritative snapshot for the new socket.
+        while self.connect_state_update.next().now_or_never().flatten().is_some() {}
+        self.session.set_connection_id(&connection_id);
+        self.update_state_for_publish();
+        let started = tokio::time::Instant::now();
+        info!(target: "PlaybackTrace", "connect_registration_started generation={generation}");
 
+        let registration = self.connect_state.notify_new_device_appeared(&self.session).await;
+        if self.session.dealer().connection_generation() != Some(generation) {
+            return Ok(None);
+        }
+        let cluster = Cluster::parse_from_bytes(&registration?)
+            .map_err(|_| SpircError::FailedDealerSetup)?;
+        info!(target: "PlaybackTrace", "connect_registration_complete generation={generation} elapsed_ms={}",
+            started.elapsed().as_millis());
+        Ok(Some(cluster))
+    }
+
+    async fn handle_connection_id_update(&mut self, connection_id: String) -> Result<(), Error> {
+        let reconnecting_local = self.connect_established && self.connect_state.is_active();
+        let Some(cluster) = self.register_connection(connection_id).await? else {
+            return Ok(());
+        };
         self.record_cluster(Some(&cluster));
-        debug!(
-            "successfully put connect state for {} with connection-id {connection_id}",
-            self.session.device_id()
-        );
-
         self.connect_established = true;
+
+        if reconnecting_local {
+            if !cluster.active_device_id.is_empty() && cluster.active_device_id != self.session.device_id() {
+                self.handle_stop();
+                self.handle_lost_playback().await?;
+            }
+            // Re-register the same player without replaying the cluster's saved transfer data.
+            return Ok(());
+        }
 
         let same_session = cluster.player_state.session_id == self.session.session_id()
             || cluster.player_state.session_id.is_empty();
@@ -1826,6 +1840,9 @@ impl SpircTask {
         &mut self,
         mut cluster_update: ClusterUpdate,
     ) -> Result<(), Error> {
+        if self.session.dealer().connection_generation() != Some(self.connection_generation) {
+            return Ok(());
+        }
         let reason = cluster_update.update_reason.enum_value();
 
         let device_ids = cluster_update.devices_that_changed.join(", ");
@@ -1838,6 +1855,7 @@ impl SpircTask {
         if let Some(cluster) = cluster_update.cluster.take() {
             self.record_cluster(Some(&cluster));
             let became_inactive = self.connect_state.is_active()
+                && !cluster.active_device_id.is_empty()
                 && cluster.active_device_id != self.session.device_id();
             if became_inactive {
                 info!("device became inactive");
@@ -1854,9 +1872,6 @@ impl SpircTask {
             }
         } else {
             self.record_cluster(None);
-            if self.connect_state.is_active() {
-                self.connect_state.became_inactive(&self.session).await?;
-            }
         }
 
         Ok(())
@@ -2153,7 +2168,9 @@ impl SpircTask {
         self.play_status = SpircPlayStatus::Stopped {};
         self.connect_state
             .update_position_in_relation(self.now_ms());
-        self.send_notify_state().await?;
+        self.prefetch_upcoming_tracks();
+        self.update_state_for_publish();
+        self.connect_state.send_state(&self.session).await?;
 
         let bytes = self.connect_state.became_inactive(&self.session).await?;
         if !bytes.is_empty()
@@ -2859,8 +2876,7 @@ impl SpircTask {
         Ok(())
     }
 
-    async fn send_notify_state(&mut self) -> Result<Option<Cluster>, Error> {
-        self.prefetch_upcoming_tracks();
+    fn update_state_for_publish(&mut self) {
         self.connect_state.set_status(&self.play_status);
 
         if self.connect_state.is_playing() {
@@ -2869,18 +2885,26 @@ impl SpircTask {
         }
 
         self.connect_state.set_now(self.now_ms() as u64);
-
-        let bytes = self.connect_state.send_state(&self.session).await?;
-        if bytes.is_empty() {
-            return Ok(None);
-        }
-        Ok(Cluster::parse_from_bytes(&bytes)
-            .ok()
-            .filter(|cluster| !cluster.device.is_empty() || !cluster.active_device_id.is_empty()))
     }
 
     async fn notify(&mut self) -> Result<(), Error> {
-        if let Some(cluster) = self.send_notify_state().await? {
+        self.prefetch_upcoming_tracks();
+        self.update_state_for_publish();
+        if self.session.dealer().connection_generation() != Some(self.connection_generation) {
+            return Ok(());
+        }
+        let bytes = tokio::select! {
+            biased;
+            id = self.connection_id_update.next() => {
+                let id = id.ok_or_else(|| Error::unavailable("Connect connection stream ended"))??;
+                return self.handle_connection_id_update(id).await;
+            }
+            response = self.connect_state.send_state(&self.session) => response?,
+        };
+        if self.session.dealer().connection_generation() == Some(self.connection_generation)
+            && let Ok(cluster) = Cluster::parse_from_bytes(&bytes)
+            && (!cluster.device.is_empty() || !cluster.active_device_id.is_empty())
+        {
             self.record_cluster(Some(&cluster));
         }
         Ok(())
