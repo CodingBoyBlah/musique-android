@@ -16,6 +16,7 @@ import app.musique.playback.SleepTimer
 import app.musique.playback.model.PlaybackOwner
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -102,7 +103,7 @@ class NowPlayingQueueViewModel @Inject constructor(
             ) { subscribed, smart, state -> Triple(subscribed, smart, state) }.collectLatest { (subscribed, smart, state) ->
                 val (owner, currentUri, shuffling) = state
                 if (currentUri == null) {
-                    _snapshot.value = null
+                    publish(null)
                     return@collectLatest
                 }
                 if (smart != null && (!shuffling || owner != PlaybackOwner.LOCAL)) {
@@ -111,7 +112,7 @@ class NowPlayingQueueViewModel @Inject constructor(
                 if (!subscribed && smart == null) return@collectLatest
                 while (isActive) {
                     val current = readSnapshot(owner == PlaybackOwner.REMOTE)
-                    _snapshot.value = current?.takeIf { it.currentUri == currentUri }
+                    publish(current?.takeIf { it.currentUri == currentUri })
                     if (smart != null && current != null) {
                         operations.withLock {
                             if (_smartContext.value == smart) {
@@ -124,10 +125,19 @@ class NowPlayingQueueViewModel @Inject constructor(
                 }
             }
         }
-        viewModelScope.launch {
-            _snapshot.map { it?.tracks.orEmpty().map(UpcomingTrack::uri).distinct() }
-                .distinctUntilChanged().collectLatest(::loadAudio)
-        }
+    }
+
+    private var audioUris: List<String> = emptyList()
+    private var audioJob: Job? = null
+
+    /** Loads row metadata without collecting [_snapshot], so only UI collectors keep polling alive. */
+    private fun publish(snapshot: UpcomingQueueSnapshot?) {
+        _snapshot.value = snapshot
+        val uris = snapshot?.tracks.orEmpty().map(UpcomingTrack::uri).distinct()
+        if (uris == audioUris) return
+        audioUris = uris
+        audioJob?.cancel()
+        audioJob = viewModelScope.launch { loadAudio(uris) }
     }
 
     internal fun dismissError() { _error.value = null }
@@ -216,8 +226,10 @@ class NowPlayingQueueViewModel @Inject constructor(
 
     private suspend fun refresh() {
         val state = playback.state.value
-        _snapshot.value = readSnapshot(state.owner == PlaybackOwner.REMOTE)
-            ?.takeIf { it.currentUri == state.currentAudio?.uri }
+        publish(
+            readSnapshot(state.owner == PlaybackOwner.REMOTE)
+                ?.takeIf { it.currentUri == state.currentAudio?.uri }
+        )
     }
 
     private suspend fun readSnapshot(remote: Boolean): UpcomingQueueSnapshot? = spotifyOrNull {
