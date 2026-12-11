@@ -24,6 +24,7 @@ import app.musique.core.model.toPlayableAudio
 import app.musique.core.spirc.SpircWrapper
 import app.musique.data.repository.SettingsRepository
 import app.musique.playback.callbacks.PlayerEventCallback
+import app.musique.playback.model.PlaybackOwner
 import app.musique.playback.model.RepeatMode
 import app.musique.services.PlaybackService
 import coil3.Bitmap
@@ -231,8 +232,11 @@ class Player @Inject constructor(
             }
 
             override fun executePlayerCommand(command: Int) {
-                Log.i("PlaybackTrace", "audio focus command $command")
-                if (!stateHolder.localPlaybackAllowed) { engine.pause(); return }
+                Log.i("PlaybackTrace", "audio focus command=$command intent=${stateHolder.playbackIntent.state.value}")
+                if (command == AudioFocusManager.PLAYER_COMMAND_PLAY_WHEN_READY) {
+                    spirc.resumeAfterAudioFocus()
+                    return
+                }
                 when (command) {
                     AudioFocusManager.PLAYER_COMMAND_WAIT_FOR_CALLBACK,
                     AudioFocusManager.PLAYER_COMMAND_DO_NOT_PLAY -> {
@@ -242,10 +246,6 @@ class Player @Inject constructor(
                             stateHolder.setPlaying(false)
                             invalidateState()
                         }
-                    }
-
-                    AudioFocusManager.PLAYER_COMMAND_PLAY_WHEN_READY -> {
-                        spirc.resumeAfterAudioFocus()
                     }
                 }
             }
@@ -258,7 +258,11 @@ class Player @Inject constructor(
         audioFocusManager.setAudioAttributes(PlaybackService.AUDIO_ATTRIBUTES)
         scope.launch {
             stateHolder.playbackIntent.state.collect { intent ->
-                if (!stateHolder.localPlaybackAllowed) { engine.pause(); return@collect }
+                if (!stateHolder.localPlaybackAllowed) {
+                    engine.pause()
+                    invalidateState()
+                    return@collect
+                }
                 if (!intent.canPlay) {
                     if (intent.focusPaused) {
                         engine.pause()
@@ -281,13 +285,19 @@ class Player @Inject constructor(
                 }
             }
         }
+        scope.launch { spirc.rebuildingPlayback.collect { invalidateState() } }
         scope.launch {
             var audio: PlayableAudio? = null
             var outputPlaying = false
             stateHolder.state.collect { state ->
                 if (!stateHolder.localPlaybackAllowed) {
                     engine.pause()
-                    audioFocusManager.updateAudioFocus(false, STATE_IDLE)
+                    val intent = stateHolder.playbackIntent.state.value
+                    if (state.owner == PlaybackOwner.REMOTE ||
+                        (spirc.rebuildingPlayback.value == null && !intent.focusPaused && !intent.focusResumePending)
+                    ) {
+                        audioFocusManager.updateAudioFocus(false, STATE_IDLE)
+                    }
                 }
                 val shouldPlay = stateHolder.localPlaybackAllowed && state.isPlaying && stateHolder.playbackIntent.canPlay
                 if (shouldPlay && !outputPlaying) {
@@ -344,12 +354,17 @@ class Player @Inject constructor(
     }
 
     override fun getState(): State {
-        val ps = stateHolder.state.value
+        val actual = stateHolder.state.value
+        val canPlay = stateHolder.playbackIntent.canPlay
+        val restoring = spirc.rebuildingPlayback.value?.takeIf {
+            actual.owner != PlaybackOwner.REMOTE && !actual.isPlaying && canPlay
+        }
+        val ps = if (actual.currentAudio == null) restoring ?: actual else actual
         // Another device playing is not this phone playing. Showing it as a playing
         // media session made MIUI (which allows one playing session) and the official
         // Spotify app's own session pause it, and that pause went straight to the
         // laptop. The app's own screens still control the other device.
-        val audio = ps.currentAudio?.takeIf { stateHolder.localPlaybackAllowed } ?: return State.Builder()
+        val audio = ps.currentAudio?.takeIf { ps.owner == PlaybackOwner.LOCAL } ?: return State.Builder()
             .setPlaybackState(STATE_IDLE)
             .setShuffleModeEnabled(ps.shuffleEnabled)
             .setRepeatMode(ps.repeatMode.toMediaRepeatMode())
@@ -391,7 +406,8 @@ class Player @Inject constructor(
                 .build()
         )
 
-        val playbackState = if (ps.isBuffering) STATE_BUFFERING else STATE_READY
+        val buffering = restoring != null || (!ps.isPlaying && ps.isBuffering)
+        val playbackState = if (buffering) STATE_BUFFERING else STATE_READY
 
         return State.Builder()
             .setAudioAttributes(PlaybackService.AUDIO_ATTRIBUTES)
@@ -399,11 +415,11 @@ class Player @Inject constructor(
             .setRepeatMode(ps.repeatMode.toMediaRepeatMode())
             .setPlaybackState(playbackState)
             .setAvailableCommands(determineCommands())
-            .setPlayWhenReady(ps.isPlaying, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+            .setPlayWhenReady(canPlay && (ps.isPlaying || buffering), PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
             .setPlaybackParameters(PlaybackParameters(ps.playbackSpeed))
             .setCurrentMediaItemIndex(if (playlist.isNotEmpty()) 0 else C.INDEX_UNSET)
             .setContentPositionMs(ps.position.active.inWholeMilliseconds)
-            .setIsLoading(ps.isBuffering)
+            .setIsLoading(buffering)
             .setPlaylist(playlist)
             .build()
     }
@@ -412,7 +428,11 @@ class Player @Inject constructor(
         Log.i("PlaybackTrace", "media session playWhenReady=$playWhenReady")
         // Only system controllers come through here (the app's own buttons talk to
         // spirc directly), and none of them may drive a device that isn't this phone.
-        if (!stateHolder.localPlaybackAllowed) return Futures.immediateVoidFuture()
+        if (!stateHolder.localPlaybackAllowed && (playWhenReady || spirc.rebuildingPlayback.value == null ||
+                stateHolder.state.value.owner == PlaybackOwner.REMOTE)
+        ) {
+            return Futures.immediateVoidFuture()
+        }
         if (!playWhenReady && isSystemPauseAfterPlay()) {
             Log.i("Player", "ignoring a system pause right after Play")
             return Futures.immediateVoidFuture()
@@ -520,7 +540,9 @@ class Player @Inject constructor(
             return Player.Commands.Builder()
                 .add(COMMAND_GET_CURRENT_MEDIA_ITEM).add(COMMAND_GET_METADATA)
                 .apply {
-                    if ("resume" in allowed || "pause" in allowed) add(COMMAND_PLAY_PAUSE)
+                    if ("resume" in allowed || "pause" in allowed || spirc.rebuildingPlayback.value != null) {
+                        add(COMMAND_PLAY_PAUSE)
+                    }
                     if ("seek_to" in allowed) add(COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
                     if ("skip_next" in allowed) { add(COMMAND_SEEK_TO_NEXT); add(COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) }
                     if ("skip_prev" in allowed) { add(COMMAND_SEEK_TO_PREVIOUS); add(COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM) }

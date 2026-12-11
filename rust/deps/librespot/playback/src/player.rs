@@ -376,6 +376,11 @@ pub enum PlayerEvent {
         play_request_id: u64,
         track_id: SpotifyUri,
     },
+    // A preload failed while the current track was still playing.
+    PreloadUnavailable {
+        play_request_id: u64,
+        track_id: SpotifyUri,
+    },
     // The mixer volume was set to a new level.
     VolumeChanged {
         volume: u16,
@@ -451,6 +456,9 @@ impl PlayerEvent {
                 play_request_id, ..
             }
             | Unavailable {
+                play_request_id, ..
+            }
+            | PreloadUnavailable {
                 play_request_id, ..
             }
             | Playing {
@@ -1764,7 +1772,7 @@ impl Future for PlayerInternal {
                             play_request_id, ..
                         } = self.state
                         {
-                            self.send_event(PlayerEvent::Unavailable {
+                            self.send_event(PlayerEvent::PreloadUnavailable {
                                 track_id,
                                 play_request_id,
                             });

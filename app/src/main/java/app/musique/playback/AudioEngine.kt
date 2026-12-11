@@ -53,6 +53,8 @@ class AudioEngine(
 
     @Volatile
     private var outputPaused = false
+    @Volatile
+    private var outputVolume = 1f
 
     private val pcmBuffer = ByteBuffer.allocateDirect(4 * 8192)
 
@@ -109,18 +111,17 @@ class AudioEngine(
     private fun ensureAudioTrack(sampleRate: Int, channels: Int, format: PcmFormat): Boolean {
         writeLock.withLock {
             val existing = audioTrack
-            if (existing != null
-                && sampleRate == currentSampleRate
+            val sameFormat = sampleRate == currentSampleRate
                 && channels == currentChannels
                 && format == currentFormat
+            if (existing != null && sameFormat
                 && existing.state == AudioTrack.STATE_INITIALIZED
             ) {
                 if (existing.playState != AudioTrack.PLAYSTATE_PLAYING) existing.play()
                 return true
             }
 
-            // Otherwise recreate
-            releaseAudioTrack()
+            if (sameFormat) releaseOutputTrackLocked() else releaseAudioTrack()
 
             val channelMask = when (channels) {
                 1 -> AudioFormat.CHANNEL_OUT_MONO
@@ -178,6 +179,7 @@ class AudioEngine(
                     return false
                 }
 
+                newTrack.setVolume(outputVolume)
                 newTrack.play()
 
                 audioTrack = newTrack
@@ -204,32 +206,26 @@ class AudioEngine(
         writeLock.withLock {
             resetSonic()
             holdoverLen = 0
-            val t = audioTrack ?: return
+            releaseOutputTrackLocked()
+            currentSampleRate = -1
+            currentChannels = -1
+            currentFormat = null
+        }
+    }
+
+    /** Release the hardware track while keeping unwritten PCM and processor state. */
+    private fun releaseOutputTrackLocked() {
+        val track = audioTrack ?: return
+        audioTrack = null
+        anchorValid = false
+        framesWritten = 0L
+        try {
+            if (track.playState != AudioTrack.PLAYSTATE_STOPPED) track.stop()
+        } catch (ignored: Exception) {
+        } finally {
             try {
-                if (t.playState == AudioTrack.PLAYSTATE_PLAYING) {
-                    try {
-                        t.stop()
-                    } catch (ignored: IllegalStateException) {
-                        // ignore - may happen if already stopped
-                    }
-                } else if (t.playState == AudioTrack.PLAYSTATE_PAUSED) {
-                    try {
-                        t.stop()
-                    } catch (ignored: IllegalStateException) {
-                    }
-                }
+                track.release()
             } catch (ignored: Exception) {
-            } finally {
-                try {
-                    t.release()
-                } catch (ignored: Exception) {
-                }
-                audioTrack = null
-                anchorValid = false
-                framesWritten = 0L
-                currentSampleRate = -1
-                currentChannels = -1
-                currentFormat = null
             }
         }
     }
@@ -316,18 +312,15 @@ class AudioEngine(
         holdoverLen += size
     }
 
-    /** Writes the holdover to the track. Returns false if output paused again part way. */
-    private fun drainHoldoverLocked(track: AudioTrack): Boolean {
+    /** Writes the holdover before any newer PCM. Returns false if part of it remains. */
+    private fun drainHoldoverLocked(): Boolean {
         var offset = 0
         while (offset < holdoverLen) {
             if (outputPaused) break
-            val written = track.write(holdover, offset, holdoverLen - offset, AudioTrack.WRITE_BLOCKING)
-            if (written < 0) {
-                Log.e(TAG, "AudioTrack.write returned error: $written")
-                holdoverLen = 0
-                return true
+            val written = writeWithTrackRecovery { track ->
+                track.write(holdover, offset, holdoverLen - offset, AudioTrack.WRITE_BLOCKING)
             }
-            framesWritten += written / frameBytes
+            if (written <= 0) break
             offset += written
         }
         if (offset > 0) {
@@ -345,9 +338,8 @@ class AudioEngine(
     }
 
     fun setVolume(volume: Float) {
-        audioTrack?.setVolume(
-            volume.coerceIn(0.0f, AudioTrack.getMaxVolume())
-        )
+        outputVolume = volume.coerceIn(0.0f, AudioTrack.getMaxVolume())
+        audioTrack?.setVolume(outputVolume)
     }
 
     fun flush() {
@@ -410,23 +402,18 @@ class AudioEngine(
                     return
                 }
 
-                val track = audioTrack ?: run {
-                    Log.w(TAG, "audioTrack is null in onPcmReady")
-                    return
-                }
-
-                if (!drainHoldoverLocked(track)) {
-                    holdLocked(pcmBuffer, size, sampleRate, channels)
+                if (!drainHoldoverLocked()) {
+                    if (outputPaused) holdLocked(pcmBuffer, size, sampleRate, channels)
                     return
                 }
 
                 val speed = stateHolder.state.value.playbackSpeed.coerceAtLeast(0.1f)
                 if (speed == 1f) {
-                    writeToTrack(pcmBuffer, size, track)
+                    writeToTrack(pcmBuffer, size)
                 } else {
                     prepareSonic(sampleRate, channels, speed)
                     sonic.queueInput(pcmBuffer)
-                    drainSonicTo(track)
+                    drainSonicOutput()
                 }
             } catch (ise: IllegalStateException) {
                 Log.e(TAG, "AudioTrack write failed", ise)
@@ -467,10 +454,10 @@ class AudioEngine(
         sonic.flush(AudioProcessor.StreamMetadata.DEFAULT)
     }
 
-    private fun drainSonicTo(track: AudioTrack) {
+    private fun drainSonicOutput() {
         var output = sonic.getOutput()
         while (output.hasRemaining()) {
-            writeToTrack(output, output.remaining(), track)
+            writeToTrack(output, output.remaining())
             output = sonic.getOutput()
         }
     }
@@ -478,22 +465,41 @@ class AudioEngine(
     private fun drainSonic() {
         if (sonicSampleRate < 0) return
         sonic.queueEndOfStream()
-        val track = audioTrack
-        var output = sonic.getOutput()
-        while (track != null && output.hasRemaining()) {
-            writeToTrack(output, output.remaining(), track)
-            output = sonic.getOutput()
-        }
+        if (audioTrack != null) drainSonicOutput()
         sonic.flush(AudioProcessor.StreamMetadata.DEFAULT)
         sonicCommittedSpeed = 1f
     }
 
-    private fun writeToTrack(buffer: ByteBuffer, size: Int, track: AudioTrack) {
-        val written = track.write(buffer, size, AudioTrack.WRITE_BLOCKING)
-        if (written > 0) framesWritten += written / frameBytes
-        if (written < 0) {
-            Log.e(TAG, "AudioTrack.write returned error: $written")
-        } else if (written < size) {
+    private inline fun writeWithTrackRecovery(write: (AudioTrack) -> Int): Int {
+        val format = currentFormat ?: return AudioTrack.ERROR_INVALID_OPERATION
+        val initialTrack = audioTrack ?: return AudioTrack.ERROR_INVALID_OPERATION
+        val written = write(initialTrack)
+        if (written >= 0) {
+            framesWritten += written / frameBytes
+            return written
+        }
+        if (outputPaused && written == AudioTrack.ERROR_INVALID_OPERATION) return 0
+
+        releaseOutputTrackLocked()
+        val retry = if (!outputPaused && !released && !discardRequested && wantsOutput()
+            && ensureAudioTrack(currentSampleRate, currentChannels, format)
+        ) {
+            audioTrack?.takeUnless { outputPaused }?.let(write)
+        } else null
+        Log.w("PlaybackTrace", "reason=audio_track_write_error origin=audio_output code=$written retry=$retry")
+        if (retry != null && retry >= 0) {
+            framesWritten += retry / frameBytes
+            return retry
+        }
+        if (retry != null && !(outputPaused && retry == AudioTrack.ERROR_INVALID_OPERATION)) {
+            releaseOutputTrackLocked()
+        }
+        return if (outputPaused) 0 else written
+    }
+
+    private fun writeToTrack(buffer: ByteBuffer, size: Int) {
+        val written = writeWithTrackRecovery { track -> track.write(buffer, size, AudioTrack.WRITE_BLOCKING) }
+        if (written >= 0 && written < size) {
             // A pause interrupted the write: keep the rest instead of skipping it.
             if (outputPaused && currentSampleRate > 0) {
                 holdLocked(buffer, size - written, currentSampleRate, max(1, currentChannels))

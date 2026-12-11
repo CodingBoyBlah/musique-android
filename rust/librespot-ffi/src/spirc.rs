@@ -1197,6 +1197,7 @@ fn command_ack_diagnostics() -> String {
 async fn automatic_transfer_allowed(
     auto: bool,
     smart: bool,
+    resuming_own: bool,
     in_jam: impl Future<Output = Result<bool, String>>,
     remote_active: impl Future<Output = Result<bool, String>>,
 ) -> Result<bool, String> {
@@ -1209,7 +1210,9 @@ async fn automatic_transfer_allowed(
     if in_jam.await? {
         return Ok(false);
     }
-    Ok(!remote_active.await?)
+    // Registration may still be in flight during a rebuild. The queued
+    // transfer checks live ownership once the device has registered.
+    Ok(resuming_own || !remote_active.await?)
 }
 
 /// Shared native path for cold startup, reconnects, and explicit smart transfer.
@@ -1237,6 +1240,7 @@ async fn transfer_with_policy(force_smart: bool, resuming_own: bool, restore: Op
         let allowed = automatic_transfer_allowed(
             force_smart || resuming_own || flags & AUTO_TRANSFER != 0,
             smart,
+            resuming_own,
             async {
                 crate::jam_runtime::request(crate::jam_runtime::Operation::Current)
                     .await
@@ -1258,6 +1262,9 @@ async fn transfer_with_policy(force_smart: bool, resuming_own: bool, restore: Op
         let expected = spirc.clone();
         spirc
             .transfer_if(resume, move |state| {
+                if resuming_own {
+                    info!(target: "PlaybackTrace", "reconnect transfer remote_state={state:?}");
+                }
                 // Recheck at command execution, not just before awaiting HTTP/Connect.
                 // An old decision cannot affect a rebuilt runtime or newer settings.
                 TRANSFER_PREFERENCES.load(Ordering::Relaxed) == flags
@@ -1394,7 +1401,7 @@ mod tests {
     #[tokio::test]
     async fn smart_reconnect_does_not_steal_ordinary_remote_playback() {
         assert!(
-            !automatic_transfer_allowed(true, true, async { Ok(false) }, async { Ok(true) })
+            !automatic_transfer_allowed(true, true, false, async { Ok(false) }, async { Ok(true) })
                 .await
                 .unwrap()
         );
@@ -1403,7 +1410,7 @@ mod tests {
     #[tokio::test]
     async fn smart_reconnect_preserves_a_jam_before_checking_devices() {
         assert!(
-            !automatic_transfer_allowed(true, true, async { Ok(true) }, async {
+            !automatic_transfer_allowed(true, true, false, async { Ok(true) }, async {
                 panic!("Jam already prevents takeover")
             })
             .await
@@ -1414,9 +1421,20 @@ mod tests {
     #[tokio::test]
     async fn smart_reconnect_can_restore_when_no_jam_or_remote_device_is_active() {
         assert!(
-            automatic_transfer_allowed(true, true, async { Ok(false) }, async { Ok(false) })
+            automatic_transfer_allowed(true, true, false, async { Ok(false) }, async { Ok(false) })
                 .await
                 .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn own_reconnect_can_queue_restore_before_the_first_cluster_snapshot() {
+        assert!(
+            automatic_transfer_allowed(true, true, true, async { Ok(false) }, async {
+                panic!("the guarded Connect command checks the live snapshot")
+            })
+            .await
+            .unwrap()
         );
     }
 
@@ -1426,6 +1444,7 @@ mod tests {
             automatic_transfer_allowed(
                 true,
                 true,
+                false,
                 async { Err("Jam unavailable".into()) },
                 async { panic!("Jam lookup failed") },
             )
@@ -1433,7 +1452,7 @@ mod tests {
             .is_err()
         );
         assert!(
-            automatic_transfer_allowed(true, true, async { Ok(false) }, async {
+            automatic_transfer_allowed(true, true, false, async { Ok(false) }, async {
                 Err("devices unavailable".into())
             })
             .await
@@ -1447,6 +1466,7 @@ mod tests {
             !automatic_transfer_allowed(
                 false,
                 true,
+                false,
                 async { panic!("auto off") },
                 async { panic!("auto off") },
             )
@@ -1456,6 +1476,7 @@ mod tests {
         assert!(
             automatic_transfer_allowed(
                 true,
+                false,
                 false,
                 async { panic!("smart off") },
                 async { panic!("smart off") },

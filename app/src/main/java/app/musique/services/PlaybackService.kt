@@ -9,7 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
-import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Binder
 import android.util.Log
@@ -31,6 +30,7 @@ import androidx.media3.session.MediaBrowser
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaStyleNotificationHelper
 import androidx.media3.session.SessionToken
 import app.musique.MainActivity
 import app.musique.MediaSessionConstants
@@ -47,6 +47,7 @@ import app.musique.playback.Player
 import app.musique.playback.model.RepeatMode
 import app.musique.utils.CoilBitmapLoader
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.MoreExecutors
 import dagger.hilt.android.AndroidEntryPoint
 import jakarta.inject.Inject
@@ -55,6 +56,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -70,8 +72,7 @@ import javax.inject.Singleton
 @Singleton
 @AndroidEntryPoint
 class PlaybackService : MediaLibraryService(),
-    androidx.media3.common.Player.Listener,
-    AudioManager.OnAudioFocusChangeListener {
+    androidx.media3.common.Player.Listener {
     companion object {
         const val ROOT = "root"
         const val TRACK = "track"
@@ -85,7 +86,7 @@ class PlaybackService : MediaLibraryService(),
         const val CHANNEL_ID = "outify_channel_01"
 
         const val EXTRA_REQUIRE_FOREGROUND = "app.musique.REQUIRE_FOREGROUND"
-        private const val PLACEHOLDER_NOTIFICATION_ID = NOTIFICATION_ID + 1
+        private const val FOREGROUND_START_GRACE_MS = 30_000L
 
         val TAG = PlaybackService::class.simpleName.toString()
 
@@ -141,14 +142,13 @@ class PlaybackService : MediaLibraryService(),
     @Inject
     lateinit var likedRepository: LikedRepository
 
-    private lateinit var audioManager: AudioManager
-    private var hasAudioFocus = false
     private var mediaLibrarySession: MediaLibrarySession? = null
     private var selfBrowserFuture: ListenableFuture<MediaBrowser>? = null
     private val binder = MusicBinder()
     private val shuffleMutex = Mutex()
     private var shuffleEnabled = false
     private var notificationUpdateJob: Job? = null
+    private var foregroundStartJob: Job? = null
     private val playbackLocks by lazy { app.musique.playback.PlaybackLocks(this) }
 
     private val becomingNoisyListener = object : BroadcastReceiver() {
@@ -167,27 +167,46 @@ class PlaybackService : MediaLibraryService(),
     }
 
     private fun satisfyForegroundStart() {
-        val session = mediaLibrarySession
-        if (session != null && isPlaybackOngoing) {
-            onUpdateNotification(session, true)
-            return
-        }
+        if (isPlaybackOngoing) return
         try {
-            val placeholder = NotificationCompat.Builder(this, CHANNEL_ID)
+            val audio = playbackStateHolder.state.value.currentAudio
+            val notification = NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle(getString(R.string.app_name))
+                .setContentTitle(audio?.name ?: getString(R.string.app_name))
                 .setSilent(true)
+                .setOngoing(true)
+                .apply {
+                    mediaLibrarySession?.let { session ->
+                        setStyle(MediaStyleNotificationHelper.MediaStyle(session))
+                        setContentIntent(session.sessionActivity)
+                    }
+                }
                 .build()
             ServiceCompat.startForeground(
                 this,
-                PLACEHOLDER_NOTIFICATION_ID,
-                placeholder,
+                NOTIFICATION_ID,
+                notification,
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
             )
-            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            foregroundStartJob?.cancel()
+            foregroundStartJob = scope.launch {
+                delay(FOREGROUND_START_GRACE_MS)
+                foregroundStartJob = null
+                if (!isPlaybackOngoing) {
+                    Log.i("PlaybackTrace", "reason=foreground_start_timeout origin=service")
+                    ServiceCompat.stopForeground(this@PlaybackService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                    triggerNotificationUpdate()
+                }
+            }
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to satisfy foreground service start", e)
+            Log.w("PlaybackTrace", "reason=foreground_start_failed origin=service", e)
         }
+    }
+
+    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        // Keep the startup notification until Media3 can promote the session itself.
+        if (foregroundStartJob?.isActive == true && !startInForegroundRequired) return
+        super.onUpdateNotification(session, startInForegroundRequired)
     }
 
     override fun onGetSession(controller: MediaSession.ControllerInfo): MediaLibrarySession? {
@@ -209,9 +228,6 @@ class PlaybackService : MediaLibraryService(),
                     setSmallIcon(R.drawable.ic_notification)
                 }
         )
-
-        Log.i(TAG, "Creating audio focus manager")
-        audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
 
         player.setAudioAttributes(AUDIO_ATTRIBUTES, true)
         audioEffects.start()
@@ -251,10 +267,7 @@ class PlaybackService : MediaLibraryService(),
         // Player acquires focus only for local output, never for a remote media session.
 
         scope.launch {
-            playbackStateHolder.state
-                .map { it.owner == app.musique.playback.model.PlaybackOwner.LOCAL && it.isPlaying && it.currentAudio != null }
-                .distinctUntilChanged()
-                .collect { playbackLocks.hold(it) }
+            playbackLocks.follow(playbackStateHolder, spirc.rebuildingPlayback)
         }
 
         scope.launch {
@@ -477,7 +490,6 @@ class PlaybackService : MediaLibraryService(),
         scope.cancel()
         offloadScope.cancel()
         unregisterReceiver(becomingNoisyListener)
-        abandonAudioFocus()
 
         super.onDestroy()
 
@@ -485,57 +497,6 @@ class PlaybackService : MediaLibraryService(),
     }
 
     override fun onBind(intent: Intent?) = super.onBind(intent) ?: binder
-    override fun onAudioFocusChange(focusChange: Int) {
-        when (focusChange) {
-            AudioManager.AUDIOFOCUS_GAIN -> {
-                hasAudioFocus = true
-                Log.i(TAG, "Resuming playback")
-//                resumePlayback()
-            }
-
-            AudioManager.AUDIOFOCUS_LOSS -> {
-                hasAudioFocus = false
-                Log.i(TAG, "Stopping playback")
-//                stopPlayback()
-            }
-
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                hasAudioFocus = false
-                Log.i(TAG, "Pausing playback")
-//                pausePlayback()
-            }
-
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                Log.i(TAG, "Ducking playback")
-//                mediaPlayer?.setVolume(0.2f, 0.2f)
-            }
-        }
-    }
-
-    private var audioFocusRequest: AudioFocusRequest? = null
-
-    private fun requestAudioFocus(): Boolean {
-        audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-            .setAudioAttributes(
-                android.media.AudioAttributes.Builder()
-                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
-                    .build()
-            )
-            .build()
-
-        val result = audioManager.requestAudioFocus(audioFocusRequest!!)
-        hasAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        return hasAudioFocus
-    }
-
-    private fun abandonAudioFocus() {
-        audioFocusRequest?.let {
-            audioManager.abandonAudioFocusRequest(it)
-        }
-        hasAudioFocus = false
-    }
-
     inner class MusicBinder : Binder() {
         val service: PlaybackService
             get() = this@PlaybackService

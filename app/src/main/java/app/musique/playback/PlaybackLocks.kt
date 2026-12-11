@@ -6,6 +6,13 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.PowerManager
 import android.util.Log
+import app.musique.playback.model.PlaybackOwner
+import app.musique.playback.model.PlaybackState
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
  * Keeps the CPU and Wi-Fi awake while this phone plays, like ExoPlayer's network wake mode and
@@ -13,6 +20,8 @@ import android.util.Log
  * doze the decoder thread, and the next song never buffers: playback just stops.
  */
 class PlaybackLocks(context: Context) {
+    private enum class Demand { HOLD, RELEASE, GRACE }
+
     private val wakeLock: PowerManager.WakeLock? =
         (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)
             ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Musique:playback")
@@ -30,7 +39,22 @@ class PlaybackLocks(context: Context) {
 
     private var held = false
 
-    @SuppressLint("WakelockTimeout") // Held exactly while audio plays, released on pause/stop.
+    suspend fun follow(holder: PlaybackStateHolder, rebuilding: StateFlow<PlaybackState?>) {
+        combine(holder.state, holder.playbackIntent.state, rebuilding) { playback, intent, restore ->
+            when {
+                intent.userPaused || playback.owner == PlaybackOwner.REMOTE -> Demand.RELEASE
+                restore != null -> Demand.HOLD
+                playback.owner == PlaybackOwner.LOCAL &&
+                    (playback.isPlaying || (playback.isBuffering && intent.canPlay)) -> Demand.HOLD
+                else -> Demand.GRACE
+            }
+        }.distinctUntilChanged().collectLatest { demand ->
+            if (demand == Demand.GRACE) delay(30_000)
+            hold(demand == Demand.HOLD)
+        }
+    }
+
+    @SuppressLint("WakelockTimeout") // The playback lifecycle releases both locks.
     fun hold(playing: Boolean) {
         if (playing == held) return
         held = playing

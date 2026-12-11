@@ -45,6 +45,28 @@ class PlaybackIntentTest {
     }
 
     @Test
+    fun `focus gain during rebuild leaves one pending resume`() {
+        val intent = PlaybackIntent()
+        intent.pauseForAudioFocus()
+
+        assertTrue(intent.resumeAfterAudioFocus(deferResume = true))
+        assertTrue(intent.canPlay)
+        assertTrue(intent.consumeFocusResume())
+        assertFalse(intent.consumeFocusResume())
+    }
+
+    @Test
+    fun `explicit pause clears a pending focus resume`() {
+        val intent = PlaybackIntent()
+        intent.pauseForAudioFocus()
+        intent.resumeAfterAudioFocus(deferResume = true)
+        intent.pauseByUser()
+
+        assertFalse(intent.consumeFocusResume())
+        assertFalse(intent.canPlay)
+    }
+
+    @Test
     fun `explicit play clears the user pause`() {
         val intent = PlaybackIntent()
         intent.pauseByUser()

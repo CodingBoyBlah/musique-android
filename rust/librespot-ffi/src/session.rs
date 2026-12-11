@@ -200,12 +200,16 @@ pub async fn rebuild_all(reason: &str) -> Result<(), String> {
     // the independent pause intent can still veto restoration during the rebuild.
     let mut was_playing = crate::spirc::is_playing();
     let mut was_active = crate::spirc::is_local_active();
-    if let Some((playing, active, at)) = INTERRUPTED.lock().unwrap().take() {
-        if at.elapsed() < RESUME_WINDOW {
+    let interrupted_at = match INTERRUPTED.lock().unwrap().take() {
+        Some((playing, active, at)) if at.elapsed() < RESUME_WINDOW => {
             was_playing |= playing;
             was_active |= active;
+            at
         }
-    }
+        _ => std::time::Instant::now(),
+    };
+
+    info!(target: "PlaybackTrace", "reason=session_rebuild origin={reason:?} was_playing={was_playing} was_active={was_active}");
 
     crate::spirc::set_state(crate::spirc::SpircState::Rebuilding);
     notify_callback("onRestarting");
@@ -234,7 +238,8 @@ pub async fn rebuild_all(reason: &str) -> Result<(), String> {
         } else {
             // Restore the Connect session before announcing readiness, so that
             // Kotlin accepts commands only once they can actually take effect.
-            crate::spirc::reestablish_after_restart(was_playing, was_active).await;
+            let within_resume_window = interrupted_at.elapsed() < RESUME_WINDOW;
+            crate::spirc::reestablish_after_restart(was_playing, was_active && within_resume_window).await;
             crate::spirc::set_state(crate::spirc::SpircState::Ready);
             notify_callback("onRestarted");
             // The resumed load reports through the event channel a moment later;
@@ -259,7 +264,9 @@ pub async fn rebuild_all(reason: &str) -> Result<(), String> {
     if let Some(tracker) = crate::listening::tracker() {
         tracker.end_handover();
     }
-    *INTERRUPTED.lock().unwrap() = Some((was_playing, was_active, std::time::Instant::now()));
+    if was_active && interrupted_at.elapsed() < RESUME_WINDOW {
+        *INTERRUPTED.lock().unwrap() = Some((was_playing, was_active, interrupted_at));
+    }
     crate::spirc::set_state(crate::spirc::SpircState::Failed);
     error!("rebuild failed after {MAX_REBUILD_ATTEMPTS} attempts: {last_error}");
     notify_callback_with_arg("onFailed", &last_error);

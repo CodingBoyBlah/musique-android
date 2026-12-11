@@ -4,7 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.net.NetworkRequest
+import android.os.SystemClock
 import android.util.Log
 import app.musique.core.Session
 import app.musique.core.SessionCallback
@@ -37,6 +37,9 @@ private const val TAG = "SpircController"
 
 /** Upper bound for [SpircController.restartAndAwaitReady]. */
 private const val RESTART_TIMEOUT_MS = 30_000L
+private const val RECOVERY_WINDOW_MS = 15 * 60_000L
+private const val FIRST_RECOVERY_DELAY_MS = 15_000L
+private const val MAX_RECOVERY_DELAY_MS = 5 * 60_000L
 
 /**
  * Owns the spirc lifecycle.
@@ -73,32 +76,63 @@ class SpircController @Inject constructor(
     private fun startRecovery() {
         if (recoveryJob != null) return
         recoveryJob = spirc.scope.launch {
-            var attempt = 0
+            var backoff = FIRST_RECOVERY_DELAY_MS
+            var recoveryStartedAt: Long? = null
             state.collectLatest { current ->
-                if (current == SpircState.Ready) attempt = 0
+                if (current == SpircState.Ready) {
+                    backoff = FIRST_RECOVERY_DELAY_MS
+                    recoveryStartedAt = null
+                }
+                if (current == SpircState.Rebuilding || current == SpircState.Failed) {
+                    if (recoveryStartedAt == null) recoveryStartedAt = SystemClock.elapsedRealtime()
+                }
                 if (current != SpircState.Failed) return@collectLatest
-                val wait = (5_000L shl attempt.coerceAtMost(4)).coerceAtMost(60_000L)
-                attempt++
-                Log.w(TAG, "runtime failed, retrying in ${wait / 1000} s")
-                delay(wait)
-                restart("auto recovery")
+                val deadline = checkNotNull(recoveryStartedAt) + RECOVERY_WINDOW_MS
+                if (SystemClock.elapsedRealtime() + backoff >= deadline) return@collectLatest
+                Log.w(TAG, "runtime failed, retrying in ${backoff / 1000} s")
+                delay(backoff)
+                if (SystemClock.elapsedRealtime() >= deadline) return@collectLatest
+                backoff = (backoff * 2).coerceAtMost(MAX_RECOVERY_DELAY_MS)
+                recoverIfFailed("auto recovery")
             }
         }
         val connectivity = context.getSystemService(ConnectivityManager::class.java) ?: return
-        val request = NetworkRequest.Builder()
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .build()
         try {
-            connectivity.registerNetworkCallback(request, object : ConnectivityManager.NetworkCallback() {
+            connectivity.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                private var defaultNetwork: Network? = null
+                private var validated = false
+                private var lostDefault = false
+
                 override fun onAvailable(network: Network) {
-                    if (_state.value == SpircState.Failed) {
-                        Log.i(TAG, "network is back, rebuilding the failed runtime")
-                        restart("network available")
+                    defaultNetwork = network
+                    validated = false
+                    if (lostDefault) {
+                        lostDefault = false
+                        recoverIfFailed("default network available")
                     }
+                }
+
+                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                    if (network != defaultNetwork) return
+                    val wasValidated = validated
+                    validated = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                    if (validated && !wasValidated) recoverIfFailed("default network validated")
+                }
+
+                override fun onLost(network: Network) {
+                    if (network != defaultNetwork) return
+                    defaultNetwork = null
+                    lostDefault = true
                 }
             })
         } catch (error: RuntimeException) {
             Log.w(TAG, "Cannot watch the network for recovery", error)
+        }
+    }
+
+    private fun recoverIfFailed(reason: String) {
+        spirc.scope.launch {
+            if (_state.value == SpircState.Failed) restart(reason)
         }
     }
 
