@@ -124,14 +124,27 @@ fun BlendScreen(
 
     LaunchedEffect(invitationId) { viewModel.load(invitationId) }
 
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.refreshOnResume()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    viewModel.setForeground(true)
+                    viewModel.refreshOnResume()
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    viewModel.setForeground(false)
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            viewModel.setForeground(true)
+        }
+        onDispose {
+            viewModel.setForeground(false)
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
     LaunchedEffect(viewModel) {

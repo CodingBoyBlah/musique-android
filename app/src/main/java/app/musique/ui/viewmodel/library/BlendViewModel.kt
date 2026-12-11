@@ -5,7 +5,6 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.musique.core.BlendInvitation
-import app.musique.core.BlendInvitationMember
 import app.musique.core.BlendMember
 import app.musique.core.SpotifyLinkResolver
 import app.musique.core.library.LibraryClient
@@ -15,6 +14,8 @@ import app.musique.data.repository.PlaylistLibraryChanges
 import app.musique.data.repository.SocialRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -24,10 +25,13 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -60,10 +64,41 @@ data class PendingInviteUiState(
     val playlistUri: String? = null,
     val members: List<BlendMember> = emptyList(),
     val checking: Boolean = false,
+    val createdAtMs: Long = 0L,
 )
 
+internal const val PENDING_INVITE_TTL_MS = 24L * 60L * 60L * 1000L
+
+internal fun isPendingInviteExpired(createdAtMs: Long, nowMs: Long): Boolean =
+    createdAtMs > 0L && nowMs - createdAtMs >= PENDING_INVITE_TTL_MS
+
+internal fun resolvePendingInvitePhase(
+    pageType: String,
+    playlistUri: String?,
+    createdAtMs: Long,
+    nowMs: Long,
+): PendingInvitePhase = when {
+    pageType == BlendInvitation.ALREADY_JOINED && !playlistUri.isNullOrBlank() -> PendingInvitePhase.Joined
+    pageType == BlendInvitation.DELETED -> PendingInvitePhase.Expired
+    pageType == BlendInvitation.MAX_MEMBERS -> PendingInvitePhase.Full
+    isPendingInviteExpired(createdAtMs, nowMs) -> PendingInvitePhase.Expired
+    else -> PendingInvitePhase.Pending
+}
+
+internal fun shouldAutoOpenPendingBlend(
+    phase: PendingInvitePhase,
+    playlistUri: String?,
+    autoOpenOnJoin: Boolean,
+    isForeground: Boolean,
+    alreadyOpened: Boolean,
+): Boolean = phase == PendingInvitePhase.Joined &&
+    !playlistUri.isNullOrBlank() &&
+    autoOpenOnJoin &&
+    isForeground &&
+    !alreadyOpened
+
 @Serializable
-private data class StoredPendingBlendInvite(
+internal data class StoredPendingBlendInvite(
     val link: String,
     val invitationId: String? = null,
     val playlistUri: String? = null,
@@ -71,6 +106,400 @@ private data class StoredPendingBlendInvite(
     val opened: Boolean = false,
     val createdAtMs: Long = 0L,
 )
+
+internal const val DEFAULT_BLEND_POLL_INTERVAL_MS = 5_000L
+
+internal class BlendSessionController(
+    private val scope: CoroutineScope,
+    private val fetchInvitation: suspend (String) -> BlendInvitation,
+    private val createInviteLink: suspend () -> String,
+    private val resolveInviteId: suspend (String) -> String?,
+    private val joinBlendInvite: suspend (String) -> String,
+    private val onBlendAvailable: suspend (String) -> Unit,
+    private val loadStoredInvite: () -> StoredPendingBlendInvite?,
+    private val saveStoredInvite: (StoredPendingBlendInvite?) -> Unit,
+    private val nowMs: () -> Long = { System.currentTimeMillis() },
+    private val pollIntervalMs: Long = DEFAULT_BLEND_POLL_INTERVAL_MS,
+) {
+    private val _invitation = MutableStateFlow<InvitationState>(InvitationState.None)
+    val invitation: StateFlow<InvitationState> = _invitation.asStateFlow()
+
+    private val _pendingInvite = MutableStateFlow<PendingInviteUiState?>(null)
+    val pendingInvite: StateFlow<PendingInviteUiState?> = _pendingInvite.asStateFlow()
+
+    private val _activeInviteSheetLink = MutableStateFlow<String?>(null)
+    val activeInviteSheetLink: StateFlow<String?> = _activeInviteSheetLink.asStateFlow()
+
+    private val _busy = MutableStateFlow(false)
+    val busy: StateFlow<Boolean> = _busy.asStateFlow()
+
+    private val _events = MutableSharedFlow<BlendViewModel.Event>(extraBufferCapacity = 4)
+    val events: SharedFlow<BlendViewModel.Event> = _events
+
+    private var invitationId: String? = null
+    private var pollJob: Job? = null
+    private val pendingInviteMutex = Mutex()
+    private val incomingInviteMutex = Mutex()
+
+    @Volatile
+    private var isForeground: Boolean = false
+
+    @Volatile
+    private var openedIncomingInviteId: String? = null
+
+    init {
+        restorePendingInvite()
+    }
+
+    fun setForeground(foreground: Boolean) {
+        if (isForeground == foreground) return
+        isForeground = foreground
+        if (foreground) {
+            ensurePolling()
+        } else {
+            pollJob?.cancel()
+            pollJob = null
+        }
+    }
+
+    fun load(invitationId: String?) {
+        if (invitationId != null && invitationId != this.invitationId) {
+            this.invitationId = invitationId
+            openedIncomingInviteId = null
+            launchLoadInvitation(invitationId)
+        } else if (invitationId == null && this.invitationId != null) {
+            this.invitationId = null
+            openedIncomingInviteId = null
+            _invitation.value = InvitationState.None
+        }
+        refreshPendingInvite(autoOpenOnJoin = false)
+        ensurePolling()
+    }
+
+    fun refreshOnResume() {
+        val currentId = invitationId
+        val invState = (_invitation.value as? InvitationState.Ready)?.invitation
+        if (currentId != null && invState?.pageType == BlendInvitation.PENDING_INVITATION) {
+            launchLoadInvitation(currentId, silent = true)
+        }
+        refreshPendingInvite(autoOpenOnJoin = true)
+        ensurePolling()
+    }
+
+    fun refreshInvitationStatus() {
+        val currentId = invitationId ?: return
+        launchLoadInvitation(currentId, silent = false)
+    }
+
+    private fun launchLoadInvitation(
+        id: String,
+        silent: Boolean = false,
+        autoOpenIfJoined: Boolean = true,
+    ) {
+        scope.launch {
+            fetchAndApplyInvitation(id, silent = silent, autoOpenIfJoined = autoOpenIfJoined)
+        }
+    }
+
+    private suspend fun fetchAndApplyInvitation(
+        id: String,
+        silent: Boolean = false,
+        autoOpenIfJoined: Boolean = true,
+    ): Boolean = incomingInviteMutex.withLock {
+        if (this.invitationId != id) return@withLock false
+        if (!silent) _invitation.value = InvitationState.Loading
+        val result = runSuspendCatching { fetchInvitation(id) }
+        if (this.invitationId != id) return@withLock false
+        result
+            .onSuccess { invitation ->
+                _invitation.value = InvitationState.Ready(invitation)
+                val uri = invitation.playlistUri?.takeIf { it.isNotBlank() }
+                if (invitation.pageType == BlendInvitation.ALREADY_JOINED && uri != null) {
+                    onBlendAvailable(uri)
+                    if (autoOpenIfJoined && isForeground && openedIncomingInviteId != id) {
+                        openedIncomingInviteId = id
+                        _events.tryEmit(BlendViewModel.Event.OpenBlend(uri))
+                    }
+                    return@withLock false
+                }
+                return@withLock invitation.pageType == BlendInvitation.PENDING_INVITATION
+            }
+            .onFailure {
+                if (!silent) _invitation.value = InvitationState.Error(it.message)
+            }
+        return@withLock (_invitation.value as? InvitationState.Ready)?.invitation?.pageType ==
+            BlendInvitation.PENDING_INVITATION
+    }
+
+    suspend fun createInviteAndAwait(): Result<String> {
+        if (_busy.value) return Result.failure(IllegalStateException("Busy"))
+        _busy.value = true
+        return try {
+            val result = runSuspendCatching {
+                val link = createInviteLink()
+                val inviteId = resolveInviteId(link)
+                link to inviteId
+            }
+            result.onSuccess { (link, inviteId) ->
+                val createdAtMs = nowMs()
+                val stored = StoredPendingBlendInvite(
+                    link = link,
+                    invitationId = inviteId,
+                    phase = PendingInvitePhase.Pending.name,
+                    opened = false,
+                    createdAtMs = createdAtMs,
+                )
+                saveStoredInvite(stored)
+                _pendingInvite.value = PendingInviteUiState(
+                    link = link,
+                    invitationId = inviteId,
+                    phase = PendingInvitePhase.Pending,
+                    createdAtMs = createdAtMs,
+                )
+                _activeInviteSheetLink.value = link
+                ensurePolling()
+            }.onFailure {
+                _events.tryEmit(BlendViewModel.Event.Failed(it.message))
+            }
+            result.map { it.first }
+        } finally {
+            _busy.value = false
+        }
+    }
+
+    fun createInvite() {
+        if (_busy.value) return
+        scope.launch {
+            createInviteAndAwait()
+        }
+    }
+
+    fun dismissInviteSheet() {
+        _activeInviteSheetLink.value = null
+    }
+
+    fun showInviteSheetForPending() {
+        _pendingInvite.value?.link?.let { _activeInviteSheetLink.value = it }
+    }
+
+    fun dismissPendingInvite() {
+        saveStoredInvite(null)
+        _pendingInvite.value = null
+        pollJob?.cancel()
+        pollJob = null
+    }
+
+    fun refreshPendingInvite(autoOpenOnJoin: Boolean = true) {
+        scope.launch {
+            checkPendingInviteOnce(autoOpenOnJoin)
+        }
+    }
+
+    suspend fun checkPendingInviteOnce(autoOpenOnJoin: Boolean): Boolean = pendingInviteMutex.withLock {
+        val current = _pendingInvite.value ?: return@withLock false
+        val inviteId = current.invitationId ?: return@withLock false
+        if (current.phase == PendingInvitePhase.Expired || current.phase == PendingInvitePhase.Full) {
+            return@withLock false
+        }
+        val currentNow = nowMs()
+        if (isPendingInviteExpired(current.createdAtMs, currentNow)) {
+            markPendingInviteExpiredLocked(current)
+            return@withLock false
+        }
+        _pendingInvite.value = current.copy(checking = true)
+        val result = runSuspendCatching { fetchInvitation(inviteId) }
+        val fresh = _pendingInvite.value
+        if (fresh == null || fresh.invitationId != inviteId) {
+            return@withLock false
+        }
+        return@withLock result.fold(
+            onSuccess = { invitation ->
+                applyPendingInvitationUpdateLocked(fresh, inviteId, invitation, autoOpenOnJoin)
+            },
+            onFailure = {
+                val nowAfter = nowMs()
+                if (fresh.phase == PendingInvitePhase.Pending && isPendingInviteExpired(fresh.createdAtMs, nowAfter)) {
+                    markPendingInviteExpiredLocked(fresh)
+                    false
+                } else {
+                    _pendingInvite.value = fresh.copy(checking = false)
+                    fresh.phase == PendingInvitePhase.Pending
+                }
+            },
+        )
+    }
+
+    private fun markPendingInviteExpiredLocked(current: PendingInviteUiState) {
+        val expired = current.copy(phase = PendingInvitePhase.Expired, checking = false)
+        _pendingInvite.value = expired
+        val previous = loadStoredInvite()?.takeIf { it.invitationId == current.invitationId }
+        saveStoredInvite(
+            StoredPendingBlendInvite(
+                link = current.link,
+                invitationId = current.invitationId,
+                playlistUri = current.playlistUri,
+                phase = PendingInvitePhase.Expired.name,
+                opened = previous?.opened == true,
+                createdAtMs = current.createdAtMs.takeIf { it > 0L } ?: previous?.createdAtMs ?: 0L,
+            )
+        )
+    }
+
+    private suspend fun applyPendingInvitationUpdateLocked(
+        fresh: PendingInviteUiState,
+        inviteId: String,
+        invitation: BlendInvitation,
+        autoOpenOnJoin: Boolean,
+    ): Boolean {
+        val currentNow = nowMs()
+        val effectiveCreatedAt = fresh.createdAtMs.takeIf { it > 0L } ?: currentNow
+        val members = invitation.members.map { BlendMember(it.username, it.name.ifBlank { null }, it.imageUrl) }
+        val playlistUri = invitation.playlistUri?.takeIf { it.isNotBlank() }
+        val phase = resolvePendingInvitePhase(invitation.pageType, playlistUri, effectiveCreatedAt, currentNow)
+        val previous = loadStoredInvite()?.takeIf { it.invitationId == inviteId }
+        val alreadyOpened = previous?.opened == true
+        val autoOpenNow = shouldAutoOpenPendingBlend(
+            phase = phase,
+            playlistUri = playlistUri,
+            autoOpenOnJoin = autoOpenOnJoin,
+            isForeground = isForeground,
+            alreadyOpened = alreadyOpened,
+        )
+        val updatedState = fresh.copy(
+            phase = phase,
+            playlistUri = playlistUri,
+            members = members,
+            checking = false,
+            createdAtMs = effectiveCreatedAt,
+        )
+        _pendingInvite.value = updatedState
+        saveStoredInvite(
+            StoredPendingBlendInvite(
+                link = fresh.link,
+                invitationId = inviteId,
+                playlistUri = playlistUri,
+                phase = phase.name,
+                opened = alreadyOpened || autoOpenNow,
+                createdAtMs = previous?.createdAtMs?.takeIf { it > 0L } ?: effectiveCreatedAt,
+            )
+        )
+        if (phase == PendingInvitePhase.Joined && playlistUri != null) {
+            onBlendAvailable(playlistUri)
+            if (autoOpenNow) {
+                _activeInviteSheetLink.value = null
+                _events.tryEmit(BlendViewModel.Event.OpenBlend(playlistUri))
+            }
+        }
+        return phase == PendingInvitePhase.Pending
+    }
+
+    suspend fun joinAndAwait() {
+        val id = invitationId ?: return
+        if (_busy.value) return
+        _busy.value = true
+        try {
+            runSuspendCatching { joinBlendInvite(id) }
+                .onSuccess { uri ->
+                    onBlendAvailable(uri)
+                    openedIncomingInviteId = id
+                    fetchAndApplyInvitation(id, silent = true, autoOpenIfJoined = false)
+                    _events.tryEmit(BlendViewModel.Event.OpenBlend(uri))
+                }
+                .onFailure { _events.tryEmit(BlendViewModel.Event.Failed(it.message)) }
+        } finally {
+            _busy.value = false
+        }
+    }
+
+    fun join() {
+        if (invitationId == null || _busy.value) return
+        scope.launch {
+            joinAndAwait()
+        }
+    }
+
+    fun ensurePolling() {
+        pollJob?.cancel()
+        if (!isForeground) {
+            pollJob = null
+            return
+        }
+        pollJob = scope.launch {
+            while (isActive && isForeground) {
+                val now = nowMs()
+                val pending = _pendingInvite.value
+                val expiredNow = pending != null &&
+                    pending.phase == PendingInvitePhase.Pending &&
+                    isPendingInviteExpired(pending.createdAtMs, now)
+                if (pending != null && expiredNow) {
+                    pendingInviteMutex.withLock {
+                        val current = _pendingInvite.value
+                        if (current != null &&
+                            current.invitationId == pending.invitationId &&
+                            current.phase == PendingInvitePhase.Pending &&
+                            isPendingInviteExpired(current.createdAtMs, nowMs())
+                        ) {
+                            markPendingInviteExpiredLocked(current)
+                        }
+                    }
+                }
+                val freshPending = _pendingInvite.value
+                val shouldPollPending = freshPending != null &&
+                    freshPending.invitationId != null &&
+                    freshPending.phase == PendingInvitePhase.Pending &&
+                    !isPendingInviteExpired(freshPending.createdAtMs, now)
+                val inv = (_invitation.value as? InvitationState.Ready)?.invitation
+                val incomingId = invitationId?.takeIf {
+                    inv?.pageType == BlendInvitation.PENDING_INVITATION
+                }
+                if (!shouldPollPending && incomingId == null) break
+                delay(pollIntervalMs)
+                if (!isActive || !isForeground) break
+                if (shouldPollPending && _pendingInvite.value?.phase == PendingInvitePhase.Pending) {
+                    checkPendingInviteOnce(autoOpenOnJoin = true)
+                }
+                if (incomingId != null) {
+                    fetchAndApplyInvitation(incomingId, silent = true, autoOpenIfJoined = true)
+                }
+            }
+        }
+    }
+
+    private fun restorePendingInvite() {
+        val stored = loadStoredInvite() ?: return
+        val now = nowMs()
+        val effectiveCreatedAt = stored.createdAtMs.takeIf { it > 0L } ?: now
+        var phase = runCatching { PendingInvitePhase.valueOf(stored.phase) }
+            .getOrDefault(PendingInvitePhase.Pending)
+        if (phase == PendingInvitePhase.Pending && isPendingInviteExpired(effectiveCreatedAt, now)) {
+            phase = PendingInvitePhase.Expired
+        }
+        if (effectiveCreatedAt != stored.createdAtMs || phase.name != stored.phase) {
+            saveStoredInvite(stored.copy(createdAtMs = effectiveCreatedAt, phase = phase.name))
+        }
+        _pendingInvite.value = PendingInviteUiState(
+            link = stored.link,
+            invitationId = stored.invitationId,
+            phase = phase,
+            playlistUri = stored.playlistUri,
+            createdAtMs = effectiveCreatedAt,
+        )
+    }
+
+    fun clear() {
+        pollJob?.cancel()
+        pollJob = null
+    }
+}
+
+private inline fun <T> runSuspendCatching(block: () -> T): Result<T> =
+    try {
+        Result.success(block())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (err: Throwable) {
+        Result.failure(err)
+    }
 
 /**
  * The Blend page: create (invite link + copy/share sheet), live pending/joined invite state,
@@ -91,87 +520,52 @@ class BlendViewModel @Inject constructor(
     private val _blends = MutableStateFlow<List<BlendSummary>?>(null)
     val blends: StateFlow<List<BlendSummary>?> = _blends
 
-    private val _invitation = MutableStateFlow<InvitationState>(InvitationState.None)
-    val invitation: StateFlow<InvitationState> = _invitation
-
-    private val _pendingInvite = MutableStateFlow<PendingInviteUiState?>(null)
-    val pendingInvite: StateFlow<PendingInviteUiState?> = _pendingInvite
-
-    private val _activeInviteSheetLink = MutableStateFlow<String?>(null)
-    val activeInviteSheetLink: StateFlow<String?> = _activeInviteSheetLink
-
-    private val _busy = MutableStateFlow(false)
-    val busy: StateFlow<Boolean> = _busy
-
-    private val _events = MutableSharedFlow<Event>(extraBufferCapacity = 4)
-    val events: SharedFlow<Event> = _events
-
     sealed interface Event {
         data class OpenBlend(val playlistUri: String) : Event
         data class Failed(val reason: String?) : Event
     }
 
-    private var invitationId: String? = null
-    private var pollJob: Job? = null
+    private val controller = BlendSessionController(
+        scope = viewModelScope,
+        fetchInvitation = { id -> social.blendInvitation(id) },
+        createInviteLink = { social.blendInvite() },
+        resolveInviteId = { link ->
+            withContext(Dispatchers.IO) {
+                SpotifyLinkResolver.blendInvitationId(link)
+                    ?: SpotifyLinkResolver.resolve(link)?.let { SpotifyLinkResolver.blendInvitationId(it) }
+            }
+        },
+        joinBlendInvite = { id -> social.joinBlend(id) },
+        onBlendAvailable = { uri ->
+            metadata.addLikedPlaylist(uri)
+            PlaylistLibraryChanges.emit(PlaylistLibraryChanges.Added(uri))
+            loadBlends()
+        },
+        loadStoredInvite = ::loadStoredInvite,
+        saveStoredInvite = ::saveStoredInvite,
+    )
 
-    init {
-        restorePendingInvite()
-    }
+    val invitation: StateFlow<InvitationState> = controller.invitation
+    val pendingInvite: StateFlow<PendingInviteUiState?> = controller.pendingInvite
+    val activeInviteSheetLink: StateFlow<String?> = controller.activeInviteSheetLink
+    val busy: StateFlow<Boolean> = controller.busy
+    val events: SharedFlow<Event> = controller.events
+
+    fun setForeground(foreground: Boolean) = controller.setForeground(foreground)
 
     fun load(invitationId: String?) {
-        if (invitationId != null && invitationId != this.invitationId) {
-            this.invitationId = invitationId
-            loadInvitation(invitationId)
-        } else if (invitationId == null && this.invitationId != null) {
-            this.invitationId = null
-            _invitation.value = InvitationState.None
-        }
+        controller.load(invitationId)
         if (_blends.value == null) loadBlends()
-        refreshPendingInvite(autoOpenOnJoin = false)
-        ensurePolling()
     }
 
-    fun refreshOnResume() {
-        val currentId = invitationId
-        val invState = (_invitation.value as? InvitationState.Ready)?.invitation
-        if (currentId != null && invState?.pageType == BlendInvitation.PENDING_INVITATION) {
-            loadInvitation(currentId, silent = true)
-        }
-        refreshPendingInvite(autoOpenOnJoin = true)
-    }
+    fun refreshOnResume() = controller.refreshOnResume()
 
-    fun refreshInvitationStatus() {
-        val currentId = invitationId ?: return
-        loadInvitation(currentId, silent = false)
-    }
-
-    private fun loadInvitation(id: String, silent: Boolean = false) {
-        viewModelScope.launch {
-            if (!silent) _invitation.value = InvitationState.Loading
-            runCatching { social.blendInvitation(id) }
-                .onSuccess { invitation ->
-                    _invitation.value = InvitationState.Ready(invitation)
-                    val uri = invitation.playlistUri
-                    if (invitation.pageType == BlendInvitation.ALREADY_JOINED && !uri.isNullOrBlank()) {
-                        metadata.addLikedPlaylist(uri)
-                        PlaylistLibraryChanges.emit(PlaylistLibraryChanges.Added(uri))
-                        loadBlends()
-                        _events.tryEmit(Event.OpenBlend(uri))
-                    } else if (invitation.pageType == BlendInvitation.PENDING_INVITATION) {
-                        ensurePolling()
-                    }
-                }
-                .onFailure {
-                    Log.w(TAG, "invitation unavailable", it)
-                    if (!silent) _invitation.value = InvitationState.Error(it.message)
-                }
-        }
-    }
+    fun refreshInvitationStatus() = controller.refreshInvitationStatus()
 
     fun loadBlends() {
         viewModelScope.launch {
-            runCatching {
-                val fromLibrary = runCatching {
+            runSuspendCatching {
+                val fromLibrary = runSuspendCatching {
                     libraryClient.page(listOf("Playlists"), null, "", null, 0, 200).items
                 }.getOrElse {
                     libraryClient.cached(listOf("Playlists"), null, null)?.items.orEmpty()
@@ -203,7 +597,7 @@ class BlendViewModel @Inject constructor(
                 candidateByUri.entries.map { (uri, meta) ->
                     async {
                         gate.withPermit {
-                            runCatching { social.playlistFormat(uri.substringAfterLast(':')) }.getOrNull()
+                            runSuspendCatching { social.playlistFormat(uri.substringAfterLast(':')) }.getOrNull()
                                 ?.takeIf { it.isBlend }
                                 ?.let { info ->
                                     BlendSummary(
@@ -225,133 +619,18 @@ class BlendViewModel @Inject constructor(
         }
     }
 
-    fun createInvite() {
-        if (_busy.value) return
-        viewModelScope.launch {
-            _busy.value = true
-            runCatching {
-                val link = social.blendInvite()
-                val inviteId = withContext(Dispatchers.IO) {
-                    SpotifyLinkResolver.blendInvitationId(link)
-                        ?: SpotifyLinkResolver.resolve(link)?.let { SpotifyLinkResolver.blendInvitationId(it) }
-                }
-                link to inviteId
-            }.onSuccess { (link, inviteId) ->
-                val stored = StoredPendingBlendInvite(
-                    link = link,
-                    invitationId = inviteId,
-                    phase = PendingInvitePhase.Pending.name,
-                    opened = false,
-                    createdAtMs = System.currentTimeMillis(),
-                )
-                saveStoredInvite(stored)
-                _pendingInvite.value = PendingInviteUiState(
-                    link = link,
-                    invitationId = inviteId,
-                    phase = PendingInvitePhase.Pending,
-                )
-                _activeInviteSheetLink.value = link
-                ensurePolling()
-            }.onFailure {
-                _events.tryEmit(Event.Failed(it.message))
-            }
-            _busy.value = false
-        }
-    }
+    fun createInvite() = controller.createInvite()
 
-    fun dismissInviteSheet() {
-        _activeInviteSheetLink.value = null
-    }
+    fun dismissInviteSheet() = controller.dismissInviteSheet()
 
-    fun showInviteSheetForPending() {
-        _pendingInvite.value?.link?.let { _activeInviteSheetLink.value = it }
-    }
+    fun showInviteSheetForPending() = controller.showInviteSheetForPending()
 
-    fun dismissPendingInvite() {
-        saveStoredInvite(null)
-        _pendingInvite.value = null
-        pollJob?.cancel()
-    }
+    fun dismissPendingInvite() = controller.dismissPendingInvite()
 
-    fun refreshPendingInvite(autoOpenOnJoin: Boolean = true) {
-        val current = _pendingInvite.value ?: return
-        val inviteId = current.invitationId ?: return
-        if (current.phase == PendingInvitePhase.Expired || current.phase == PendingInvitePhase.Full) return
-        viewModelScope.launch {
-            _pendingInvite.value = current.copy(checking = true)
-            runCatching { social.blendInvitation(inviteId) }
-                .onSuccess { invitation ->
-                    applyPendingInvitationUpdate(current.link, inviteId, invitation, autoOpenOnJoin)
-                }
-                .onFailure {
-                    _pendingInvite.value = _pendingInvite.value?.copy(checking = false)
-                }
-        }
-    }
+    fun refreshPendingInvite(autoOpenOnJoin: Boolean = true) =
+        controller.refreshPendingInvite(autoOpenOnJoin)
 
-    private suspend fun applyPendingInvitationUpdate(
-        link: String,
-        inviteId: String,
-        invitation: BlendInvitation,
-        autoOpenOnJoin: Boolean,
-    ) {
-        val members = invitation.members.map { it.toBlendMember() }
-        val playlistUri = invitation.playlistUri?.takeIf { it.isNotBlank() }
-        val phase = when {
-            invitation.pageType == BlendInvitation.ALREADY_JOINED && playlistUri != null -> PendingInvitePhase.Joined
-            invitation.pageType == BlendInvitation.DELETED -> PendingInvitePhase.Expired
-            invitation.pageType == BlendInvitation.MAX_MEMBERS -> PendingInvitePhase.Full
-            else -> PendingInvitePhase.Pending
-        }
-        val previous = loadStoredInvite()
-        val alreadyOpened = previous?.opened == true
-        val updatedState = PendingInviteUiState(
-            link = link,
-            invitationId = inviteId,
-            phase = phase,
-            playlistUri = playlistUri,
-            members = members,
-            checking = false,
-        )
-        _pendingInvite.value = updatedState
-        saveStoredInvite(
-            StoredPendingBlendInvite(
-                link = link,
-                invitationId = inviteId,
-                playlistUri = playlistUri,
-                phase = phase.name,
-                opened = alreadyOpened || (phase == PendingInvitePhase.Joined && autoOpenOnJoin),
-                createdAtMs = previous?.createdAtMs ?: System.currentTimeMillis(),
-            )
-        )
-        if (phase == PendingInvitePhase.Joined && playlistUri != null) {
-            metadata.addLikedPlaylist(playlistUri)
-            PlaylistLibraryChanges.emit(PlaylistLibraryChanges.Added(playlistUri))
-            loadBlends()
-            if (autoOpenOnJoin && !alreadyOpened) {
-                _activeInviteSheetLink.value = null
-                _events.tryEmit(Event.OpenBlend(playlistUri))
-            }
-        }
-    }
-
-    fun join() {
-        val id = invitationId ?: return
-        if (_busy.value) return
-        viewModelScope.launch {
-            _busy.value = true
-            runCatching { social.joinBlend(id) }
-                .onSuccess { uri ->
-                    metadata.addLikedPlaylist(uri)
-                    PlaylistLibraryChanges.emit(PlaylistLibraryChanges.Added(uri))
-                    loadBlends()
-                    loadInvitation(id, silent = true)
-                    _events.tryEmit(Event.OpenBlend(uri))
-                }
-                .onFailure { _events.tryEmit(Event.Failed(it.message)) }
-            _busy.value = false
-        }
-    }
+    fun join() = controller.join()
 
     suspend fun resolveInvitationIdFromLink(rawLink: String): String? = withContext(Dispatchers.IO) {
         val trimmed = rawLink.trim()
@@ -360,37 +639,6 @@ class BlendViewModel @Inject constructor(
             ?: if (trimmed.contains("spotify.link", ignoreCase = true)) {
                 SpotifyLinkResolver.resolve(trimmed)?.let { SpotifyLinkResolver.blendInvitationId(it) }
             } else null
-    }
-
-    private fun ensurePolling() {
-        pollJob?.cancel()
-        pollJob = viewModelScope.launch {
-            while (isActive) {
-                val pending = _pendingInvite.value
-                val inv = (_invitation.value as? InvitationState.Ready)?.invitation
-                val shouldPollPending = pending != null &&
-                    pending.invitationId != null &&
-                    pending.phase == PendingInvitePhase.Pending
-                val shouldPollIncoming = invitationId != null &&
-                    inv?.pageType == BlendInvitation.PENDING_INVITATION
-                if (!shouldPollPending && !shouldPollIncoming) break
-                delay(POLL_INTERVAL_MS)
-                if (shouldPollPending) refreshPendingInvite(autoOpenOnJoin = true)
-                if (shouldPollIncoming) invitationId?.let { loadInvitation(it, silent = true) }
-            }
-        }
-    }
-
-    private fun restorePendingInvite() {
-        val stored = loadStoredInvite() ?: return
-        val phase = runCatching { PendingInvitePhase.valueOf(stored.phase) }
-            .getOrDefault(PendingInvitePhase.Pending)
-        _pendingInvite.value = PendingInviteUiState(
-            link = stored.link,
-            invitationId = stored.invitationId,
-            phase = phase,
-            playlistUri = stored.playlistUri,
-        )
     }
 
     private fun loadStoredInvite(): StoredPendingBlendInvite? {
@@ -405,18 +653,14 @@ class BlendViewModel @Inject constructor(
         }.apply()
     }
 
-    private fun BlendInvitationMember.toBlendMember() =
-        BlendMember(username = username, name = name.ifBlank { null }, imageUrl = imageUrl)
-
     override fun onCleared() {
         super.onCleared()
-        pollJob?.cancel()
+        controller.clear()
     }
 
     private companion object {
         const val TAG = "BlendViewModel"
         const val PREFS_NAME = "musique_blend_prefs"
         const val KEY_PENDING_INVITE = "pending_invite"
-        const val POLL_INTERVAL_MS = 5_000L
     }
 }
