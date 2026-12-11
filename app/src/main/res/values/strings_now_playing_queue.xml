@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="now_playing_from_type">Playing from %1$s</string>
+    <string name="now_playing_collapse">Collapse Now Playing</string>
+    <string name="now_playing_add">Add to Liked Songs</string>
+    <string name="now_playing_saved">Saved in</string>
+    <string name="now_playing_about_artist">About the artist</string>
+    <string name="now_playing_monthly_listeners">%1$s monthly listeners</string>
+    <string name="now_playing_credits">Credits</string>
+    <string name="now_playing_lyrics">Lyrics</string>
+    <string name="now_playing_context_album">album</string>
+    <string name="now_playing_context_playlist">playlist</string>
+    <string name="now_playing_context_artist">artist</string>
+    <string name="now_playing_context_show">show</string>
+    <string name="now_playing_context_radio">radio</string>
+    <string name="queue_playing_context">Playing %1$s</string>
+    <string name="queue_next_from_context">Next from: %1$s</string>
+    <string name="queue_edit">Edit</string>
+    <string name="queue_clear_manual">Clear queue</string>
+    <string name="queue_edit_unavailable">The queue changed. Try again.</string>
+    <string name="queue_track_details_unavailable">Track details unavailable</string>
+    <string name="queue_edit_selection_remove">Remove selected (%1$d)</string>
+    <string name="queue_select_track">Select %1$s</string>
+    <string name="queue_move_up">Move up</string>
+    <string name="queue_move_down">Move down</string>
+    <string name="queue_autoplay">Autoplay</string>
+    <string name="queue_autoplay_explanation">Similar music will play after your queue.</string>
+    <string name="queue_smart_shuffle">Smart Shuffle</string>
+    <string name="queue_smart_shuffle_recommendation">Smart Shuffle recommendation</string>
+    <string name="queue_smart_shuffle_unavailable">Couldn’t load Smart Shuffle recommendations.</string>
+    <string name="queue_shuffle_off">Shuffle off</string>
+    <string name="queue_repeat_off">Repeat off</string>
+    <string name="queue_next_empty">Nothing queued</string>
+</resources>

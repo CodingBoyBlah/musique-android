@@ -128,6 +128,7 @@ import app.musique.ui.components.player.rememberPlayerSheetState
 import app.musique.ui.components.player.rememberQueueBottomSheetState
 import app.musique.ui.notifications.InAppNotificationHost
 import app.musique.ui.screens.OnboardingScreen
+import app.musique.ui.screens.player.NowPlayingQueueViewModel
 import app.musique.ui.screens.player.PlayerContent
 import app.musique.ui.viewmodel.MainViewModel
 import app.musique.ui.viewmodel.OnboardingViewModel
@@ -301,6 +302,7 @@ class MainActivity : ComponentActivity() {
         val sheetState = rememberQueueBottomSheetState()
 
         val queueViewModel: QueueViewModel = hiltViewModel()
+        val nowPlayingQueueViewModel: NowPlayingQueueViewModel = hiltViewModel()
         val multiQueueViewModel: MultiQueueViewModel = hiltViewModel()
         val miniPlayerViewModel: MiniPlayerViewModel = hiltViewModel()
         val playerViewModel: PlayerViewModel = hiltViewModel()
@@ -553,6 +555,8 @@ class MainActivity : ComponentActivity() {
                                                         listState = playerListState,
                                                         paddingValues = innerPadding,
                                                         onShowQueue = { sheetState.show() },
+                                                        onOpenRoute = { backStack.add(it) },
+                                                        queuePlayback = nowPlayingQueueViewModel,
                                                         onArtistClick = {
                                                             backStack.add(Route.ArtistScreen(it.uri))
                                                             scope.launch {
@@ -643,6 +647,7 @@ class MainActivity : ComponentActivity() {
                                                     miniContent = {
                                                         MiniPlayer(
                                                             viewModel = miniPlayerViewModel,
+                                                            playerViewModel = playerViewModel,
                                                             onDismiss = {
                                                                 miniPlayerViewModel.setAudio(null)
                                                             },
@@ -664,27 +669,11 @@ class MainActivity : ComponentActivity() {
                                                             onShowQueue = {
                                                                 sheetState.show()
                                                             },
-                                                            queueContent = { queueModifier ->
-                                                                QueueBottomSheet(
-                                                                    sheetState = sheetState.sheetState,
-                                                                    viewModel = queueViewModel,
-                                                                    multiQueueViewModel = multiQueueViewModel,
-                                                                    onArtistClick = {
-                                                                        backStack.add(Route.ArtistScreen(it.uri))
-                                                                        scope.launch { playerSheetState.collapse() }
-                                                                    },
-                                                                    onArtworkClick = {
-                                                                        val albumUri = it.album?.uri
-                                                                        backStack.add(
-                                                                            if (albumUri != null) Route.AlbumScreen(albumUri)
-                                                                            else Route.TrackScreen(it.uri)
-                                                                        )
-                                                                        scope.launch { playerSheetState.collapse() }
-                                                                    },
-                                                                    onDismissRequest = {},
-                                                                    inline = true,
-                                                                    modifier = queueModifier,
-                                                                )
+                                                            onCollapse = { scope.launch { playerSheetState.collapse() } },
+                                                            queuePlayback = nowPlayingQueueViewModel,
+                                                            onOpenRoute = {
+                                                                backStack.add(it)
+                                                                scope.launch { playerSheetState.collapse() }
                                                             },
                                                             onArtistClick = {
                                                                 backStack.add(Route.ArtistScreen(it.uri))
@@ -707,17 +696,22 @@ class MainActivity : ComponentActivity() {
                                     QueueBottomSheet(
                                         sheetState = sheetState.sheetState,
                                         viewModel = queueViewModel,
+                                        queuePlayback = nowPlayingQueueViewModel,
                                         multiQueueViewModel = multiQueueViewModel,
                                         onArtistClick = {
+                                            sheetState.hide()
                                             backStack.add(Route.ArtistScreen(it.uri))
+                                            scope.launch { playerSheetState.collapse() }
                                         },
                                         onArtworkClick = {
+                                            sheetState.hide()
                                             val albumUri = it.album?.uri
                                             if (albumUri != null) {
                                                 backStack.add(Route.AlbumScreen(albumUri))
                                             } else {
                                                 backStack.add(Route.TrackScreen(it.uri))
                                             }
+                                            scope.launch { playerSheetState.collapse() }
                                         },
                                         onDismissRequest = {
                                             sheetState.hide()

@@ -5,8 +5,6 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.scrollable
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
@@ -41,6 +39,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -55,28 +54,35 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import app.musique.ALBUM_COVER_URL
 import app.musique.R
 import app.musique.core.model.Artist
 import app.musique.core.model.CoverSize
 import app.musique.core.model.Episode
 import app.musique.core.model.getCover
+import app.musique.playback.model.RepeatMode
 import app.musique.ui.GlobalPopupController
 import app.musique.ui.PopupSpec
 import app.musique.ui.components.SmartImage
+import app.musique.ui.components.navigation.Route
 import app.musique.ui.lyrics.SyncedLyricsView
 import app.musique.ui.model.player.PlayerAction
 import app.musique.ui.theme.LocalNowPlayingPalette
 import app.musique.ui.theme.MusiqueDimens
+import app.musique.ui.theme.MusiqueColors
+import app.musique.ui.theme.MusiqueType
 import app.musique.ui.theme.MusiqueMotion
 import app.musique.ui.theme.MusiqueShapes
 import app.musique.ui.viewmodel.player.PlaybackContextLabel
 import app.musique.ui.viewmodel.player.PlayerViewModel
+import app.musique.ui.viewmodel.bottomsheet.LyricsViewModel
 import kotlinx.coroutines.delay
 
 /** How long the lyrics mode controls stay up after the last interaction while playing. */
@@ -94,8 +100,9 @@ fun PlayerContent(
     listState: LazyListState,
     paddingValues: PaddingValues,
     modifier: Modifier = Modifier,
-    /** Cider's split queue, drawn inside Now Playing. Null falls back to [onShowQueue]'s sheet. */
-    queueContent: (@Composable (Modifier) -> Unit)? = null,
+    onOpenRoute: (Route) -> Unit,
+    onCollapse: (() -> Unit)? = null,
+    queuePlayback: NowPlayingQueueViewModel,
 ) {
     val audio by viewModel.currentAudio.collectAsState()
     val isPlaying by viewModel.isPlaying.collectAsState()
@@ -107,26 +114,46 @@ fun PlayerContent(
     val bitrateKbps by viewModel.audioBitrateKbps.collectAsStateWithLifecycle()
     val isRemote by viewModel.isRemotePlayback.collectAsStateWithLifecycle()
     val canvasUrl by viewModel.canvasUrl.collectAsStateWithLifecycle()
+    val playback by viewModel.state.collectAsStateWithLifecycle()
+    val isShuffling by viewModel.isShuffling.collectAsStateWithLifecycle()
+    val repeatMode by viewModel.repeatMode.collectAsStateWithLifecycle(RepeatMode.NONE)
+    val queueSnapshot by queuePlayback.snapshot.collectAsStateWithLifecycle()
+    val queueAudio by queuePlayback.audio.collectAsStateWithLifecycle()
+    val smartContext by queuePlayback.smartContext.collectAsStateWithLifecycle()
+    val shuffleBusy by queuePlayback.busy.collectAsStateWithLifecycle()
+    val queueError by queuePlayback.error.collectAsStateWithLifecycle()
+    val details: NowPlayingDetailsViewModel = hiltViewModel()
+    val localContextUri by details.localContextUri.collectAsStateWithLifecycle(null)
+    val artistInfo by details.artist.collectAsStateWithLifecycle()
+    val credits by details.credits.collectAsStateWithLifecycle()
+    val following by details.following.collectAsStateWithLifecycle()
+    val lyricsViewModel: LyricsViewModel = hiltViewModel(key = "now-playing-lyrics")
+    val lyrics by lyricsViewModel.lyrics.collectAsStateWithLifecycle()
+    val lyricsTrack by lyricsViewModel.displayedTrack.collectAsStateWithLifecycle()
+    val romanize by lyricsViewModel.shouldRomanize.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val smartShuffleUnavailable = stringResource(R.string.queue_smart_shuffle_unavailable)
+    LaunchedEffect(queueError) {
+        if (queueError == QueueOperationError.SMART_SHUFFLE) {
+            android.widget.Toast.makeText(context, smartShuffleUnavailable, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
 
     val palette = LocalNowPlayingPalette.current
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val isEpisode = audio?.isEpisode() ?: false
     val track = audio?.sourceTrack
+    val artist = audio?.artists?.firstOrNull()
+    LaunchedEffect(details, artist?.uri) { details.loadArtist(artist?.uri) }
+    LaunchedEffect(details, track?.uri) { details.loadCredits(track?.uri) }
+    LaunchedEffect(lyricsViewModel) { lyricsViewModel.followNowPlaying() }
 
     var lyricsMode by rememberSaveable { mutableStateOf(false) }
     val canShowLyrics = !isEpisode && track != null
     LaunchedEffect(canShowLyrics) { if (!canShowLyrics) lyricsMode = false }
     BackHandler(enabled = lyricsMode) { lyricsMode = false }
-    var queueMode by rememberSaveable { mutableStateOf(false) }
-    BackHandler(enabled = queueMode) { queueMode = false }
-    val openQueue: () -> Unit = {
-        if (queueContent != null) {
-            lyricsMode = false
-            queueMode = true
-        } else onShowQueue()
-    }
-
-    val artworkUrl = audio?.getCover(CoverSize.LARGE)?.uri?.let { ALBUM_COVER_URL + it }
+    val artworkUrl = audio?.getCover(CoverSize.LARGE)?.uri?.let { if (it.startsWith("https://")) it else ALBUM_COVER_URL + it }
+    val source = nowPlayingSource(if (isRemote) playback.remoteContextUri else localContextUri, audio)
     val contextName = when (val label = contextLabel) {
         PlaybackContextLabel.LikedSongs -> stringResource(R.string.common_liked_songs)
         is PlaybackContextLabel.Named -> label.title
@@ -137,9 +164,25 @@ fun PlayerContent(
     val onMoreClick: (() -> Unit)? = track?.let { t ->
         { GlobalPopupController.show(PopupSpec.TrackInfo(t, isLiked = isLiked, nowPlaying = true)) }
     }
-    val onToggleFavorite: (() -> Unit)? = if (track != null) viewModel::toggleFavorite else null
+    val onToggleFavorite: (() -> Unit)? = track?.let { t ->
+        {
+            if (isLiked) GlobalPopupController.show(PopupSpec.AddToPlaylist(listOf(t)))
+            else viewModel.toggleFavorite()
+        }
+    }
 
     val chrome = PlayerChrome(
+        header = { headerModifier ->
+            NowPlayingHeader(
+                source = source,
+                contextName = contextName,
+                onOpenContext = source?.route?.let { route -> { onOpenRoute(route) } }
+                    ?: if (isEpisode) ({ onShowClick(audio?.sourceEpisode) }) else null,
+                onCollapse = onCollapse,
+                onMore = onMoreClick,
+                modifier = headerModifier,
+            )
+        },
         titleRow = { compact, rowModifier ->
             Column(rowModifier) {
                 if (!compact) JamNowPlayingBanner(Modifier.padding(bottom = 10.dp))
@@ -151,7 +194,6 @@ fun PlayerContent(
                     onArtistClick = onArtistClick,
                     onShowClick = onShowClick,
                     onToggleFavorite = onToggleFavorite,
-                    onMoreClick = onMoreClick,
                     compact = compact,
                     modifier = Modifier,
                 )
@@ -196,20 +238,25 @@ fun PlayerContent(
                     }
                 } else null,
                 height = height,
+                shuffle = if (!isEpisode && audio != null) ({
+                    ShuffleButton(isShuffling, smartContext != null, !shuffleBusy, queuePlayback::toggleShuffle)
+                }) else null,
+                repeat = if (!isEpisode && audio != null) ({
+                    RepeatButton(repeatMode) { viewModel.onAction(PlayerAction.RepeatToggle) }
+                }) else null,
             )
         },
-        drawer = { bottomInset, rounded ->
+        drawer = { bottomInset ->
             NowPlayingDrawer(
-                contextName = contextName,
                 showLyricsButton = canShowLyrics,
                 lyricsActive = lyricsMode,
                 isRemotePlayback = isRemote,
-                onLyricsClick = { queueMode = false; lyricsMode = !lyricsMode },
+                onLyricsClick = { lyricsMode = !lyricsMode },
                 onDevicesClick = viewModel::openDevices,
-                onQueueClick = openQueue,
+                onQueueClick = onShowQueue,
+                onShareClick = audio?.takeIf { it.uri.startsWith("spotify:track:") || it.uri.startsWith("spotify:episode:") }
+                    ?.let { media -> { shareNowPlaying(context, media) } },
                 bottomInset = bottomInset,
-                shape = if (rounded) MusiqueShapes.sheetTop else MusiqueShapes.actionButton,
-                showHandle = rounded,
             )
         },
     )
@@ -244,12 +291,12 @@ fun PlayerContent(
         } else {
             // A 1dp lead item lets lyrics mode park the list off its first item, so the sheet's
             // drag-to-dismiss doesn't take lyrics scrolls before the lyrics list sees them.
-            LaunchedEffect(lyricsMode, queueMode) {
-                if (lyricsMode || queueMode) listState.scrollToItem(1) else listState.scrollToItem(0)
+            LaunchedEffect(lyricsMode) {
+                if (lyricsMode) listState.scrollToItem(1) else listState.scrollToItem(0)
             }
             LazyColumn(
                 state = listState,
-                userScrollEnabled = !lyricsMode && !queueMode,
+                userScrollEnabled = !lyricsMode,
                 modifier = Modifier.fillMaxSize(),
             ) {
                 item(key = "lead") { Spacer(Modifier.height(1.dp)) }
@@ -262,13 +309,46 @@ fun PlayerContent(
                         lyricsMode = lyricsMode,
                         onExitLyrics = { lyricsMode = false },
                         paddingValues = paddingValues,
-                        queueMode = queueMode,
-                        queueContent = queueContent,
-                        onCloseQueue = { queueMode = false },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(viewportHeight),
                     )
+                }
+                if (!lyricsMode) {
+                    val info = artistInfo?.takeIf { it.uri == artist?.uri }
+                    val trackCredits = credits?.takeIf { it.first == track?.uri }?.second
+                    val preview = lyrics.takeIf { track != null && lyricsTrack?.uri == track.uri }.orEmpty()
+                        .filter { it.text.isNotBlank() && !it.effectiveIsBackground }.take(4)
+                    if (preview.isNotEmpty()) item(key = "lyrics") {
+                        Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                            NowPlayingCard(stringResource(R.string.now_playing_lyrics), { lyricsMode = true }) {
+                                preview.forEach { line ->
+                                    Text(
+                                        if (romanize) line.roman ?: line.text else line.text,
+                                        style = MusiqueType.cardTitle,
+                                        color = MusiqueColors.textPrimary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (info != null && artist != null) item(key = "artist") {
+                        Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                            NowPlayingArtistCard(info, following, { onArtistClick(artist) }, { details.toggleFollow(info.uri) })
+                        }
+                    }
+                    if (trackCredits?.sections?.isNotEmpty() == true && track != null) item(key = "credits") {
+                        Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                            NowPlayingCreditsCard(trackCredits) { onOpenRoute(Route.TrackCreditsScreen(track.uri)) }
+                        }
+                    }
+                    val next = queueSnapshot?.tracks?.firstOrNull()?.uri?.let(queueAudio::get)
+                    if (next != null) item(key = "queue-preview") {
+                        Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                            NowPlayingQueuePreview(next, onShowQueue)
+                        }
+                    }
+                    item(key = "bottom-inset") { Spacer(Modifier.height(paddingValues.calculateBottomPadding())) }
                 }
             }
         }
@@ -277,11 +357,12 @@ fun PlayerContent(
 
 /** The pieces of Now Playing, shared by the portrait and landscape layouts. */
 private class PlayerChrome(
+    val header: @Composable (Modifier) -> Unit,
     val titleRow: @Composable (compact: Boolean, modifier: Modifier) -> Unit,
     val speedControl: @Composable () -> Unit,
     val scrubber: @Composable () -> Unit,
     val transport: @Composable (height: Dp) -> Unit,
-    val drawer: @Composable (bottomInset: Dp, rounded: Boolean) -> Unit,
+    val drawer: @Composable (bottomInset: Dp) -> Unit,
 )
 
 /**
@@ -324,16 +405,9 @@ private fun PortraitNowPlaying(
     onExitLyrics: () -> Unit,
     paddingValues: PaddingValues,
     modifier: Modifier = Modifier,
-    queueMode: Boolean = false,
-    queueContent: (@Composable (Modifier) -> Unit)? = null,
-    onCloseQueue: () -> Unit = {},
 ) {
     val density = LocalDensity.current
     val statusTop = paddingValues.calculateTopPadding()
-    val queueFraction = remember { Animatable(if (queueMode) 1f else 0f) }
-    LaunchedEffect(queueMode) {
-        queueFraction.animateTo(if (queueMode) 1f else 0f, spring(dampingRatio = 0.9f, stiffness = 420f))
-    }
     val bottomInset = paddingValues.calculateBottomPadding()
     val side = MusiqueDimens.playerHorizontalPadding
 
@@ -388,16 +462,16 @@ private fun PortraitNowPlaying(
         NowPlayingArtwork(
             artworkUrl = artworkUrl,
             // Lyrics shrink the cover to a thumbnail; a video there is just noise.
-            canvasUrl = canvasUrl.takeIf { !lyricsMode && !queueMode },
+            canvasUrl = canvasUrl.takeIf { !lyricsMode },
             playing = isPlaying,
             fullSize = artworkSize,
             containerWidth = maxWidth,
-            pausedTopInset = statusTop + 12.dp,
+            topInset = statusTop + 54.dp,
+            pausedTopInset = statusTop + 56.dp,
             thumbX = thumbX,
             thumbY = thumbY,
             pausedFraction = { pausedFraction.value },
             lyricsFraction = { lyricsFraction.value },
-            modifier = Modifier.graphicsLayer { alpha = 1f - queueFraction.value },
         )
 
         // A wide, tall grab zone around the pill: drags go to the sheet as nested scroll, so the
@@ -412,6 +486,7 @@ private fun PortraitNowPlaying(
         ) {
             SheetGrabber(Modifier.padding(top = statusTop + 6.dp))
         }
+        if (!lyricsMode) chrome.header(Modifier.padding(top = statusTop + 8.dp).sheetDragHandle())
 
         AnimatedVisibility(
             visible = lyricsMode,
@@ -449,7 +524,6 @@ private fun PortraitNowPlaying(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .graphicsLayer { alpha = 1f - queueFraction.value }
                 .onSizeChanged {
                     if (autoHide.visible) bottomChromeHeight = with(density) { it.height.toDp() }
                 },
@@ -483,59 +557,11 @@ private fun PortraitNowPlaying(
             }
 
             Box(Modifier.onSizeChanged { drawerHeight = with(density) { it.height.toDp() } }) {
-                chrome.drawer(bottomInset, true)
+                chrome.drawer(bottomInset)
             }
         }
 
-        if (queueContent != null && (queueMode || queueFraction.value > 0.01f)) {
-            // Cider's split queue: the transport rides up top and the queue fills the rest, on the
-            // same room. Drag the grabber down (or press back) to return to the cover.
-            var closeDrag by remember { mutableFloatStateOf(0f) }
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        alpha = queueFraction.value
-                        translationY = (1f - queueFraction.value) * 48.dp.toPx()
-                    }
-                    .padding(top = statusTop + 18.dp),
-            ) {
-                Column(modifier = Modifier.padding(horizontal = side)) {
-                    chrome.titleRow(false, Modifier)
-                    Spacer(Modifier.height(10.dp))
-                    chrome.scrubber()
-                    Spacer(Modifier.height(14.dp))
-                    chrome.transport(MusiqueDimens.transportHeight - 12.dp)
-                }
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(32.dp)
-                        .draggable(
-                            orientation = androidx.compose.foundation.gestures.Orientation.Vertical,
-                            state = androidx.compose.foundation.gestures.rememberDraggableState { closeDrag += it },
-                            onDragStarted = { closeDrag = 0f },
-                            onDragStopped = { velocity ->
-                                if (closeDrag > with(density) { 40.dp.toPx() } || velocity > 900f) onCloseQueue()
-                                closeDrag = 0f
-                            },
-                        )
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onCloseQueue,
-                        ),
-                ) {
-                    SheetGrabber()
-                }
-                queueContent(
-                    Modifier
-                        .weight(1f)
-                        .padding(bottom = bottomInset),
-                )
-            }
-        }
+
     }
 }
 
@@ -559,6 +585,7 @@ private fun LandscapeNowPlaying(
             .padding(paddingValues)
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
+        if (!lyricsMode) chrome.header(Modifier)
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -625,7 +652,7 @@ private fun LandscapeNowPlaying(
             }
         }
 
-        chrome.drawer(0.dp, false)
+        chrome.drawer(0.dp)
     }
 }
 

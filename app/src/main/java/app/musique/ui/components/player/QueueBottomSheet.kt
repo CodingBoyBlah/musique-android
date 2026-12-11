@@ -1,25 +1,12 @@
 package app.musique.ui.components.player
 
-import app.musique.ui.components.jam.JamAddedByAvatar
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,55 +16,48 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Explicit
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.MoveUp
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RemoveCircle
-import androidx.compose.material.icons.rounded.Repeat
-import androidx.compose.material.icons.rounded.RepeatOne
-import androidx.compose.material.icons.rounded.SearchOff
-import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.musique.ALBUM_COVER_URL
 import app.musique.R
@@ -86,453 +66,114 @@ import app.musique.core.model.CoverSize
 import app.musique.core.model.PlayableAudio
 import app.musique.core.model.Track
 import app.musique.core.model.getCover
-import app.musique.playback.model.RepeatMode
+import app.musique.ui.GlobalPopupController
+import app.musique.ui.PopupSpec
 import app.musique.ui.components.SmartImage
-import app.musique.ui.components.ToggleSegmentButton
+import app.musique.ui.components.jam.JamAddedByAvatar
 import app.musique.ui.components.rows.SwipeGesture
 import app.musique.ui.components.rows.SwipeableRowWithGestures
 import app.musique.ui.screens.player.NowPlayingBackdrop
+import app.musique.ui.screens.player.NowPlayingQueueViewModel
 import app.musique.ui.screens.player.PlayerIconButton
+import app.musique.ui.screens.player.QueueOperationError
+import app.musique.ui.screens.player.QueueSection
+import app.musique.ui.screens.player.RepeatButton
 import app.musique.ui.screens.player.SheetGrabber
+import app.musique.ui.screens.player.ShuffleButton
+import app.musique.ui.screens.player.UpcomingQueueSnapshot
+import app.musique.ui.screens.player.UpcomingTrack
 import app.musique.ui.screens.player.formatPlayerTime
 import app.musique.ui.theme.LocalNowPlayingPalette
 import app.musique.ui.theme.MusiqueColors
 import app.musique.ui.theme.MusiqueDimens
 import app.musique.ui.theme.MusiqueShapes
 import app.musique.ui.theme.MusiqueType
+import app.musique.ui.viewmodel.player.MultiQueueViewModel
 import app.musique.ui.viewmodel.player.PlaybackContextLabel
 import app.musique.ui.viewmodel.player.QueueViewModel
-import app.musique.ui.viewmodel.player.MultiQueueViewModel
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.launch
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 
-private val PlayNextColor = Color(0xFF5856D6)
-private val RemoveColor = Color(0xFFFF3B30)
+private data class QueueRow(val key: String, val index: Int, val track: UpcomingTrack)
 
-/**
- * Cider / Apple Music style queue on the Now Playing backdrop: pinned now playing card,
- * Shuffle and Repeat pills, then the reorderable, swipeable list (history, current, up next).
- */
+private fun UpcomingQueueSnapshot.rows(): List<QueueRow> {
+    val occurrences = mutableMapOf<UpcomingTrack, Int>()
+    return tracks.mapIndexed { index, track ->
+        val occurrence = occurrences.getOrDefault(track, 0)
+        occurrences[track] = occurrence + 1
+        QueueRow("${track.provider}:${track.uid}:${track.uri}:$occurrence", index, track)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SharedTransitionScope.QueueBottomSheet(
+fun QueueBottomSheet(
     sheetState: SheetState,
     viewModel: QueueViewModel,
+    queuePlayback: NowPlayingQueueViewModel,
     multiQueueViewModel: MultiQueueViewModel,
     onDismissRequest: () -> Unit,
     onArtistClick: (Artist) -> Unit,
     onArtworkClick: (Track) -> Unit,
-    /** Cider's split queue: drawn inside Now Playing, on its room, under the transport. */
-    inline: Boolean = false,
-    modifier: Modifier = Modifier,
 ) {
     val palette = LocalNowPlayingPalette.current
-    val hapticFeedback = LocalHapticFeedback.current
-    val queueState by viewModel.queueState.collectAsState()
-
-    val isPlaybackPlaying by viewModel.isPlaying.collectAsState(initial = false)
-    val isShuffling by viewModel.isShuffling.collectAsState(initial = false)
-    val repeatMode by viewModel.repeatMode.collectAsStateWithLifecycle()
-    val contextLabel by viewModel.playbackContextLabel.collectAsStateWithLifecycle()
-    val currentTrack by viewModel.currentAudio.collectAsState(initial = null)
-
-    val flipQueueGestures by viewModel.flipQueueGestures.collectAsState()
-
-    val activeQueueId by multiQueueViewModel.activeQueueId.collectAsState()
-    val savedQueues by multiQueueViewModel.queues.collectAsState()
-    val activeQueueName = remember(activeQueueId, savedQueues) {
-        savedQueues.find { it.id == activeQueueId }?.name
+    val haptics = LocalHapticFeedback.current
+    val snapshot by queuePlayback.snapshot.collectAsStateWithLifecycle()
+    val audio by queuePlayback.audio.collectAsStateWithLifecycle()
+    val smartContext by queuePlayback.smartContext.collectAsStateWithLifecycle()
+    val busy by queuePlayback.busy.collectAsStateWithLifecycle()
+    val error by queuePlayback.error.collectAsStateWithLifecycle()
+    val timer by queuePlayback.timer.collectAsStateWithLifecycle()
+    val local by queuePlayback.localPlayback.collectAsStateWithLifecycle(false)
+    val current by viewModel.currentAudio.collectAsStateWithLifecycle()
+    val playing by viewModel.isPlaying.collectAsStateWithLifecycle()
+    val shuffling by viewModel.isShuffling.collectAsStateWithLifecycle()
+    val repeat by viewModel.repeatMode.collectAsStateWithLifecycle()
+    val label by viewModel.playbackContextLabel.collectAsStateWithLifecycle()
+    val flipGestures by viewModel.flipQueueGestures.collectAsStateWithLifecycle()
+    val activeQueueId by multiQueueViewModel.activeQueueId.collectAsStateWithLifecycle()
+    val savedQueues by multiQueueViewModel.queues.collectAsStateWithLifecycle()
+    val source = savedQueues.firstOrNull { it.id == activeQueueId }?.name ?: when (val value = label) {
+        PlaybackContextLabel.LikedSongs -> stringResource(R.string.common_liked_songs)
+        is PlaybackContextLabel.Named -> value.title
+        null -> current?.sourceTrack?.album?.name ?: current?.showName
     }
 
+    var editing by remember { mutableStateOf(false) }
+    var selection by remember { mutableStateOf(emptySet<String>()) }
+    var dragSnapshot by remember { mutableStateOf<UpcomingQueueSnapshot?>(null) }
+    var draft by remember { mutableStateOf(emptyList<QueueRow>()) }
     var showSwitcher by remember { mutableStateOf(false) }
     var showSaveDialog by remember { mutableStateOf(false) }
 
-    // Shuffle toggled on another device and track changes both reorder Up Next.
-    LaunchedEffect(viewModel, activeQueueId, currentTrack?.uri, isShuffling) {
-        viewModel.loadQueue(currentTrack)
+    val rows = remember(snapshot) { snapshot?.rows().orEmpty() }
+    val shown = if (dragSnapshot != null) draft else rows
+    val manual = shown.filter { it.track.section == QueueSection.MANUAL }
+    val context = shown.filter { it.track.section == QueueSection.CONTEXT }
+    val autoplay = shown.filter { it.track.section == QueueSection.AUTOPLAY }
+    val editable = local && snapshot != null && !busy
+
+    LaunchedEffect(rows, local) {
+        selection = selection.intersect(rows.map { it.key }.toSet())
+        if (!local) editing = false
     }
+    LaunchedEffect(Unit) { queuePlayback.dismissError() }
 
-    var localTracks by remember { mutableStateOf(queueState.tracks) }
-    var isDragging by remember { mutableStateOf(false) }
-
-    LaunchedEffect(queueState.tracks) {
-        if (!isDragging) localTracks = queueState.tracks
+    fun remove(keys: Set<String>) {
+        val expected = snapshot ?: return
+        queuePlayback.edit(expected, rows.filterNot { it.key in keys }.map { it.index })
+        selection = selection - keys
     }
 
     val listState = rememberLazyListState()
-    val reorderState = rememberReorderableLazyListState(
-        onMove = { from, to ->
-            val fromIndex = from.index - 1
-            val toIndex = to.index - 1
-            if (fromIndex >= 0 && toIndex >= 0 &&
-                fromIndex in localTracks.indices &&
-                toIndex in localTracks.indices
-            ) {
-                localTracks = localTracks.toMutableList().apply {
-                    add(toIndex, removeAt(fromIndex))
-                }
-                isDragging = true
-            }
-        },
-        lazyListState = listState
-    )
-
-    LaunchedEffect(listState, isDragging) {
-        snapshotFlow {
-            if (isDragging) null
-            else {
-                val info = listState.layoutInfo
-                val first = info.visibleItemsInfo.firstOrNull()?.index ?: 0
-                val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-                first to last
-            }
-        }
-            .distinctUntilChanged()
-            .collect { indices ->
-                indices?.let { (first, last) ->
-                    viewModel.onScrollPositionChanged(
-                        maxOf(0, first - 1),
-                        maxOf(0, last - 1),
-                        currentTrack
-                    )
-                }
-            }
-    }
-
-    var hasInitialScrolled by remember { mutableStateOf(false) }
-
-    LaunchedEffect(queueState.isLoading, queueState.tracks) {
-        if (
-            !hasInitialScrolled &&
-            !queueState.isLoading &&
-            queueState.tracks.isNotEmpty()
-        ) {
-            val index = queueState.currentIndex
-                .coerceIn(queueState.tracks.indices)
-
-            // inline (Cider): open on what plays next, under the "Continue Playing" header
-            listState.scrollToItem(if (inline) 0 else index + 1)
-            hasInitialScrolled = true
+    val reorderState = rememberReorderableLazyListState(listState) { from, to ->
+        val fromIndex = draft.indexOfFirst { it.key == from.key }
+        val toIndex = draft.indexOfFirst { it.key == to.key }
+        if (fromIndex >= 0 && toIndex >= 0 && draft[fromIndex].track.section == draft[toIndex].track.section) {
+            draft = draft.toMutableList().apply { add(toIndex, removeAt(fromIndex)) }
         }
     }
 
-    val currentTrackIndex = remember(localTracks, currentTrack) {
-        localTracks.indexOfFirst { it.audio.uri == currentTrack?.uri }
-    }
-    val hasManualQueue = remember(localTracks, currentTrackIndex) {
-        localTracks.withIndex().any { (index, entry) -> entry.isQueue && index > currentTrackIndex }
-    }
-
-    val coroutineScope = rememberCoroutineScope()
-    val showScrollToCurrent by remember(listState, currentTrackIndex) {
-        derivedStateOf {
-            if (currentTrackIndex == -1 || localTracks.isEmpty()) return@derivedStateOf false
-            val targetIndex = currentTrackIndex + 1 // Offset by 1 for the lead spacer item
-            val visibleItems = listState.layoutInfo.visibleItemsInfo
-            val firstVisible = visibleItems.firstOrNull()?.index ?: 0
-            val lastVisible = visibleItems.lastOrNull()?.index ?: 0
-            targetIndex !in firstVisible..lastVisible
-        }
-    }
-
-    // Up is true, down is false
-    val scrollDirectionToCurrent by remember(listState, currentTrackIndex) {
-        derivedStateOf {
-            if (currentTrackIndex == -1 || localTracks.isEmpty()) return@derivedStateOf null
-            val targetIndex = currentTrackIndex + 1
-            val visibleItems = listState.layoutInfo.visibleItemsInfo
-            val firstVisible = visibleItems.firstOrNull()?.index ?: 0
-            val lastVisible = visibleItems.lastOrNull()?.index ?: 0
-            if (targetIndex !in firstVisible..lastVisible) targetIndex < firstVisible else null
-        }
-    }
-
-    val contextName = when (val label = contextLabel) {
-        PlaybackContextLabel.LikedSongs -> stringResource(R.string.common_liked_songs)
-        is PlaybackContextLabel.Named -> label.title
-        null -> currentTrack?.sourceTrack?.album?.name ?: currentTrack?.showName
-    }
-
-    val listContent: @Composable ColumnScope.() -> Unit = {
-                if (queueState.isLoadingPrevious) {
-                    QueueLoadingBar()
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                ) {
-                    when {
-                        queueState.isLoading -> QueueStatus {
-                            CircularProgressIndicator(color = MusiqueColors.textPrimary)
-                            Text(
-                                text = stringResource(R.string.player_loading_queue),
-                                style = MusiqueType.body,
-                                color = MusiqueColors.textSecondary,
-                            )
-                        }
-
-                        queueState.tracks.isEmpty() -> QueueStatus {
-                            Icon(
-                                Icons.Rounded.SearchOff,
-                                contentDescription = null,
-                                modifier = Modifier.size(56.dp),
-                                tint = MusiqueColors.textTertiary,
-                            )
-                            Text(
-                                text = stringResource(R.string.player_queue_empty),
-                                style = MusiqueType.body,
-                                color = MusiqueColors.textSecondary,
-                            )
-                        }
-
-                        else -> LazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize(),
-                        ) {
-                            // Lead spacer keeps the +1 index offset the reorder math relies on.
-                            item { Spacer(modifier = Modifier.height(0.dp)) }
-
-                            itemsIndexed(
-                                items = localTracks,
-                                key = { _, item -> item.id },
-                                contentType = { _, _ -> "track" },
-                            ) { index, item ->
-                                // Cider's split queue lists only what plays next: history and the song
-                                // on screen above stay in the list (reorder indices) but take no space.
-                                if (inline && currentTrackIndex != -1 && index <= currentTrackIndex) {
-                                    Spacer(Modifier.height(0.dp))
-                                    return@itemsIndexed
-                                }
-                                val isCurrentTrack = currentTrackIndex != -1 && index == currentTrackIndex
-                                val isPrevious = currentTrackIndex != -1 && index < currentTrackIndex
-                                val isNext = currentTrackIndex == -1 || index > currentTrackIndex
-
-                                val prevItem = localTracks.getOrNull(index - 1)
-                                val prevIsNext = currentTrackIndex == -1 || (index - 1) > currentTrackIndex
-
-                                var rawHeaderText: String? = null
-                                val showPreviousHeader = isPrevious && index == 0
-
-                                if (isCurrentTrack) {
-                                    rawHeaderText = stringResource(R.string.queue_now_playing)
-                                } else if (isNext) {
-                                    if (item.isQueue) {
-                                        if (!prevIsNext || prevItem?.isQueue != true) {
-                                            rawHeaderText = stringResource(R.string.queue_next_in_queue)
-                                        }
-                                    } else if (!prevIsNext || prevItem?.isQueue == true) {
-                                        // the inline header already says "Continue Playing"
-                                        if (!(inline && !prevIsNext)) {
-                                            rawHeaderText = stringResource(R.string.queue_continue_playing)
-                                        }
-                                    }
-                                }
-
-                                ReorderableItem(reorderState, key = item.id) { isDraggingItem ->
-                                    val elevation by animateDpAsState(
-                                        targetValue = if (isDraggingItem) 12.dp else 0.dp,
-                                        label = "queueRowElevation"
-                                    )
-
-                                    // Freeze the header while dragging so the row doesn't snap its height.
-                                    var frozenHeaderText by remember { mutableStateOf(rawHeaderText) }
-                                    LaunchedEffect(rawHeaderText, isDraggingItem) {
-                                        if (!isDraggingItem) frozenHeaderText = rawHeaderText
-                                    }
-                                    val displayHeaderText = if (isDraggingItem) frozenHeaderText else rawHeaderText
-
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .animateItem()
-                                    ) {
-                                        if (showPreviousHeader) {
-                                            QueueSectionLabel(stringResource(R.string.player_previous_tracks))
-                                        }
-
-                                        AnimatedVisibility(
-                                            visible = displayHeaderText != null,
-                                            enter = expandVertically() + fadeIn(),
-                                            exit = shrinkVertically() + fadeOut()
-                                        ) {
-                                            QueueSectionLabel(displayHeaderText.orEmpty())
-                                        }
-
-                                        val playNextGesture = listOf(
-                                            SwipeGesture(
-                                                thresholdFraction = 0.25f,
-                                                backgroundColor = PlayNextColor,
-                                                icon = {
-                                                    Icon(
-                                                        Icons.Rounded.MoveUp,
-                                                        contentDescription = stringResource(R.string.queue_play_next_action),
-                                                        tint = Color.White,
-                                                    )
-                                                },
-                                                onTrigger = {
-                                                    val currentUri = currentTrack?.uri
-                                                    val mutable = localTracks.toMutableList()
-                                                    mutable.remove(item)
-                                                    val currentIdx = mutable.indexOfFirst { it.audio.uri == currentUri }
-                                                    val insertAt = (currentIdx + 1).coerceIn(0, mutable.size)
-                                                    mutable.add(insertAt, item)
-                                                    val newCurrentIdx = mutable.indexOfFirst { it.audio.uri == currentUri }
-                                                        .coerceAtLeast(0)
-                                                    viewModel.setQueueEntries(mutable, newCurrentIdx)
-                                                    viewModel.debouncedSaveToRepository(mutable)
-                                                }
-                                            ),
-                                        )
-                                        val removeFromQueueGesture = listOf(
-                                            SwipeGesture(
-                                                thresholdFraction = 0.25f,
-                                                backgroundColor = RemoveColor,
-                                                icon = {
-                                                    Icon(
-                                                        Icons.Rounded.RemoveCircle,
-                                                        contentDescription = stringResource(R.string.queue_remove_action),
-                                                        tint = Color.White,
-                                                    )
-                                                },
-                                                onTrigger = {
-                                                    val currentUri = currentTrack?.uri
-                                                    val mutable = localTracks.toMutableList()
-                                                    mutable.remove(item)
-                                                    val newCurrentIdx = mutable.indexOfFirst { it.audio.uri == currentUri }
-                                                        .coerceAtLeast(0)
-                                                    viewModel.setQueueEntries(mutable, newCurrentIdx)
-                                                    viewModel.debouncedSaveToRepository(mutable)
-                                                }
-                                            )
-                                        )
-
-                                        val startGestures = when {
-                                            isCurrentTrack -> emptyList()
-                                            flipQueueGestures -> removeFromQueueGesture
-                                            else -> playNextGesture
-                                        }
-                                        val endGestures = when {
-                                            isCurrentTrack -> emptyList()
-                                            flipQueueGestures -> playNextGesture
-                                            else -> removeFromQueueGesture
-                                        }
-
-                                        val rowBackground by animateColorAsState(
-                                            when {
-                                                isDraggingItem -> Color.White.copy(alpha = 0.16f)
-                                                isCurrentTrack -> Color.White.copy(alpha = 0.10f)
-                                                else -> Color.Transparent
-                                            },
-                                            label = "queueRowBackground",
-                                        )
-
-                                        SwipeableRowWithGestures(
-                                            startGestures = startGestures,
-                                            endGestures = endGestures,
-                                            // Rows sit on the room itself, Apple Music style: no tiles.
-                                            containerColor = Color.Transparent,
-                                            modifier = Modifier
-                                                .shadow(elevation, RectangleShape)
-                                                .clip(RectangleShape),
-                                        ) {
-                                            QueueTrackRow(
-                                                audio = item.audio,
-                                                isCurrent = isCurrentTrack,
-                                                dimmed = isPrevious,
-                                                background = rowBackground,
-                                                onArtworkClick = item.audio.sourceTrack?.let { t -> { onArtworkClick(t) } },
-                                                onArtistClick = item.audio.artists?.firstOrNull()?.let { a -> { onArtistClick(a) } },
-                                                dragHandle = {
-                                                    Box(
-                                                        contentAlignment = Alignment.Center,
-                                                        modifier = Modifier
-                                                            .size(MusiqueDimens.minTouchTarget)
-                                                            .draggableHandle(
-                                                                onDragStarted = {
-                                                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                                    isDragging = true
-                                                                },
-                                                                onDragStopped = {
-                                                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                                    isDragging = false
-                                                                    viewModel.setQueueEntries(localTracks)
-                                                                    viewModel.debouncedSaveToRepository(localTracks)
-                                                                }
-                                                            ),
-                                                    ) {
-                                                        Icon(
-                                                            Icons.Rounded.DragHandle,
-                                                            contentDescription = stringResource(R.string.cd_reorder),
-                                                            tint = Color.White.copy(alpha = 0.60f),
-                                                            modifier = Modifier.size(24.dp),
-                                                        )
-                                                    }
-                                                },
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            item { Spacer(Modifier.height(24.dp)) }
-                        }
-                    }
-
-                    androidx.compose.animation.AnimatedVisibility(
-                        modifier = Modifier.align(Alignment.BottomEnd),
-                        visible = showScrollToCurrent && !inline,
-                        enter = fadeIn() + slideInVertically(initialOffsetY = { it }),
-                        exit = fadeOut() + slideOutVertically(targetOffsetY = { it })
-                    ) {
-                        PlayerIconButton(
-                            icon = if (scrollDirectionToCurrent ?: true) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = stringResource(R.string.cd_scroll_to_current),
-                            onClick = {
-                                coroutineScope.launch {
-                                    if (currentTrackIndex >= 0) {
-                                        listState.animateScrollToItem(currentTrackIndex + 1)
-                                    }
-                                }
-                            },
-                            tint = MusiqueColors.onPillSelected,
-                            background = MusiqueColors.pillSelected,
-                            modifier = Modifier.padding(16.dp),
-                        )
-                    }
-                }
-
-                if (queueState.isLoadingNext) {
-                    QueueLoadingBar()
-                }
-
-                queueState.error?.let { error ->
-                    Text(
-                        text = stringResource(R.string.error_format, error),
-                        color = RemoveColor,
-                        style = MusiqueType.caption,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                    )
-                }
-    }
-
-    if (inline) {
-        Column(modifier = modifier.fillMaxSize()) {
-            CiderQueueHeader(
-                source = activeQueueName ?: contextName,
-                isShuffling = isShuffling,
-                repeatMode = repeatMode,
-                onShuffle = { viewModel.toggleShuffle() },
-                onRepeat = { viewModel.toggleRepeat() },
-                onSave = { showSaveDialog = true },
-                onSwitcher = { showSwitcher = true },
-            )
-            listContent()
-        }
-    } else {
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = sheetState,
@@ -540,168 +181,222 @@ fun SharedTransitionScope.QueueBottomSheet(
         containerColor = palette.backgroundBottom,
         contentColor = MusiqueColors.textPrimary,
         dragHandle = null,
-        modifier = Modifier.fillMaxWidth(),
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            NowPlayingBackdrop(palette = palette, isPlaying = isPlaybackPlaying)
-
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding(),
-            ) {
-                SheetGrabber(
-                    modifier = Modifier
-                        .padding(top = 10.dp, bottom = 6.dp)
-                        .align(Alignment.CenterHorizontally)
-                )
-
-                // Pinned now playing card
+        Box(Modifier.fillMaxSize()) {
+            NowPlayingBackdrop(palette = palette, isPlaying = playing)
+            Column(Modifier.fillMaxSize().navigationBarsPadding()) {
+                SheetGrabber(Modifier.align(Alignment.CenterHorizontally).padding(top = 10.dp, bottom = 4.dp))
                 Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 12.dp),
                 ) {
-                    SmartImage(
-                        url = currentTrack?.queueArtworkUrl(),
-                        shape = MusiqueShapes.artworkSmall,
-                        modifier = Modifier
-                            .size(MusiqueDimens.queueArtSize)
-                            .shadow(8.dp, MusiqueShapes.artworkSmall),
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = currentTrack?.name ?: stringResource(R.string.player_nothing_playing),
-                            style = MusiqueType.cardTitle.copy(fontSize = 17.sp, fontWeight = FontWeight.SemiBold),
-                            color = MusiqueColors.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = currentTrack?.subtitle().orEmpty(),
-                            style = MusiqueType.cardSubtitle,
-                            color = MusiqueColors.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        val source = activeQueueName ?: contextName
-                        if (source != null) {
-                            Text(
-                                text = stringResource(R.string.player_playing_from, source),
-                                style = MusiqueType.caption,
-                                color = MusiqueColors.textTertiary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.common_queue), style = MusiqueType.sectionTitle)
+                        source?.let {
+                            Text(stringResource(R.string.queue_playing_context, it), style = MusiqueType.rowSubtitle,
+                                color = MusiqueColors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
-                    PlayerIconButton(
-                        icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                        contentDescription = stringResource(R.string.common_save_queue),
-                        onClick = { showSaveDialog = true },
-                        iconSize = 22.dp,
-                    )
-                    PlayerIconButton(
-                        icon = Icons.Rounded.LibraryMusic,
-                        contentDescription = stringResource(R.string.common_saved_queues),
-                        onClick = { showSwitcher = true },
-                        iconSize = 22.dp,
-                        tint = if (activeQueueId != null) palette.accent else MusiqueColors.textPrimary,
-                    )
+                    if (!editing) {
+                        PlayerIconButton(Icons.AutoMirrored.Rounded.PlaylistAdd, stringResource(R.string.common_save_queue),
+                            { showSaveDialog = true }, enabled = current != null, iconSize = 21.dp)
+                        PlayerIconButton(Icons.Rounded.LibraryMusic, stringResource(R.string.common_saved_queues),
+                            { showSwitcher = true }, iconSize = 21.dp)
+                    }
+                    if (local) TextButton(
+                        onClick = { editing = !editing; selection = emptySet() },
+                        enabled = !busy && (editing || rows.isNotEmpty()),
+                    ) {
+                        Text(stringResource(if (editing) R.string.common_done else R.string.queue_edit), color = palette.accent)
+                    }
                 }
-
-                // Playback mode pills
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp),
-                ) {
-                    ToggleSegmentButton(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp),
-                        active = isShuffling,
-                        activeCornerRadius = 16.dp,
-                        onClick = { viewModel.toggleShuffle() },
-                        text = stringResource(R.string.common_shuffle),
-                        imageVector = Icons.Rounded.Shuffle,
-                    )
-                    ToggleSegmentButton(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp),
-                        active = repeatMode != RepeatMode.NONE,
-                        activeCornerRadius = 16.dp,
-                        onClick = { viewModel.toggleRepeat() },
-                        text = stringResource(
-                            when (repeatMode) {
-                                RepeatMode.ONE -> R.string.queue_repeat_one
-                                RepeatMode.ALL -> R.string.queue_repeat_all
-                                else -> R.string.common_repeat
+                if (editing) {
+                    TextButton(
+                        onClick = { remove(selection) },
+                        enabled = editable && selection.isNotEmpty(),
+                        modifier = Modifier.align(Alignment.End).padding(end = 8.dp),
+                    ) {
+                        Text(stringResource(R.string.queue_edit_selection_remove, selection.size))
+                    }
+                }
+                LazyColumn(state = listState, modifier = Modifier.weight(1f)) {
+                    current?.let { currentAudio ->
+                        item(key = "now-heading") { SectionHeading(stringResource(R.string.queue_now_playing)) }
+                        item(key = "now") {
+                            QueueTrackRow(
+                                audio = currentAudio,
+                                smart = false,
+                                isCurrent = true,
+                                onArtworkClick = currentAudio.sourceTrack?.let { { onArtworkClick(it) } },
+                                onArtistClick = currentAudio.artists?.firstOrNull()?.let { { onArtistClick(it) } },
+                            ) {
+                                PlayerIconButton(
+                                    if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    stringResource(if (playing) R.string.common_pause else R.string.common_play),
+                                    { viewModel.spirc.playerPlayPause() },
+                                    tint = palette.accent,
+                                )
                             }
-                        ),
-                        imageVector = if (repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                    )
+                        }
+                    }
+                    for ((section, entries) in listOf(QueueSection.MANUAL to manual, QueueSection.CONTEXT to context, QueueSection.AUTOPLAY to autoplay)) {
+                        if (entries.isEmpty()) continue
+                        item(key = section.name) {
+                            val title = when (section) {
+                                QueueSection.MANUAL -> stringResource(R.string.queue_next_in_queue)
+                                QueueSection.CONTEXT -> source?.let { stringResource(R.string.queue_next_from_context, it) }
+                                    ?: stringResource(R.string.queue_tab_up_next)
+                                QueueSection.AUTOPLAY -> stringResource(R.string.queue_autoplay)
+                            }
+                            SectionHeading(title) {
+                                if (section == QueueSection.MANUAL && !editing && local) {
+                                    TextButton(onClick = { remove(manual.map { it.key }.toSet()) }, enabled = editable) {
+                                        Text(stringResource(R.string.queue_clear_manual), color = palette.accent)
+                                    }
+                                }
+                            }
+                        }
+                        if (section == QueueSection.AUTOPLAY) item(key = "autoplay-description") {
+                            Text(stringResource(R.string.queue_autoplay_explanation), style = MusiqueType.rowSubtitle,
+                                color = MusiqueColors.textSecondary, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
+                        }
+                        items(entries, key = QueueRow::key) { row ->
+                            val track = audio[row.track.uri]
+                            val canEditRow = editable && section != QueueSection.AUTOPLAY
+                            ReorderableItem(reorderState, key = row.key) { dragging ->
+                                val removeLabel = stringResource(R.string.queue_remove_action)
+                                val moveUp = stringResource(R.string.queue_move_up)
+                                val moveDown = stringResource(R.string.queue_move_down)
+                                val selectLabel = stringResource(R.string.queue_select_track, track?.name ?: stringResource(R.string.common_track))
+                                val removeAction = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    remove(setOf(row.key))
+                                }
+                                val removeSwipe = if (canEditRow && !editing && dragSnapshot == null) listOf(
+                                    SwipeGesture(
+                                        thresholdFraction = 0.25f,
+                                        backgroundColor = Color(0xFFF63E51),
+                                        icon = { Icon(Icons.Rounded.RemoveCircle, removeLabel, tint = Color.White) },
+                                        onTrigger = removeAction,
+                                    ),
+                                ) else emptyList()
+                                val moveUpIndex = entries.indexOf(row) - 1
+                                val moveDownIndex = moveUpIndex + 2
+                                fun moveTo(target: QueueRow): Boolean {
+                                    val expected = snapshot ?: return false
+                                    val order = rows.map { it.index }.toMutableList()
+                                    order.add(target.index, order.removeAt(row.index))
+                                    queuePlayback.edit(expected, order)
+                                    return true
+                                }
+                                val accessibility = if (canEditRow) buildList {
+                                    add(CustomAccessibilityAction(removeLabel) { removeAction(); true })
+                                    entries.getOrNull(moveUpIndex)?.let { add(CustomAccessibilityAction(moveUp) { moveTo(it) }) }
+                                    entries.getOrNull(moveDownIndex)?.let { add(CustomAccessibilityAction(moveDown) { moveTo(it) }) }
+                                } else emptyList()
+                                SwipeableRowWithGestures(
+                                    startGestures = if (flipGestures) removeSwipe else emptyList(),
+                                    endGestures = if (flipGestures) emptyList() else removeSwipe,
+                                    containerColor = Color.Transparent,
+                                ) {
+                                    val toggleSelection = {
+                                        selection = if (row.key in selection) selection - row.key else selection + row.key
+                                    }
+                                    QueueTrackRow(
+                                        audio = track,
+                                        smart = row.track.smart,
+                                        isCurrent = false,
+                                        modifier = Modifier
+                                            .background(if (dragging) MusiqueColors.fillOnArtworkPressed else Color.Transparent)
+                                            .semantics { customActions = accessibility }
+                                            .then(if (editing && canEditRow) Modifier.clickable(onClick = toggleSelection) else Modifier),
+                                        onArtworkClick = track?.sourceTrack?.takeUnless { editing }?.let { { onArtworkClick(it) } },
+                                        onArtistClick = track?.artists?.firstOrNull()?.takeUnless { editing }?.let { { onArtistClick(it) } },
+                                        leading = {
+                                            if (editing && section != QueueSection.AUTOPLAY) {
+                                                Checkbox(
+                                                    checked = row.key in selection,
+                                                    onCheckedChange = if (canEditRow) ({ toggleSelection() }) else null,
+                                                    modifier = Modifier.semantics { contentDescription = selectLabel },
+                                                )
+                                            }
+                                        },
+                                    ) {
+                                        if (canEditRow && entries.size > 1) {
+                                            Box(
+                                                modifier = Modifier.size(MusiqueDimens.minTouchTarget)
+                                                    .draggableHandle(
+                                                        onDragStarted = {
+                                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                            draft = rows
+                                                            dragSnapshot = snapshot
+                                                        },
+                                                        onDragStopped = {
+                                                            dragSnapshot?.let { expected ->
+                                                                val keep = draft.map { it.index }
+                                                                if (keep != expected.tracks.indices.toList()) queuePlayback.edit(expected, keep)
+                                                            }
+                                                            dragSnapshot = null
+                                                        },
+                                                    ),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(Icons.Rounded.DragHandle, stringResource(R.string.cd_reorder), tint = MusiqueColors.textSecondary)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (snapshot == null && current != null) item(key = "loading") {
+                        Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(Modifier.size(22.dp), color = palette.accent, strokeWidth = 2.dp)
+                        }
+                    }
+                    if (snapshot?.tracks?.isEmpty() == true || current == null) item(key = "empty") {
+                        Text(stringResource(R.string.queue_next_empty), style = MusiqueType.rowSubtitle,
+                            color = MusiqueColors.textSecondary, modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
+                    }
                 }
-
-                // Up Next header
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 20.dp, end = 12.dp, top = 18.dp, bottom = 4.dp)
-                        .height(32.dp),
-                ) {
+                error?.let {
                     Text(
-                        text = stringResource(R.string.queue_tab_up_next),
-                        style = MusiqueType.sectionTitle.copy(fontWeight = FontWeight.Bold),
-                        color = MusiqueColors.textPrimary,
-                        modifier = Modifier.weight(1f),
+                        stringResource(if (it == QueueOperationError.SMART_SHUFFLE) R.string.queue_smart_shuffle_unavailable else R.string.queue_edit_unavailable),
+                        style = MusiqueType.caption,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
                     )
-                    if (!queueState.isLoading && queueState.totalSize > 0) {
-                        Text(
-                            text = stringResource(R.string.count_songs, queueState.totalSize),
-                            style = MusiqueType.caption,
-                            color = MusiqueColors.textTertiary,
-                        )
-                    }
-                    if (hasManualQueue) {
-                        Text(
-                            text = stringResource(R.string.queue_clear),
-                            style = MusiqueType.navLabel,
-                            color = MusiqueColors.textPrimary,
-                            modifier = Modifier
-                                .padding(start = 12.dp)
-                                .clip(CircleShape)
-                                .clickable { viewModel.clearManualQueue() }
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                        )
-                    }
                 }
-
-                listContent()
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ShuffleButton(shuffling, smartContext != null, !busy && current?.isTrack() == true, queuePlayback::toggleShuffle)
+                    RepeatButton(repeat, viewModel::toggleRepeat)
+                    PlayerIconButton(
+                        Icons.Rounded.Timer,
+                        stringResource(R.string.sleep_timer),
+                        { GlobalPopupController.show(PopupSpec.SleepTimer()) },
+                        tint = if (timer != null) palette.accent else MusiqueColors.textPrimary,
+                    )
+                }
             }
         }
-    }
     }
 
     if (showSwitcher) {
         QueueSwitcherBottomSheet(
             viewModel = multiQueueViewModel,
-            currentAudio = currentTrack,
+            currentAudio = current,
             onDismiss = { showSwitcher = false },
         )
     }
-
     if (showSaveDialog) {
         QueueNameDialog(
             title = stringResource(R.string.common_save_queue),
             confirmLabel = stringResource(R.string.common_save),
             onConfirm = { name ->
-                multiQueueViewModel.saveCurrentQueue(name, currentTrack)
+                multiQueueViewModel.saveCurrentQueue(name, current)
                 showSaveDialog = false
             },
             onDismiss = { showSaveDialog = false },
@@ -709,151 +404,79 @@ fun SharedTransitionScope.QueueBottomSheet(
     }
 }
 
-private fun PlayableAudio.queueArtworkUrl(): String? {
-    val uri = getCover(CoverSize.SMALL)?.uri ?: return null
-    return if (uri.startsWith("https://")) uri else ALBUM_COVER_URL + uri
-}
-
-private fun PlayableAudio.subtitle(): String? {
-    val artistNames = artists?.takeIf { it.isNotEmpty() }?.joinToString { it.name }
-    val album = sourceTrack?.album?.name
-    return when {
-        artistNames != null && !album.isNullOrBlank() -> "$artistNames · $album"
-        artistNames != null -> artistNames
-        else -> showName
-    }
-}
-
 @Composable
-private fun QueueSectionLabel(text: String) {
-    Text(
-        text = text,
-        style = MusiqueType.rowSubtitle.copy(fontWeight = FontWeight.SemiBold),
-        color = Color.White.copy(alpha = 0.62f),
-        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 6.dp),
-    )
-}
-
-@Composable
-private fun QueueLoadingBar() {
-    LinearProgressIndicator(
-        color = MusiqueColors.textPrimary,
-        trackColor = MusiqueColors.trackInactive,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp)
-            .height(2.dp)
-            .clip(CircleShape),
-    )
-}
-
-@Composable
-private fun QueueStatus(content: @Composable () -> Unit) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(260.dp),
-        contentAlignment = Alignment.Center
+private fun SectionHeading(title: String, action: @Composable RowScope.() -> Unit = {}) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            content()
-        }
+        Text(title, color = MusiqueColors.textPrimary, style = MusiqueType.cardTitle,
+            modifier = Modifier.weight(1f).padding(vertical = 6.dp))
+        action()
     }
 }
 
-/** 64dp queue row: 48dp art, title, artist · album, duration and a drag handle. */
 @Composable
 private fun QueueTrackRow(
-    audio: PlayableAudio,
+    audio: PlayableAudio?,
+    smart: Boolean,
     isCurrent: Boolean,
-    dimmed: Boolean,
-    background: Color,
-    onArtworkClick: (() -> Unit)?,
-    onArtistClick: (() -> Unit)?,
-    dragHandle: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    onArtworkClick: (() -> Unit)? = null,
+    onArtistClick: (() -> Unit)? = null,
+    leading: @Composable RowScope.() -> Unit = {},
+    trailing: @Composable RowScope.() -> Unit = {},
 ) {
     val palette = LocalNowPlayingPalette.current
     Row(
+        modifier.fillMaxWidth().height(62.dp).padding(start = 20.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(64.dp)
-            .background(background)
-            .drawBehind {
-                // Cider: a hairline under each row, starting at the artwork
-                val x = 52.dp.toPx()
-                drawLine(
-                    Color.White.copy(alpha = 0.10f),
-                    start = androidx.compose.ui.geometry.Offset(x, size.height - 0.5f),
-                    end = androidx.compose.ui.geometry.Offset(size.width, size.height - 0.5f),
-                    strokeWidth = 1f,
-                )
-            }
-            .padding(end = 16.dp),
     ) {
-        dragHandle()
+        leading()
+        val cover = audio?.getCover(CoverSize.SMALL)?.uri
         SmartImage(
-            url = audio.queueArtworkUrl(),
-            shape = RoundedCornerShape(6.dp),
-            modifier = Modifier
-                .size(48.dp)
-                .graphicsLayer { alpha = if (dimmed) 0.55f else 1f }
-                .clip(MusiqueShapes.artworkSmall)
+            url = cover?.let { if (it.startsWith("https://")) it else ALBUM_COVER_URL + it },
+            shape = MusiqueShapes.artworkSmall,
+            modifier = Modifier.size(44.dp).clip(MusiqueShapes.artworkSmall)
                 .then(if (onArtworkClick != null) Modifier.clickable(onClick = onArtworkClick) else Modifier),
         )
         Spacer(Modifier.width(12.dp))
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .graphicsLayer { alpha = if (dimmed) 0.55f else 1f },
-        ) {
+        Column(Modifier.weight(1f)) {
             Text(
-                text = audio.name,
-                style = MusiqueType.rowTitle.copy(fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal),
-                color = MusiqueColors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                audio?.name ?: stringResource(R.string.queue_track_details_unavailable),
+                style = MusiqueType.rowTitle, color = if (isCurrent) palette.accent else MusiqueColors.textPrimary,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (audio.explicit) {
-                    Icon(
-                        Icons.Rounded.Explicit,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.55f),
-                        modifier = Modifier
-                            .padding(end = 4.dp)
-                            .size(14.dp),
-                    )
+                if (smart) {
+                    Icon(Icons.Rounded.AutoAwesome, stringResource(R.string.queue_smart_shuffle_recommendation),
+                        tint = palette.accent, modifier = Modifier.padding(end = 5.dp).size(15.dp))
                 }
-                Text(
-                    text = audio.artists?.takeIf { it.isNotEmpty() }?.joinToString { it.name } ?: audio.subtitle().orEmpty(),
-                    style = MusiqueType.rowSubtitle,
-                    color = Color.White.copy(alpha = 0.60f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = if (onArtistClick != null) Modifier.clickable(onClick = onArtistClick) else Modifier,
-                )
+                if (audio?.explicit == true) {
+                    Icon(Icons.Rounded.Explicit, null, tint = MusiqueColors.textSecondary,
+                        modifier = Modifier.padding(end = 4.dp).size(14.dp))
+                }
+                Text(audio?.artists?.joinToString { it.name } ?: audio?.showName.orEmpty(),
+                    style = MusiqueType.rowSubtitle, color = MusiqueColors.textSecondary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = if (onArtistClick != null) Modifier.clickable(onClick = onArtistClick) else Modifier)
             }
         }
-        JamAddedByAvatar(audio.uri, Modifier.padding(start = 8.dp))
-        if (audio.duration > 0) {
-            Text(
-                text = formatPlayerTime(audio.duration),
-                style = MusiqueType.rowDuration,
-                color = Color.White.copy(alpha = 0.60f),
-                modifier = Modifier.padding(start = 8.dp),
-            )
+        audio?.let {
+            JamAddedByAvatar(it.uri, Modifier.padding(start = 8.dp))
+            if (it.duration > 0) {
+                Text(formatPlayerTime(it.duration), style = MusiqueType.rowDuration,
+                    color = MusiqueColors.textSecondary, modifier = Modifier.padding(horizontal = 4.dp))
+            }
         }
+        trailing()
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun rememberQueueBottomSheetState(): QueueBottomSheetController {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val visible = remember { mutableStateOf(false) }
     return remember { QueueBottomSheetController(sheetState, visible) }
 }
@@ -862,79 +485,6 @@ class QueueBottomSheetController @OptIn(ExperimentalMaterial3Api::class) constru
     val sheetState: SheetState,
     val visible: MutableState<Boolean>,
 ) {
-    fun show() {
-        visible.value = true
-    }
-
-    fun hide() {
-        visible.value = false
-    }
-}
-
-/**
- * Cider's queue header: "Continue Playing" over "From <context>", with the queue tools as quiet
- * icons on the right instead of a block of pills.
- */
-@Composable
-private fun CiderQueueHeader(
-    source: String?,
-    isShuffling: Boolean,
-    repeatMode: RepeatMode,
-    onShuffle: () -> Unit,
-    onRepeat: () -> Unit,
-    onSave: () -> Unit,
-    onSwitcher: () -> Unit,
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 24.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = stringResource(R.string.queue_continue_playing),
-                style = MusiqueType.cardTitle.copy(fontSize = 17.sp, fontWeight = FontWeight.SemiBold),
-                color = MusiqueColors.textPrimary,
-                maxLines = 1,
-            )
-            if (source != null) {
-                Text(
-                    text = stringResource(R.string.queue_from_source, source),
-                    style = MusiqueType.rowSubtitle,
-                    color = Color.White.copy(alpha = 0.62f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        PlayerIconButton(
-            icon = Icons.Rounded.Shuffle,
-            contentDescription = stringResource(R.string.common_shuffle),
-            onClick = onShuffle,
-            iconSize = 20.dp,
-            tint = if (isShuffling) MusiqueColors.onPillSelected else MusiqueColors.textPrimary,
-            background = if (isShuffling) MusiqueColors.pillSelected else Color.Transparent,
-        )
-        PlayerIconButton(
-            icon = if (repeatMode == RepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-            contentDescription = stringResource(R.string.common_repeat),
-            onClick = onRepeat,
-            iconSize = 20.dp,
-            tint = if (repeatMode != RepeatMode.NONE) MusiqueColors.onPillSelected else MusiqueColors.textPrimary,
-            background = if (repeatMode != RepeatMode.NONE) MusiqueColors.pillSelected else Color.Transparent,
-        )
-        PlayerIconButton(
-            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-            contentDescription = stringResource(R.string.common_save_queue),
-            onClick = onSave,
-            iconSize = 20.dp,
-        )
-        PlayerIconButton(
-            icon = Icons.Rounded.LibraryMusic,
-            contentDescription = stringResource(R.string.common_saved_queues),
-            onClick = onSwitcher,
-            iconSize = 20.dp,
-        )
-    }
+    fun show() { visible.value = true }
+    fun hide() { visible.value = false }
 }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -80,7 +81,10 @@ import app.musique.core.model.CoverSize
 import app.musique.core.model.getCover
 import app.musique.data.setting.LocalUiSettings
 import app.musique.ui.Haptics
+import app.musique.ui.GlobalPopupController
+import app.musique.ui.PopupSpec
 import app.musique.ui.components.SmartImage
+import app.musique.ui.screens.player.FavoriteButton
 import app.musique.ui.theme.ArtworkPalette
 import app.musique.ui.theme.LocalNowPlayingPalette
 import app.musique.ui.theme.MusiqueColors
@@ -90,6 +94,7 @@ import app.musique.ui.theme.MusiqueShapes
 import app.musique.ui.theme.MusiqueType
 import app.musique.ui.theme.pressScale
 import app.musique.ui.viewmodel.player.MiniPlayerViewModel
+import app.musique.ui.viewmodel.player.PlayerViewModel
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
@@ -109,6 +114,7 @@ private val FlingVelocityThreshold = 450.dp
 @Composable
 fun MiniPlayer(
     viewModel: MiniPlayerViewModel,
+    playerViewModel: PlayerViewModel,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     sheetState: PlayerSheetState? = null,
@@ -117,6 +123,7 @@ fun MiniPlayer(
     val context = LocalContext.current
     val view = LocalView.current
     val currentAudio by viewModel.currentAudio.collectAsState()
+    val isLiked by playerViewModel.isLiked.collectAsStateWithLifecycle()
     val isPlaying by viewModel.isPlaying.collectAsState(initial = false)
     val isBuffering by viewModel.isBuffering().collectAsState(initial = false)
     val currentTime by viewModel.positionMs.collectAsStateWithLifecycle()
@@ -124,7 +131,7 @@ fun MiniPlayer(
 
     val totalTime = currentAudio?.duration ?: 0L
     val progress = if (totalTime > 0L) (currentTime.toFloat() / totalTime).coerceIn(0f, 1f) else 0f
-    val artworkUrl = currentAudio?.getCover(CoverSize.SMALL)?.uri?.let { ALBUM_COVER_URL + it }
+    val artworkUrl = currentAudio?.getCover(CoverSize.SMALL)?.uri?.let { if (it.startsWith("https://")) it else ALBUM_COVER_URL + it }
 
     val title = currentAudio?.name ?: stringResource(R.string.player_nothing_playing)
     val subtitle = currentAudio?.artists?.joinToString { it.name }?.takeIf { it.isNotBlank() }
@@ -337,6 +344,16 @@ fun MiniPlayer(
             interactive = interactive,
             cardInteractionSource = cardInteractionSource,
             onCardClick = { latestOnClick?.invoke() },
+            onCardLongClick = currentAudio?.sourceTrack?.let { track ->
+                { GlobalPopupController.show(PopupSpec.TrackInfo(track, isLiked = isLiked, nowPlaying = true)) }
+            },
+            isLiked = isLiked,
+            onFavorite = currentAudio?.sourceTrack?.let { track ->
+                {
+                    if (isLiked) GlobalPopupController.show(PopupSpec.AddToPlaylist(listOf(track)))
+                    else playerViewModel.toggleFavorite()
+                }
+            },
             onPlayPause = {
                 viewModel.setAudio(currentAudio)
                 spirc.playerPlayPause()
@@ -375,6 +392,9 @@ private fun MiniPlayerCard(
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     modifier: Modifier = Modifier,
+    onCardLongClick: (() -> Unit)? = null,
+    isLiked: Boolean = false,
+    onFavorite: (() -> Unit)? = null,
 ) {
     val palette = LocalNowPlayingPalette.current
     val playInteractionSource = remember { MutableInteractionSource() }
@@ -385,12 +405,14 @@ private fun MiniPlayerCard(
             .fillMaxWidth()
             .height(MusiqueDimens.miniPlayerHeight)
             .pressScale(cardInteractionSource, pressedScale = 0.985f)
-            .clickable(
+            .combinedClickable(
                 enabled = interactive,
                 interactionSource = cardInteractionSource,
                 indication = null,
                 role = Role.Button,
                 onClick = onCardClick,
+                onLongClick = onCardLongClick,
+                onLongClickLabel = stringResource(R.string.player_more_options),
             ),
         shape = MusiqueShapes.miniPlayer,
         color = palette.surface,
@@ -467,6 +489,10 @@ private fun MiniPlayerCard(
             }
 
             JamMiniPlayerBadge(Modifier.padding(end = 6.dp))
+
+            if (onFavorite != null) {
+                FavoriteButton(isLiked = isLiked, onToggle = onFavorite, enabled = interactive, size = 44.dp)
+            }
 
             Surface(
                 modifier = Modifier

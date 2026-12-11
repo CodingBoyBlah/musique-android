@@ -11,9 +11,6 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -34,15 +31,15 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Lyrics
-import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayDisabled
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
@@ -129,13 +126,14 @@ internal fun PlayerIconButton(
     }
 }
 
-/** Favorite star that pops when it flips, like Cider and Apple Music. */
+/** Keep the artwork accent on saved tracks and open their playlist picker on the next tap. */
 @Composable
 internal fun FavoriteButton(
     isLiked: Boolean,
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
     size: Dp = MusiqueDimens.minTouchTarget,
+    enabled: Boolean = true,
 ) {
     val palette = LocalNowPlayingPalette.current
     val pop = remember { Animatable(1f) }
@@ -151,14 +149,15 @@ internal fun FavoriteButton(
     val context = androidx.compose.ui.platform.LocalContext.current
     val view = androidx.compose.ui.platform.LocalView.current
     PlayerIconButton(
-        icon = if (isLiked) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-        contentDescription = stringResource(R.string.cd_favorite),
+        icon = if (isLiked) Icons.Rounded.CheckCircle else Icons.Rounded.AddCircleOutline,
+        contentDescription = stringResource(if (isLiked) R.string.now_playing_saved else R.string.now_playing_add),
         onClick = {
             if (!isLiked) app.musique.ui.Haptics.confirm(context, view) else app.musique.ui.Haptics.toggle(context, view)
             onToggle()
         },
         tint = if (isLiked) palette.accent else MusiqueColors.textPrimary.copy(alpha = 0.85f),
         size = size,
+        enabled = enabled,
         modifier = modifier.graphicsLayer {
             scaleX = pop.value
             scaleY = pop.value
@@ -179,7 +178,6 @@ internal fun NowPlayingTitleRow(
     onArtistClick: (Artist) -> Unit,
     onShowClick: (Episode?) -> Unit,
     onToggleFavorite: (() -> Unit)?,
-    onMoreClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
 ) {
@@ -268,15 +266,6 @@ internal fun NowPlayingTitleRow(
 
         if (onToggleFavorite != null) {
             FavoriteButton(isLiked = isLiked, onToggle = onToggleFavorite, size = buttonSize)
-        }
-        if (onMoreClick != null) {
-            PlayerIconButton(
-                icon = Icons.Rounded.MoreHoriz,
-                contentDescription = stringResource(R.string.player_more_options),
-                onClick = onMoreClick,
-                size = buttonSize,
-                iconSize = 24.dp,
-            )
         }
     }
 }
@@ -403,6 +392,8 @@ internal fun NowPlayingTransport(
     height: Dp = MusiqueDimens.transportHeight,
     onRewind: (() -> Unit)? = null,
     onForward: (() -> Unit)? = null,
+    shuffle: (@Composable () -> Unit)? = null,
+    repeat: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -530,6 +521,7 @@ internal fun NowPlayingTransport(
             .fillMaxWidth()
             .height(height),
     ) {
+        shuffle?.invoke()
         buttons.forEachIndexed { index, button ->
             val target = when (pressedIndex) {
                 -1 -> button.baseWeight
@@ -570,6 +562,7 @@ internal fun NowPlayingTransport(
                 button.content()
             }
         }
+        repeat?.invoke()
     }
 }
 
@@ -579,71 +572,33 @@ internal fun NowPlayingTransport(
  */
 @Composable
 internal fun NowPlayingDrawer(
-    contextName: String?,
     showLyricsButton: Boolean,
     lyricsActive: Boolean,
     isRemotePlayback: Boolean,
     onLyricsClick: () -> Unit,
     onDevicesClick: () -> Unit,
     onQueueClick: () -> Unit,
+    onShareClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
     bottomInset: Dp = 0.dp,
-    shape: Shape = MusiqueShapes.sheetTop,
-    showHandle: Boolean = true,
 ) {
     val palette = LocalNowPlayingPalette.current
-    val density = LocalDensity.current
-    var dragTotal by remember { mutableFloatStateOf(0f) }
-    val openThresholdPx = with(density) { 36.dp.toPx() }
-
-    Column(
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
-            // No panel of its own: the row sits on the room like the rest of Now Playing.
-            .draggable(
-                orientation = Orientation.Vertical,
-                state = rememberDraggableState { dragTotal += it },
-                onDragStarted = { dragTotal = 0f },
-                onDragStopped = { velocity ->
-                    if (dragTotal < -openThresholdPx || velocity < -900f) onQueueClick()
-                    dragTotal = 0f
-                },
-            )
-            .padding(bottom = bottomInset),
+            .padding(bottom = bottomInset)
+            .height(MusiqueDimens.playerDrawerHeight)
+            .padding(horizontal = 16.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(MusiqueDimens.playerDrawerHeight)
-                .padding(start = 20.dp, end = 12.dp),
-        ) {
-            val prefix = stringResource(R.string.player_playing_from_prefix)
-            Text(
-                text = buildAnnotatedString {
-                    if (contextName != null) {
-                        withStyle(SpanStyle(color = Color.White.copy(alpha = 0.70f), fontWeight = FontWeight.Normal)) {
-                            // Always exactly one real space, whatever the string resource ends with.
-                            append(prefix.trimEnd())
-                            append(' ')
-                        }
-                        withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.SemiBold)) {
-                            append(contextName)
-                        }
-                    }
-                },
-                style = TextStyle.Default.merge(MusiqueType.rowSubtitle),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onQueueClick,
-                    ),
+            PlayerIconButton(
+                icon = Icons.Rounded.Devices,
+                contentDescription = stringResource(R.string.cd_devices),
+                onClick = onDevicesClick,
+                iconSize = 22.dp,
+                tint = if (isRemotePlayback) palette.accent else MusiqueColors.textPrimary,
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.weight(1f))
             if (showLyricsButton) {
                 PlayerIconButton(
                     icon = Icons.Rounded.Lyrics,
@@ -656,20 +611,15 @@ internal fun NowPlayingDrawer(
                     background = if (lyricsActive) MusiqueColors.pillSelected else Color.Transparent,
                 )
             }
-            PlayerIconButton(
-                icon = Icons.Rounded.Devices,
-                contentDescription = stringResource(R.string.cd_devices),
-                onClick = onDevicesClick,
-                iconSize = 22.dp,
-                tint = if (isRemotePlayback) palette.accent else MusiqueColors.textPrimary,
-            )
+            if (onShareClick != null) {
+                PlayerIconButton(Icons.Rounded.Share, stringResource(R.string.common_share), onShareClick, iconSize = 22.dp)
+            }
             PlayerIconButton(
                 icon = Icons.AutoMirrored.Rounded.QueueMusic,
                 contentDescription = stringResource(R.string.player_open_queue),
                 onClick = onQueueClick,
                 iconSize = 22.dp,
             )
-        }
     }
 }
 
