@@ -123,7 +123,6 @@ fun RecentsScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val isRefreshing by viewModel.isRefreshing.collectAsState()
-    val likedIds by viewModel.likedTrackIds.collectAsState()
     val listState = rememberLazyListState()
     val collapseFraction = rememberCollapseFraction(listState)
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -133,12 +132,7 @@ fun RecentsScreen(
     fun openTrackMenu(trackUri: String) {
         scope.launch {
             val track = viewModel.fetchTrackForMenu(trackUri) ?: return@launch
-            GlobalPopupController.show(
-                PopupSpec.TrackInfo(
-                    track = track,
-                    isLiked = track.id in likedIds,
-                )
-            )
+            GlobalPopupController.show(PopupSpec.TrackInfo(track))
         }
     }
 

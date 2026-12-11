@@ -345,7 +345,7 @@ fun MiniPlayer(
             cardInteractionSource = cardInteractionSource,
             onCardClick = { latestOnClick?.invoke() },
             onCardLongClick = currentAudio?.sourceTrack?.let { track ->
-                { GlobalPopupController.show(PopupSpec.TrackInfo(track, isLiked = isLiked, nowPlaying = true)) }
+                { GlobalPopupController.show(PopupSpec.TrackInfo(track, nowPlaying = true)) }
             },
             isLiked = isLiked,
             onFavorite = currentAudio?.sourceTrack?.let { track ->

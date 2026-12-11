@@ -37,6 +37,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import javax.inject.Inject
@@ -51,6 +53,8 @@ class MainViewModel @Inject constructor(
     private val likedRepository: LikedRepository,
     private val json: Json,
 ) : AndroidViewModel(application) {
+    private val favoriteUpdates = Mutex()
+
     val swipeSettings: Flow<List<GestureSetting>> =
         settingsRepository.interfaceSettings.map { it.gestureSettings }
 
@@ -180,49 +184,35 @@ class MainViewModel @Inject constructor(
         GlobalPopupController.show(PopupSpec.AddToPlaylist(tracks))
     }
 
+    fun observeTrackLiked(trackId: String): Flow<Boolean> = likedRepository.observeIsTrackLiked(trackId)
+
     fun favorite(rawUri: String) {
-        viewModelScope.launch {
-            val uri = OutifyUri.fromUriString(rawUri)
-            val id = uri.id
-            val isTrack = uri.isTrack
+        viewModelScope.launch { favoriteUpdates.withLock { updateFavorite(rawUri) } }
+    }
 
-            val wasLiked = if (isTrack) {
-                likedRepository.isLiked(id)
-            } else {
-                likedRepository.isLikedEpisode(id)
-            }
+    private suspend fun updateFavorite(rawUri: String) {
+        val uri = OutifyUri.fromUriString(rawUri)
+        val id = uri.id
+        val isTrack = uri.isTrack
+        val wasLiked = if (isTrack) likedRepository.isLiked(id) else likedRepository.isLikedEpisode(id)
 
-            if (wasLiked) {
-                if (isTrack) likedRepository.removeLiked(id) else likedRepository.removeLikedEpisode(
-                    id
-                )
-            } else {
-                if (isTrack) likedRepository.addLiked(id) else likedRepository.addLikedEpisode(id)
+        suspend fun setLiked(liked: Boolean) {
+            when {
+                isTrack && liked -> likedRepository.addLiked(id)
+                isTrack -> likedRepository.removeLiked(id)
+                liked -> likedRepository.addLikedEpisode(id)
+                else -> likedRepository.removeLikedEpisode(id)
             }
+        }
 
-            val success = withContext(Dispatchers.IO) {
-                if (wasLiked) {
-                    spClient.deleteItems(arrayOf(rawUri))
-                } else {
-                    spClient.saveItems(arrayOf(rawUri))
-                }
-            }
+        setLiked(!wasLiked)
+        val success = withContext(Dispatchers.IO) {
+            if (wasLiked) spClient.deleteItems(arrayOf(rawUri)) else spClient.saveItems(arrayOf(rawUri))
+        }
 
-            if (!success) {
-                if (wasLiked) {
-                    if (isTrack) likedRepository.addLiked(id) else likedRepository.addLikedEpisode(
-                        id
-                    )
-                } else {
-                    if (isTrack) likedRepository.removeLiked(id) else likedRepository.removeLikedEpisode(
-                        id
-                    )
-                }
-                InAppNotificationController.show(
-                    "Failed to update favorite",
-                    durationMillis = 2000L
-                )
-            }
+        if (!success) {
+            setLiked(wasLiked)
+            InAppNotificationController.show("Failed to update favorite", durationMillis = 2000L)
         }
     }
 
@@ -234,13 +224,10 @@ class MainViewModel @Inject constructor(
                 -1
             }
 
-            val isLiked = likedRepository.isLiked(track.id)
-
             GlobalPopupController.show(
                 PopupSpec.TrackInfo(
                     track,
                     likedTrackIndex = if (likedIndex >= 0) likedIndex else null,
-                    isLiked = isLiked
                 )
             )
         }

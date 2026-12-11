@@ -85,7 +85,7 @@ fun TrackInfoBottomSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     likedTrackIndex: Int? = null,
-    isLiked: Boolean = false,
+    isLiked: Boolean?,
     onArtworkClick: (() -> Unit)? = null,
     onArtistClick: ((Artist) -> Unit)? = null,
     onOpenAlbum: (() -> Unit)? = null,
@@ -151,15 +151,16 @@ fun TrackInfoBottomSheet(
                 },
                 subtitle = { ArtistLinks(track.artists, onArtistClick, onDismiss) },
                 trailing = {
-                    SheetRoundButton(
-                        icon = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                        contentDescription = stringResource(R.string.like),
-                        tint = MusiqueColors.textPrimary,
-                        onClick = {
-                            onToggleLike?.invoke()
-                            onDismiss()
-                        }
-                    )
+                    if (isLiked != null && onToggleLike != null) {
+                        SheetRoundButton(
+                            icon = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            contentDescription = stringResource(
+                                if (isLiked) R.string.sheet_remove_from_liked else R.string.sheet_add_to_liked
+                            ),
+                            tint = MusiqueColors.textPrimary,
+                            onClick = onToggleLike,
+                        )
+                    }
                 },
                 modifier = Modifier.padding(bottom = 4.dp)
             )
@@ -225,18 +226,17 @@ fun TrackInfoBottomSheet(
                         }
                     )
                 }
-                SheetDivider()
-                SheetActionRow(
-                    label = stringResource(
-                        if (isLiked) R.string.sheet_remove_from_liked else R.string.sheet_add_to_liked
-                    ),
-                    icon = if (isLiked) Icons.Rounded.HeartBroken else Icons.Rounded.FavoriteBorder,
-                    destructive = isLiked,
-                    onClick = {
-                        onToggleLike?.invoke()
-                        onDismiss()
-                    }
-                )
+                if (isLiked != null && onToggleLike != null) {
+                    SheetDivider()
+                    SheetActionRow(
+                        label = stringResource(
+                            if (isLiked) R.string.sheet_remove_from_liked else R.string.sheet_add_to_liked
+                        ),
+                        icon = if (isLiked) Icons.Rounded.HeartBroken else Icons.Rounded.FavoriteBorder,
+                        destructive = isLiked,
+                        onClick = onToggleLike,
+                    )
+                }
                 SheetDivider()
                 SheetActionRow(
                     label = stringResource(R.string.common_copy_link),
@@ -306,7 +306,7 @@ fun TrackInfoBottomSheet(
                         }
                     )
                 }
-                if (likedTrackIndex != null && likedTrackIndex >= 0) {
+                if (isLiked == true && likedTrackIndex != null && likedTrackIndex >= 0) {
                     SheetDivider()
                     SheetActionRow(
                         label = stringResource(R.string.menu_in_liked_songs),

@@ -9,7 +9,6 @@ import app.musique.core.model.Track
 import app.musique.core.recents.RecentItem
 import app.musique.core.recents.RecentsClient
 import app.musique.core.spirc.SpircWrapper
-import app.musique.data.dao.LikedDao
 import app.musique.data.metadata.TrackMetadataHelper
 import app.musique.data.repository.CollectionSession
 import app.musique.data.repository.CollectionSessionState
@@ -17,17 +16,10 @@ import app.musique.data.repository.HiddenTracksRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
@@ -57,7 +49,6 @@ class RecentsViewModel @Inject constructor(
     private val sessions: CollectionSessionState,
     private val spirc: SpircWrapper,
     private val metadataHelper: TrackMetadataHelper,
-    private val likedDao: LikedDao,
     hiddenTracksRepository: HiddenTracksRepository,
 ) : ViewModel() {
 
@@ -66,16 +57,6 @@ class RecentsViewModel @Inject constructor(
 
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val likedTrackIds: StateFlow<Set<String>> = sessions.current
-        .flatMapLatest { lease ->
-            if (lease == null) flowOf(emptySet<String>())
-            else likedDao.observeHomeLikedIds(lease.session.accountId, lease.session.sessionId, lease.generation)
-                .map { it.toSet() }
-        }
-        .distinctUntilChanged()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
     private var activeSession: CollectionSession? = null
     private var loadingNext = false

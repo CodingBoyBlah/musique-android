@@ -180,6 +180,8 @@ class LikedRepository @Inject constructor(
 
     suspend fun isLiked(trackId: String): Boolean = likedDao.containsTrack(trackId)
 
+    fun observeIsTrackLiked(trackId: String): Flow<Boolean> = likedDao.observeIsTrackLiked(trackId)
+
     /**
      * Adds a track to the liked list (optimistic UI update)
      * Appends to the end of the list

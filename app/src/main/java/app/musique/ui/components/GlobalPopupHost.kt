@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -14,6 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -48,6 +50,7 @@ import app.musique.ui.viewmodel.bottomsheet.JamInfoViewModel
 import app.musique.ui.viewmodel.bottomsheet.LyricsViewModel
 import app.musique.ui.viewmodel.bottomsheet.PlaybackDevicesViewModel
 import app.musique.ui.viewmodel.bottomsheet.PlaylistInviteViewModel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -60,6 +63,7 @@ fun GlobalPopupHost(
     openRadio: (Track) -> Unit,
     addToPlaylist: (Track) -> Unit,
     toggleLike: (OutifyUri) -> Unit,
+    observeTrackLiked: (String) -> Flow<Boolean>,
 
     addToPlaylistViewModel: AddToPlaylistViewModel,
     createPlaylistViewModel: CreatePlaylistViewModel,
@@ -73,10 +77,15 @@ fun GlobalPopupHost(
         key(popup.id) {
         when (popup) {
             is PopupSpec.TrackInfo -> {
+                val trackUri = popup.track.toOutifyUri()
+                val isLiked by remember(trackUri) { observeTrackLiked(trackUri.id) }.collectAsState(initial = null)
+                LaunchedEffect(trackUri, isLiked) {
+                    isLiked?.let { Log.d("TrackInfoSheet", "${popup.track.uri} isLiked=$it, nowPlaying=${popup.nowPlaying}") }
+                }
                 TrackInfoBottomSheet(
                     track = popup.track,
                     likedTrackIndex = popup.likedTrackIndex,
-                    isLiked = popup.isLiked,
+                    isLiked = isLiked,
                     onDismiss = { GlobalPopupController.dismiss(popup.id) },
                     onArtworkClick = {
                         val albumUri = popup.track.album?.uri
@@ -107,7 +116,7 @@ fun GlobalPopupHost(
                     onAddToQueue = { addToQueue(popup.track.toOutifyUri()) },
                     onPlayNext = { playNext(popup.track.toOutifyUri()) },
                     onAddToPlaylist = { addToPlaylist(popup.track) },
-                    onToggleLike = { toggleLike(popup.track.toOutifyUri()) },
+                    onToggleLike = { toggleLike(trackUri) },
                     onStartRadio = { startRadio(popup.track) },
                     onOpenRadio = {
                         openRadio(popup.track)

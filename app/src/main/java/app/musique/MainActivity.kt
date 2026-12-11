@@ -505,6 +505,7 @@ class MainActivity : ComponentActivity() {
                                             },
                                             addToPlaylist = { viewModel.addToPlaylist(it) },
                                             toggleLike = { viewModel.favorite(it.toUriString()) },
+                                            observeTrackLiked = viewModel::observeTrackLiked,
 
                                             addToPlaylistViewModel = addToPlaylistViewModel,
                                             createPlaylistViewModel = createPlaylistViewModel,

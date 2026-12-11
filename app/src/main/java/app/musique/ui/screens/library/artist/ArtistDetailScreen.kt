@@ -276,7 +276,7 @@ fun SharedTransitionScope.ArtistDetailScreen(
                             buildLongPressAction(swipeSettings, swipeHandler, track)
                         }
                         val showInfo = {
-                            GlobalPopupController.show(PopupSpec.TrackInfo(track = track, isLiked = isLiked))
+                            GlobalPopupController.show(PopupSpec.TrackInfo(track))
                         }
                         GroupedTrackItemContainer(
                             index = index,

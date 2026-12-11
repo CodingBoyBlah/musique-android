@@ -42,7 +42,6 @@ sealed class PopupSpec(
         val track: Track,
         val action: (() -> Unit)? = null,
         val likedTrackIndex: Int? = null,
-        val isLiked: Boolean = false,
         /** Set when opened from a playlist you can edit: shows "Remove from this playlist". */
         val onRemoveFromPlaylist: (() -> Unit)? = null,
         /** True when this track is currently hidden inside its playlist/mix context. */

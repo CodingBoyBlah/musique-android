@@ -415,12 +415,11 @@ private fun PlaylistContent(
         )
     }
 
-    fun openTrackMenu(track: Track, row: Int, isLiked: Boolean) {
+    fun openTrackMenu(track: Track, row: Int) {
         val isHidden = track.uri in hiddenTrackUris
         GlobalPopupController.show(
             PopupSpec.TrackInfo(
                 track = track,
-                isLiked = isLiked,
                 onRemoveFromPlaylist = if (canEditItems) {
                     { viewModel.removeRow(row) }
                 } else null,
@@ -650,7 +649,7 @@ private fun PlaylistContent(
                                         monochrome = LocalUiSettings.current.monochromeTracks,
                                         onClick = {
                                             if (isHidden) {
-                                                openTrackMenu(resolved, row.index, isLiked)
+                                                openTrackMenu(resolved, row.index)
                                             } else {
                                                 playFrom(resolved.uri)
                                                 viewModel.setAudio(resolved.toPlayableAudio())
@@ -658,10 +657,10 @@ private fun PlaylistContent(
                                         },
                                         onLongClick = {
                                             if (longPressAction != null) longPressAction()
-                                            else openTrackMenu(resolved, row.index, isLiked)
+                                            else openTrackMenu(resolved, row.index)
                                         },
                                         onArtworkClick = { onArtworkClick(resolved) },
-                                        onMoreClick = { openTrackMenu(resolved, row.index, isLiked) },
+                                        onMoreClick = { openTrackMenu(resolved, row.index) },
                                         trailingAccessory = if (rowAccessory != null) {
                                             { rowAccessory(row.trackUri) }
                                         } else if (author != null && (authors.size > 1 || headerPeople.size > 1)) {

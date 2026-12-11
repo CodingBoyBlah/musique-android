@@ -165,7 +165,7 @@ fun SharedTransitionScope.HomeScreen(
         when {
             item.kind == "track" -> {
                 {
-                    if (track != null) GlobalPopupController.show(PopupSpec.TrackInfo(track = track, isLiked = track.id in likedIds))
+                    if (track != null) GlobalPopupController.show(PopupSpec.TrackInfo(track))
                 }
             }
             item.kind == "episode" && item.parentUri != null -> { { open(item) } }

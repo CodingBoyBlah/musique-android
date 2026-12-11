@@ -185,7 +185,7 @@ fun SharedTransitionScope.SwipeableTrackRowConfigured(
 
                     RowMoreButton(
                         onClick = {
-                            GlobalPopupController.show(PopupSpec.TrackInfo(track = track, isLiked = isLiked))
+                            GlobalPopupController.show(PopupSpec.TrackInfo(track))
                         },
                     )
                 },

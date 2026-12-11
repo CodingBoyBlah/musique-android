@@ -357,21 +357,11 @@ fun SharedTransitionScope.AlbumDetailScreen(
                                         if (longPressAction != null) {
                                             longPressAction()
                                         } else {
-                                            GlobalPopupController.show(
-                                                PopupSpec.TrackInfo(
-                                                    track = track,
-                                                    isLiked = isLiked,
-                                                )
-                                            )
+                                            GlobalPopupController.show(PopupSpec.TrackInfo(track))
                                         }
                                     },
                                     onMoreClick = {
-                                        GlobalPopupController.show(
-                                            PopupSpec.TrackInfo(
-                                                track = track,
-                                                isLiked = isLiked,
-                                            )
-                                        )
+                                        GlobalPopupController.show(PopupSpec.TrackInfo(track))
                                     },
                                     onArtworkClick = { artworkClick(track.uri) },
                                 )

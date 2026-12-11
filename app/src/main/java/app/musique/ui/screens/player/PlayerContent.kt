@@ -162,7 +162,7 @@ fun PlayerContent(
     val qualityLabel = bitrateKbps?.let { stringResource(R.string.player_audio_quality_ogg, it) }
 
     val onMoreClick: (() -> Unit)? = track?.let { t ->
-        { GlobalPopupController.show(PopupSpec.TrackInfo(t, isLiked = isLiked, nowPlaying = true)) }
+        { GlobalPopupController.show(PopupSpec.TrackInfo(t, nowPlaying = true)) }
     }
     val onToggleFavorite: (() -> Unit)? = track?.let { t ->
         {
