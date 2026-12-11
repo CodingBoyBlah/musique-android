@@ -106,9 +106,10 @@ fun SharedTransitionScope.LibraryScreen(
         viewModel.messages.collect { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
     }
 
-    if (folderUri == null && (!online || state.selectedLocalFilter == DownloadedLibraryFilter.ID)) {
+    if (folderUri == null && (state.selectedLocalFilter == DownloadedLibraryFilter.ID ||
+            (state.offline && state.items.isEmpty() && state.query.isEmpty()))) {
         DownloadedLibrary(
-            online = online,
+            online = online && !state.offline,
             onClearFilter = {
                 if (state.selectedLocalFilter == DownloadedLibraryFilter.ID) {
                     viewModel.toggleFilter(DownloadedLibraryFilter.ID)
@@ -195,6 +196,16 @@ fun SharedTransitionScope.LibraryScreen(
                 ),
                 modifier = Modifier.fillMaxSize(),
             ) {
+                if (state.offline) {
+                    item(key = "offline", span = full) {
+                        Text(
+                            stringResource(R.string.downloads_offline_title),
+                            color = MusiqueColors.textSecondary,
+                            style = MusiqueType.rowSubtitle,
+                            modifier = Modifier.padding(horizontal = MusiqueDimens.screenPadding, vertical = 8.dp),
+                        )
+                    }
+                }
                 if (showSearch || state.query.isNotEmpty()) {
                     item(key = "search", span = full) {
                         CapsuleSearchField(
@@ -236,7 +247,7 @@ fun SharedTransitionScope.LibraryScreen(
                 }
 
                 val visible = visibleItems
-                val waitingForLocal = state.localPass != null && visible.isEmpty() && state.hasMore
+                val waitingForLocal = !state.offline && state.localPass != null && visible.isEmpty() && state.hasMore
                 if ((state.isLoading && visible.isEmpty()) || waitingForLocal) {
                     item(key = "loading", span = full) {
                         Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {
@@ -436,7 +447,12 @@ private fun FilterChips(
     // Selected chips first (with a clear button), then what Spotify offers next (sub-filters).
     val names = available.toMap()
     val chips = selected.map { it to (names[it] ?: it) } + available.filterNot { it.first in selected }
+    // Keyed items keep the row anchored on whichever chip was first when it composed; when the
+    // chip set changes (Spotify's list arriving after the cache, a filter toggled) start at the left.
+    val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(chips.firstOrNull()?.first, selected.isEmpty()) { rowState.scrollToItem(0) }
     LazyRow(
+        state = rowState,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         contentPadding = PaddingValues(horizontal = if (gridMode) 0.dp else MusiqueDimens.screenPadding),
         modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
