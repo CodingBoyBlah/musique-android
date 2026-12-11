@@ -353,6 +353,7 @@ fun SharedTransitionScope.HomeScreen(
                     screenshotMode = screenshotMode,
                     onDevicesClick = { GlobalPopupController.show(PopupSpec.PlaybackDevices()) },
                     onProfileClick = { backStack.add(Route.SettingsScreen) },
+                    onRecentsClick = { backStack.add(Route.RecentsScreen) },
                 )
             },
         )

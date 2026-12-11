@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeveloperMode
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Interests
 import androidx.compose.material3.Icon
@@ -49,6 +50,7 @@ fun SettingsScreen(
     viewModel: SettingsViewModel,
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
+    openRecents: (() -> Unit)? = null,
     openInterfaceSettings: () -> Unit,
     openPlaybackSettings: () -> Unit,
     openMiscSettings: () -> Unit,
@@ -75,6 +77,7 @@ fun SettingsScreen(
             username = username,
             userImageUrl = profilePicture,
             onLogout = { viewModel.logoutPlayback() },
+            onOpenRecents = openRecents,
             onDismiss = { showPlaybackSheet = false }
         )
     }
@@ -97,6 +100,17 @@ fun SettingsScreen(
                             else viewModel.startSpircAuth(context)
                         }
                     )
+                }
+                if (openRecents != null) {
+                    entry {
+                        NavigationPreferenceEntry(
+                            title = { Text(stringResource(R.string.recents_title)) },
+                            description = stringResource(R.string.recents_listening_history),
+                            icon = { Icon(Icons.Rounded.History, contentDescription = null) },
+                            iconTint = SettingsDefaults.tintOrange,
+                            onClick = openRecents,
+                        )
+                    }
                 }
             }
         }

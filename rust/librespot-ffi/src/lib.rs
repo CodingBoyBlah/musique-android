@@ -30,6 +30,7 @@ mod native_request;
 mod playlist_api;
 mod pathfinder;
 mod home;
+mod recents;
 mod browse;
 mod catalog;
 mod library_v3;

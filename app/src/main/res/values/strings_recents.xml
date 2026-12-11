@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="recents_title">Recents</string>
+    <string name="recents_listening_history">Listening history</string>
+    <string name="recents_filter_all">All</string>
+    <string name="recents_filter_music">Music</string>
+    <string name="recents_filter_podcasts">Podcasts</string>
+    <string name="recents_filter_audiobooks">Audiobooks</string>
+    <string name="recents_today">Today</string>
+    <string name="recents_yesterday">Yesterday</string>
+    <string name="recents_earlier">Earlier</string>
+    <string name="recents_empty_title">Nothing played yet</string>
+    <string name="recents_empty_body">Songs, playlists, albums and podcasts you play will show up here.</string>
+    <string name="recents_empty_filtered">Nothing played in this category yet</string>
+    <string name="recents_child_count_one">1 track</string>
+    <string name="recents_child_count_many">%1$d tracks</string>
+    <string name="recents_kind_album">Album</string>
+    <string name="recents_kind_playlist">Playlist</string>
+    <string name="recents_kind_artist">Artist</string>
+    <string name="recents_kind_track">Song</string>
+    <string name="recents_kind_show">Podcast</string>
+    <string name="recents_kind_episode">Episode</string>
+    <string name="recents_kind_audiobook">Audiobook</string>
+    <string name="recents_kind_collection">Collection</string>
+    <string name="recents_expand_tracks">Show played tracks</string>
+    <string name="recents_collapse_tracks">Hide played tracks</string>
+    <string name="cd_recents">Recently played</string>
+</resources>

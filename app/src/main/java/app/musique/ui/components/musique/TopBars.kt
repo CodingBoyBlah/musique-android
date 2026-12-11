@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -211,12 +212,31 @@ fun TopBarAccountActions(
     onDevicesClick: () -> Unit,
     onProfileClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onRecentsClick: (() -> Unit)? = null,
 ) {
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        if (onRecentsClick != null) {
+            val recentsInteraction = remember { MutableInteractionSource() }
+            IconButton(
+                onClick = onRecentsClick,
+                interactionSource = recentsInteraction,
+                modifier = Modifier
+                    .size(MusiqueDimens.minTouchTarget)
+                    .pressScale(recentsInteraction, pressedScale = 0.90f),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.History,
+                    contentDescription = stringResource(R.string.cd_recents),
+                    tint = MusiqueColors.textPrimary,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+        }
+
         val devicesInteraction = remember { MutableInteractionSource() }
         IconButton(
             onClick = onDevicesClick,

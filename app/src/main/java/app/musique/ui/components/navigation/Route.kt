@@ -105,6 +105,9 @@ sealed interface Route : NavKey {
     @Serializable
     data object StatsScreen : Route, NavKey
 
+    @Serializable
+    data object RecentsScreen : Route, NavKey
+
     /** A Spotify playlist folder from Your Library (spotify:user:<name>:folder:<id>). */
     @Serializable
     data class LibraryFolderScreen(val folderUri: String, val name: String) : Route, NavKey

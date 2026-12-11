@@ -32,6 +32,7 @@ import app.musique.ui.PopupSpec
 import app.musique.ui.theme.MusiqueMotion
 import app.musique.ui.screens.HomeScreen
 import app.musique.ui.screens.HomeSectionScreen
+import app.musique.ui.screens.RecentsScreen
 import app.musique.ui.screens.SearchScreen
 import app.musique.ui.screens.library.LibraryScreen
 import app.musique.ui.screens.library.LikedScreen
@@ -65,6 +66,7 @@ import app.musique.ui.screens.settings.PlaybackSettingScreen
 import app.musique.ui.screens.settings.SettingsScreen
 import app.musique.ui.viewmodel.HomeViewModel
 import app.musique.ui.viewmodel.HomeSectionViewModel
+import app.musique.ui.viewmodel.RecentsViewModel
 import app.musique.ui.viewmodel.SearchViewModel
 import app.musique.ui.viewmodel.detail.AlbumDetailViewModel
 import app.musique.ui.viewmodel.detail.ArtistDetailViewModel
@@ -125,6 +127,19 @@ fun SharedTransitionScope.NavigationRoot(
                     onShowJam = {
                         GlobalPopupController.show(PopupSpec.Jam())
                     }
+                )
+            }
+
+            entry<Route.RecentsScreen>(metadata = navRank(4)) {
+                val viewModel: RecentsViewModel = hiltViewModel()
+
+                RecentsScreen(
+                    viewModel = viewModel,
+                    onBack = { backStack.popKeepingRoot() },
+                    onOpenUri = { uri -> backStack.openCatalogUri(uri) },
+                    onOpenLiked = { backStack.add(Route.LikedScreen()) },
+                    onOpenYourEpisodes = { backStack.add(Route.YourEpisodesScreen) },
+                    onOpenEpisode = { uri -> backStack.add(Route.EpisodeScreen(uri)) },
                 )
             }
 
@@ -421,6 +436,9 @@ fun SharedTransitionScope.NavigationRoot(
                 SettingsScreen(
                     viewModel = viewModel,
                     onNavigateBack = { backStack.popKeepingRoot() },
+                    openRecents = {
+                        backStack.add(Route.RecentsScreen)
+                    },
                     openInterfaceSettings = {
                         backStack.add(Route.InterfaceSettings)
                     },

@@ -2,7 +2,9 @@ package app.musique.ui.components.bottomsheet.account
 
 import app.musique.ui.components.bottomsheet.SheetActionGroup
 import app.musique.ui.components.bottomsheet.SheetActionRow
+import app.musique.ui.components.bottomsheet.SheetDivider
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.History
 import app.musique.ui.theme.MusiqueColors
 import app.musique.ui.theme.MusiqueType
 import app.musique.ui.components.bottomsheet.MusiqueModalSheet
@@ -48,6 +50,7 @@ fun AccountDetailBottomSheet(
     onLogout: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenRecents: (() -> Unit)? = null,
 ) {
     val screenshotMode = LocalUiSettings.current.screenshotMode
     val displayName = when {
@@ -100,6 +103,17 @@ fun AccountDetailBottomSheet(
 
             if (isLoggedIn) {
                 SheetActionGroup {
+                    if (onOpenRecents != null) {
+                        SheetActionRow(
+                            label = stringResource(R.string.recents_title),
+                            icon = Icons.Rounded.History,
+                            onClick = {
+                                onDismiss()
+                                onOpenRecents()
+                            }
+                        )
+                        SheetDivider()
+                    }
                     SheetActionRow(
                         label = stringResource(R.string.common_logout),
                         icon = Icons.AutoMirrored.Rounded.Logout,

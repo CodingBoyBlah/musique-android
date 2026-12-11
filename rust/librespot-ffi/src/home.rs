@@ -435,7 +435,7 @@ fn plain(text: &str) -> String {
 }
 
 /// `spotify:user:<name>:playlist:<id>` is the old spelling of `spotify:playlist:<id>`.
-fn normalize_uri(uri: &str) -> String {
+pub(crate) fn normalize_uri(uri: &str) -> String {
     let parts: Vec<&str> = uri.split(':').collect();
     if parts.len() == 5 && parts[0] == "spotify" && parts[1] == "user" && parts[3] == "playlist" {
         return format!("spotify:playlist:{}", parts[4]);
@@ -443,7 +443,7 @@ fn normalize_uri(uri: &str) -> String {
     uri.to_owned()
 }
 
-fn collection_kind(uri: &str) -> Option<&'static str> {
+pub(crate) fn collection_kind(uri: &str) -> Option<&'static str> {
     let parts: Vec<&str> = uri.split(':').collect();
     let collection = match parts.as_slice() {
         ["spotify", "user", _, "collection", rest @ ..] => Some(rest),
@@ -478,7 +478,7 @@ fn collection_item(
     }
 }
 
-fn text_at<'a>(value: &'a Value, paths: &[&str]) -> Option<&'a str> {
+pub(crate) fn text_at<'a>(value: &'a Value, paths: &[&str]) -> Option<&'a str> {
     paths
         .iter()
         .filter_map(|path| value.pointer(path).and_then(Value::as_str))
@@ -486,7 +486,7 @@ fn text_at<'a>(value: &'a Value, paths: &[&str]) -> Option<&'a str> {
         .find(|text| !text.is_empty())
 }
 
-fn names(value: &Value, path: &str) -> String {
+pub(crate) fn names(value: &Value, path: &str) -> String {
     value
         .pointer(path)
         .and_then(Value::as_array)
@@ -501,7 +501,7 @@ fn names(value: &Value, path: &str) -> String {
 }
 
 /// A tile-sized image (about 300 px) from the usual artwork spots.
-fn image(entity: &Value) -> Option<String> {
+pub(crate) fn image(entity: &Value) -> Option<String> {
     [
         "/images/items/0/sources",
         "/coverArt/sources",
@@ -520,16 +520,29 @@ fn image(entity: &Value) -> Option<String> {
             .filter_map(|source| {
                 let url = source.get("url")?.as_str()?;
                 url.starts_with("https://").then(|| {
-                    let width = source.get("width").and_then(Value::as_i64).unwrap_or(0);
+                    let width = source
+                        .get("width")
+                        .or_else(|| source.get("maxWidth"))
+                        .and_then(Value::as_i64)
+                        .unwrap_or(0);
                     (url, width)
                 })
             })
             .min_by_key(|(_, width)| if *width == 0 { 10_000 } else { (width - 300).abs() })
             .map(|(url, _)| url.to_owned())
     })
+    .or_else(|| {
+        entity
+            .pointer("/visualIdentityTrait/squareCoverImage/originalInstances")?
+            .as_array()?
+            .iter()
+            .filter_map(|instance| instance.pointer("/flatFile/cdnUrl")?.as_str())
+            .find(|url| url.starts_with("https://"))
+            .map(str::to_owned)
+    })
 }
 
-fn item(wrapper: &Value) -> Option<HomeItem> {
+pub(crate) fn item(wrapper: &Value) -> Option<HomeItem> {
     // Section items wrap the entity as content.data; lookups and header entities as data.
     let entity = wrapper
         .pointer("/content/data")
