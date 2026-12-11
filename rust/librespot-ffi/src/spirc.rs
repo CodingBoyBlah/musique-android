@@ -1612,3 +1612,9 @@ mod tests {
         );
     }
 }
+
+impl SpircRuntime {
+    pub(crate) fn queue_spirc(&self) -> &Spirc {
+        &self.spirc
+    }
+}
