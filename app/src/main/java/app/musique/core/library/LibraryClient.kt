@@ -109,12 +109,13 @@ class LibraryClient @Inject constructor(
         folderUri: String? = null,
         offset: Int = 0,
         limit: Int = 50,
+        cacheFirstPage: Boolean = true,
     ): LibraryPage = io {
         val raw = requireNotNull(
             native.page(filters.toTypedArray(), order, textFilter, folderUri, offset, limit)
         ) { "Your Library returned nothing" }
         val page = parse(raw)
-        if (offset == 0 && textFilter.isBlank()) {
+        if (cacheFirstPage && offset == 0 && textFilter.isBlank()) {
             runCatching {
                 val file = cacheFile(key(filters, order, folderUri))
                 file.parentFile?.mkdirs()
@@ -122,6 +123,36 @@ class LibraryClient @Inject constructor(
             }
         }
         page
+    }
+
+    /** All owned library playlists, including ones inside folders. */
+    suspend fun ownedPlaylistUris(account: String): Set<String> {
+        val playlists = mutableSetOf<String>()
+        val folders = mutableSetOf<String>()
+        val remaining = mutableListOf<String?>(null)
+        val pageSize = 200
+        while (remaining.isNotEmpty()) {
+            val folder = remaining.removeAt(remaining.lastIndex)
+            var offset = 0
+            do {
+                val page = page(
+                    filters = listOf("Playlists"), order = null, folderUri = folder,
+                    offset = offset, limit = pageSize, cacheFirstPage = false,
+                )
+                for (entry in page.items) {
+                    when (entry.kind) {
+                        LibraryKind.Playlist -> {
+                            val owner = entry.ownerUsername ?: entry.ownerUri?.removePrefix("spotify:user:")
+                            if (owner == account) playlists += entry.uri
+                        }
+                        LibraryKind.Folder -> if (folders.add(entry.uri)) remaining.add(entry.uri)
+                        else -> Unit
+                    }
+                }
+                offset += page.items.size
+            } while (page.items.isNotEmpty() && offset < page.total)
+        }
+        return playlists
     }
 
     suspend fun setPinned(uri: String, pinned: Boolean): PinResult = io {

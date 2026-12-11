@@ -23,11 +23,7 @@ class CreatePlaylistViewModel @Inject constructor(
     private var pendingLibrarySave: Pair<String, String>? = null
 
     suspend fun nextPlaylistName(format: (Int) -> String): String {
-        val names = runCatching { editor.ownedLibraryPlaylistNames().toSet() }.getOrElse {
-            if (it is CancellationException) throw it
-            emptySet()
-        }
-        return generateSequence(1) { it + 1 }.map(format).first { it !in names }
+        return format(editor.ownedLibraryPlaylistCount() + 1)
     }
 
     /** Creates the playlist at the top of the library, filled with [trackUris] when given. */

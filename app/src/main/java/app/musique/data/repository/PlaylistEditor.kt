@@ -5,6 +5,7 @@ import androidx.room.withTransaction
 import app.musique.core.PlaylistEditApi
 import app.musique.core.PlaylistPageState
 import app.musique.core.SpClient
+import app.musique.core.library.LibraryClient
 import app.musique.core.model.Playlist
 import app.musique.core.model.PlaylistItem
 import app.musique.data.dao.PlaylistDao
@@ -59,6 +60,8 @@ class PlaylistEditor @Inject constructor(
     private val playlistDao: PlaylistDao,
     private val metadata: Metadata,
     private val spClient: SpClient,
+    private val library: LibraryClient,
+    private val sessions: CollectionSessionState,
 ) {
     private val mutex = Mutex()
     private val json = Json { ignoreUnknownKeys = true }
@@ -73,7 +76,21 @@ class PlaylistEditor @Inject constructor(
 
     suspend fun username(): String = io { spClient.username() }.orEmpty()
 
-    suspend fun ownedLibraryPlaylistNames(): List<String> = playlistDao.getOwnedLibraryPlaylistNames(username())
+    suspend fun ownedLibraryPlaylistCount(): Int {
+        val lease = sessions.current.value ?: return 0
+        val account = lease.session.accountId
+        val uris = try {
+            library.ownedPlaylistUris(account)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w("PlaylistEditor", "Couldn't count playlists from Spotify", error)
+            playlistDao.getOwnedLibraryPlaylistUris(account).toSet()
+        }
+        sessions.ensureCurrent(lease)
+        val pending = newLibraryPlaylists.value.values.filter { it.ownerUsername == account }.map { it.uri }
+        return (uris + pending).size
+    }
 
     suspend fun pageState(id: String): PlaylistPageState =
         json.decodeFromString(io { PlaylistEditApi.state(id) })
