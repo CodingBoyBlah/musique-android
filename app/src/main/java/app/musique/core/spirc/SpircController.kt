@@ -283,7 +283,8 @@ class SpircController @Inject constructor(
             }
 
             override fun becameInactive() {
-                playbackStateHolder.setActiveDevice(false)
+                // A teardown or bounced Dealer can send this before the next roster arrives.
+                // The monitor clears ownership when it sees the new device or its grace expires.
             }
 
             override fun volumeChanged(volume: Int) {

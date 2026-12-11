@@ -8,6 +8,7 @@ import app.musique.playback.PlaybackStateHolder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -26,6 +27,8 @@ import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 import javax.inject.Singleton
 
+private const val LOCAL_OWNERSHIP_GRACE_MS = 60_000L
+
 /** Samples native Dealer cache only. Metadata never stalls ownership/transport updates. */
 @Singleton
 class ConnectPlaybackMonitor @Inject constructor(
@@ -42,6 +45,7 @@ class ConnectPlaybackMonitor @Inject constructor(
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
     private var started = false
+    private var localOwnershipExpiry: Job? = null
     private val epoch = java.util.concurrent.atomic.AtomicLong()
     private val commandMutex = Mutex()
 
@@ -49,10 +53,17 @@ class ConnectPlaybackMonitor @Inject constructor(
         if (started) return
         started = true
         scope.launch {
+            var lastAccount: String? = null
             combine(ready, sessions.current) { usable, lease -> usable to lease }
                 .collectLatest { (usable, lease) ->
-                    clear()
-                    if (!usable || lease == null) return@collectLatest
+                    if (!usable) {
+                        invalidateSnapshot()
+                        return@collectLatest
+                    }
+                    val account = lease?.session?.accountId
+                    clear(keepLocalPlayback = account == null || lastAccount == null || account == lastAccount)
+                    if (lease == null) return@collectLatest
+                    lastAccount = account
                     var polls = 0
                     SpotifyAppGuard.announcePhoneName(context)
                     while (isActive) {
@@ -66,28 +77,32 @@ class ConnectPlaybackMonitor @Inject constructor(
                             throw cancelled
                         } catch (_: Exception) {
                         }
+                        val readEpoch = epoch.get()
                         try {
-                            val readEpoch = epoch.get()
                             val next = withContext(Dispatchers.IO) {
                                 json.decodeFromString<ConnectPlayback>(requireNotNull(client.getConnectPlayback()))
                             }
                             currentCoroutineContext().ensureActive()
                             if (!ready.value || readEpoch != epoch.get() || sessions.current.value != lease
                                 || next.target.session != lease.session) {
-                                clear()
+                                delay(500)
+                                continue
+                            } else if (!next.isLocal && !next.isRemote && holder.localPlaybackAllowed) {
+                                clear(keepLocalPlayback = true)
                             } else {
                                 val prev = _snapshot.value
                                 if (prev == null || prev.target.deviceId != next.target.deviceId || prev.uri != next.uri
                                     || prev.playing != next.playing) {
                                     android.util.Log.i("ConnectState", "device=${next.deviceName} (${next.target.deviceId.take(8)}) local=${next.isLocal} uri=${next.uri} playing=${next.playing}")
                                 }
-                                holder.applyConnectPlayback(next)
-                                _snapshot.value = next
+                                publish(next, readEpoch)
                             }
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: Exception) {
-                            clear()
+                            if (ready.value && sessions.current.value == lease && readEpoch == epoch.get()) {
+                                clear(keepLocalPlayback = true)
+                            }
                         }
                         delay(500)
                     }
@@ -106,11 +121,51 @@ class ConnectPlaybackMonitor @Inject constructor(
         }
     }
 
-    fun clear() {
+    @Synchronized
+    private fun invalidateSnapshot() {
         epoch.incrementAndGet()
         _snapshot.value = null
         _error.value = null
-        holder.connectUnavailable()
+    }
+
+    @Synchronized
+    private fun publish(next: ConnectPlayback, readEpoch: Long) {
+        if (epoch.get() != readEpoch) return
+        localOwnershipExpiry?.cancel()
+        localOwnershipExpiry = null
+        holder.applyConnectPlayback(next)
+        _snapshot.value = next
+    }
+
+    @Synchronized
+    fun stopForOfflinePlayback() {
+        invalidateSnapshot()
+        localOwnershipExpiry?.cancel()
+        localOwnershipExpiry = null
+    }
+
+    @Synchronized
+    fun clear(keepLocalPlayback: Boolean = false) {
+        invalidateSnapshot()
+        val localGeneration = holder.captureLocalEvent()
+        if (!keepLocalPlayback || localGeneration == null) {
+            localOwnershipExpiry?.cancel()
+            localOwnershipExpiry = null
+            holder.connectUnavailable()
+        } else if (localOwnershipExpiry == null) {
+            localOwnershipExpiry = scope.launch {
+                delay(LOCAL_OWNERSHIP_GRACE_MS)
+                val expiry = currentCoroutineContext()[Job]
+                synchronized(this@ConnectPlaybackMonitor) {
+                    if (localOwnershipExpiry != expiry) return@synchronized
+                    localOwnershipExpiry = null
+                    if (holder.acceptsLocalEvent(localGeneration)) {
+                        android.util.Log.i("PlaybackTrace", "reason=local_ownership_expired origin=connect")
+                        holder.connectUnavailable()
+                    }
+                }
+            }
+        }
     }
 
     fun capture(action: String, value: Long? = null): ConnectCommand? = remoteCommand(snapshot.value, action, value)

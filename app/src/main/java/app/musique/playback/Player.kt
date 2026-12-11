@@ -39,6 +39,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -157,13 +158,12 @@ class Player @Inject constructor(
                     scope.launch {
                         if (!stateHolder.acceptsLocalEvent(generation)) return@launch
                         if (playing && stateHolder.playbackIntent.canPlay) {
-                            val command = audioFocusManager.updateAudioFocus(true, STATE_READY)
-                            if (command == AudioFocusManager.PLAYER_COMMAND_PLAY_WHEN_READY) {
-                                engine.resume()
-                                stateHolder.setPlaying(true)
-                            } else {
+                            if (awaitingAudioFocus(STATE_READY)) {
                                 engine.pause()
                                 spirc.pauseForAudioFocus()
+                            } else {
+                                engine.resume()
+                                stateHolder.setPlaying(true)
                             }
                         } else {
                             stateHolder.setPlaying(false)
@@ -252,6 +252,17 @@ class Player @Inject constructor(
         }
     )
 
+    private fun awaitingAudioFocus(playbackState: Int): Boolean =
+        when (audioFocusManager.updateAudioFocus(true, playbackState)) {
+            AudioFocusManager.PLAYER_COMMAND_WAIT_FOR_CALLBACK -> true
+            AudioFocusManager.PLAYER_COMMAND_DO_NOT_PLAY -> {
+                // A synchronous request denial is distinct from the manager's loss callback.
+                Log.w("PlaybackTrace", "reason=focus_denied origin=audio_focus intent=${stateHolder.playbackIntent.state.value}")
+                false
+            }
+            else -> false
+        }
+
     init {
         stateHolder.discardOutput = { engine.discardPending() }
         stateHolder.heardPosition = { engine.heardPositionMs() }
@@ -285,25 +296,25 @@ class Player @Inject constructor(
                 }
             }
         }
-        scope.launch { spirc.rebuildingPlayback.collect { invalidateState() } }
         scope.launch {
             var audio: PlayableAudio? = null
             var outputPlaying = false
-            stateHolder.state.collect { state ->
-                if (!stateHolder.localPlaybackAllowed) {
+            combine(stateHolder.state, spirc.rebuildingPlayback) { state, restoring ->
+                state to restoring
+            }.collect { (state, restoring) ->
+                if (state.owner != PlaybackOwner.LOCAL) {
                     engine.pause()
                     val intent = stateHolder.playbackIntent.state.value
                     if (state.owner == PlaybackOwner.REMOTE ||
-                        (spirc.rebuildingPlayback.value == null && !intent.focusPaused && !intent.focusResumePending)
+                        (restoring == null && !intent.focusPaused && !intent.focusResumePending)
                     ) {
                         audioFocusManager.updateAudioFocus(false, STATE_IDLE)
                     }
                 }
                 val shouldPlay = stateHolder.localPlaybackAllowed && state.isPlaying && stateHolder.playbackIntent.canPlay
                 if (shouldPlay && !outputPlaying) {
-                    val command = audioFocusManager.updateAudioFocus(true, STATE_READY)
-                    if (command == AudioFocusManager.PLAYER_COMMAND_PLAY_WHEN_READY) engine.resume()
-                    else spirc.pauseForAudioFocus()
+                    if (awaitingAudioFocus(STATE_READY)) spirc.pauseForAudioFocus()
+                    else engine.resume()
                 }
                 outputPlaying = shouldPlay
                 if (audio != state.currentAudio) {
@@ -355,9 +366,9 @@ class Player @Inject constructor(
 
     override fun getState(): State {
         val actual = stateHolder.state.value
-        val canPlay = stateHolder.playbackIntent.canPlay
+        val intent = stateHolder.playbackIntent.state.value
         val restoring = spirc.rebuildingPlayback.value?.takeIf {
-            actual.owner != PlaybackOwner.REMOTE && !actual.isPlaying && canPlay
+            actual.owner != PlaybackOwner.REMOTE && !actual.isPlaying && !intent.userPaused
         }
         val ps = if (actual.currentAudio == null) restoring ?: actual else actual
         // Another device playing is not this phone playing. Showing it as a playing
@@ -415,7 +426,10 @@ class Player @Inject constructor(
             .setRepeatMode(ps.repeatMode.toMediaRepeatMode())
             .setPlaybackState(playbackState)
             .setAvailableCommands(determineCommands())
-            .setPlayWhenReady(canPlay && (ps.isPlaying || buffering), PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+            .setPlayWhenReady(restoring != null || (intent.canPlay && (ps.isPlaying || buffering)), PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+            .setPlaybackSuppressionReason(if (restoring != null && intent.focusPaused) {
+                PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS
+            } else PLAYBACK_SUPPRESSION_REASON_NONE)
             .setPlaybackParameters(PlaybackParameters(ps.playbackSpeed))
             .setCurrentMediaItemIndex(if (playlist.isNotEmpty()) 0 else C.INDEX_UNSET)
             .setContentPositionMs(ps.position.active.inWholeMilliseconds)
@@ -447,14 +461,7 @@ class Player @Inject constructor(
             if (stateHolder.state.value.currentAudio == null) STATE_IDLE else STATE_READY
 
         if (!spirc.playerPlay()) return Futures.immediateVoidFuture()
-        val playerCommand = audioFocusManager.updateAudioFocus(playWhenReady, currentMedia3State)
-
-        when (playerCommand) {
-            AudioFocusManager.PLAYER_COMMAND_DO_NOT_PLAY,
-            AudioFocusManager.PLAYER_COMMAND_WAIT_FOR_CALLBACK -> {
-                spirc.pauseForAudioFocus()
-            }
-        }
+        if (currentMedia3State != STATE_IDLE && awaitingAudioFocus(currentMedia3State)) spirc.pauseForAudioFocus()
         return Futures.immediateVoidFuture()
     }
 

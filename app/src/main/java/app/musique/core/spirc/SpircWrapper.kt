@@ -120,11 +120,13 @@ class SpircWrapper @Inject constructor(
     @Synchronized
     internal fun setOfflineTransportActive(active: Boolean) {
         if (offlineTransportActive == active) return
+        val wasLocal = connectPlayback.snapshot.value?.isLocal == true
         offlineTransportActive = active
         connectMonitorReady.value = isUsable && !active
         if (active) {
+            connectPlayback.stopForOfflinePlayback()
             Spirc.setPlaybackPaused(true)
-            if (isUsable && connectPlayback.snapshot.value?.isLocal == true) Spirc.playerPause()
+            if (isUsable && wasLocal) Spirc.playerPause()
         }
     }
 
@@ -191,7 +193,9 @@ class SpircWrapper @Inject constructor(
         }
         _isUsable.value = state.isUsable
         connectMonitorReady.value = state.isUsable && !offlineTransportActive
-        if (!state.isUsable && !offlineTransportActive) connectPlayback.clear()
+        if (!state.isUsable && !offlineTransportActive) {
+            connectPlayback.clear(keepLocalPlayback = state == SpircState.Rebuilding || state == SpircState.Failed)
+        }
         if (state == SpircState.Ready && _rebuildingPlayback.value != null) {
             rebuildPresentationJob = scope.launch {
                 withTimeoutOrNull(REBUILD_PRESENTATION_GRACE_MS) { connectPlayback.snapshot.first { it != null } }
@@ -629,7 +633,10 @@ class SpircWrapper @Inject constructor(
     override fun playerPause(): Boolean {
         tracePlayback("pause")
         offlinePlayback.get().route("pause")?.let { return it }
-        if (isUsable || rebuildingPlayback.value == null) routeRemote("pause")?.let { return it }
+        val owner = playbackStateHolder.state.value.owner
+        val localWithoutSnapshot = connectPlayback.snapshot.value == null &&
+            (owner == PlaybackOwner.LOCAL || (owner != PlaybackOwner.REMOTE && rebuildingPlayback.value != null))
+        if (!localWithoutSnapshot) routeRemote("pause")?.let { return it }
         // Record intent even during a rebuild, before a delayed Playing event can arrive.
         playbackStateHolder.playbackIntent.pauseByUser()
         Spirc.setPlaybackPaused(true)
