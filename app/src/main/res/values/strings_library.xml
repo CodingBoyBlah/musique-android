@@ -13,6 +13,7 @@
     <string name="ylib_create">Create</string>
     <string name="ylib_create_playlist">Playlist</string>
     <string name="ylib_create_collaborative_playlist">Collaborative playlist</string>
+    <string name="ylib_create_collaborative_playlist_sub">Create a playlist with friends</string>
     <string name="ylib_create_playlist_sub">Build a playlist with songs or episodes</string>
     <string name="ylib_create_blend">Blend</string>
     <string name="ylib_create_blend_sub">Combine your friends\' tastes into a playlist</string>

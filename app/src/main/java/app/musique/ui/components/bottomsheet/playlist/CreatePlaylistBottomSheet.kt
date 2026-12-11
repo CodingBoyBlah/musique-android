@@ -45,27 +45,28 @@ fun CreatePlaylistBottomSheet(
     initialCollaborative: Boolean = false,
     /** Songs the new playlist starts with ("New playlist" from the add-to-playlist sheet). */
     trackUris: List<String> = emptyList(),
+    onCreatedPlaylist: ((CreatePlaylistViewModel.SavedPlaylist) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = playlistId == null)
     val coroutineScope = rememberCoroutineScope()
     val isEditMode = playlistId != null
 
-    var name by rememberSaveable(playlistId) {
+    var name by rememberSaveable(requestId, playlistId) {
         mutableStateOf(initialName.takeIf { isEditMode || it.isNotEmpty() })
     }
-    var description by rememberSaveable(playlistId) { mutableStateOf(initialDescription) }
-    var isPublic by rememberSaveable(playlistId) { mutableStateOf(initialPublic) }
-    var isCollaborative by rememberSaveable(playlistId) { mutableStateOf(initialCollaborative) }
-    var isSaving by rememberSaveable { mutableStateOf(false) }
+    var description by rememberSaveable(requestId, playlistId) { mutableStateOf(initialDescription) }
+    var isPublic by rememberSaveable(requestId, playlistId) { mutableStateOf(initialPublic) }
+    var isCollaborative by rememberSaveable(requestId, playlistId) { mutableStateOf(initialCollaborative) }
+    var isSaving by rememberSaveable(requestId) { mutableStateOf(false) }
 
-    LaunchedEffect(playlistId) {
+    LaunchedEffect(requestId, playlistId) {
         if (name == null) {
             name = viewModel.nextPlaylistName { context.getString(R.string.playlist_default_name, it) }
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(requestId) {
         viewModel.result.collect { result ->
             isSaving = false
             result.fold(
@@ -83,6 +84,7 @@ fun CreatePlaylistBottomSheet(
                     )
                     onDismiss()
                     onCreated(playlist.id)
+                    onCreatedPlaylist?.invoke(playlist)
                 },
                 onFailure = { error ->
                     val message = error.message ?: context.getString(R.string.error_unknown)

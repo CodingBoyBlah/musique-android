@@ -13,6 +13,10 @@ object SocialApi {
     @JvmStatic
     external fun playlistFormat(id: String): String
 
+    /** JSON array of [PlaylistMemberInfo] from Pathfinder `fetchPlaylist`. */
+    @JvmStatic
+    external fun playlistMembers(id: String): String
+
     /** A new one-friend Blend invite link. */
     @JvmStatic
     external fun blendInvite(): String
@@ -57,6 +61,17 @@ data class PlaylistFormatInfo(
     val contributors: Map<String, List<String>> = emptyMap(),
 ) {
     val isBlend: Boolean get() = format.contains("blend", ignoreCase = true)
+}
+
+@Serializable
+data class PlaylistMemberInfo(
+    val username: String,
+    val name: String? = null,
+    val imageUrl: String? = null,
+    val isOwner: Boolean = false,
+) {
+    val displayName: String get() = name?.takeIf { it.isNotBlank() } ?: username
+    val uri: String get() = "spotify:user:$username"
 }
 
 @Serializable

@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -36,6 +37,7 @@ import app.musique.ui.components.bottomsheet.playback.PlaybackDevicesBottomSheet
 import app.musique.ui.components.bottomsheet.playlist.AddToPlaylistBottomSheet
 import app.musique.ui.components.bottomsheet.playlist.CreatePlaylistBottomSheet
 import app.musique.ui.components.bottomsheet.playlist.PlaylistInfoBottomSheet
+import app.musique.ui.components.bottomsheet.playlist.PlaylistInviteBottomSheet
 import app.musique.ui.components.bottomsheet.track.TrackInfoBottomSheet
 import app.musique.ui.components.bottomsheet.widget.AddToWidgetBottomSheet
 import app.musique.ui.components.navigation.Route
@@ -45,6 +47,7 @@ import app.musique.ui.viewmodel.bottomsheet.CreatePlaylistViewModel
 import app.musique.ui.viewmodel.bottomsheet.JamInfoViewModel
 import app.musique.ui.viewmodel.bottomsheet.LyricsViewModel
 import app.musique.ui.viewmodel.bottomsheet.PlaybackDevicesViewModel
+import app.musique.ui.viewmodel.bottomsheet.PlaylistInviteViewModel
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -67,6 +70,7 @@ fun GlobalPopupHost(
     val scope = rememberCoroutineScope()
 
     popups.forEach { popup ->
+        key(popup.id) {
         when (popup) {
             is PopupSpec.TrackInfo -> {
                 TrackInfoBottomSheet(
@@ -254,12 +258,31 @@ fun GlobalPopupHost(
                     onDismiss = {
                         GlobalPopupController.dismiss(popup.id)
                     },
-                    onCreated = { id ->
-                        backStack.add(Route.PlaylistScreen("spotify:playlist:$id", newlyCreated = true))
+                    onCreated = { },
+                    onCreatedPlaylist = { created ->
+                        backStack.add(Route.PlaylistScreen("spotify:playlist:${created.id}", newlyCreated = true))
+                        if (created.isCollaborative) {
+                            GlobalPopupController.show(
+                                PopupSpec.PlaylistInvite(
+                                    playlistId = created.id,
+                                    playlistName = created.name,
+                                )
+                            )
+                        }
                     },
                     trackUris = popup.trackUris,
                     initialCollaborative = popup.collaborative,
                     initialPublic = !popup.collaborative,
+                )
+            }
+
+            is PopupSpec.PlaylistInvite -> {
+                val inviteViewModel: PlaylistInviteViewModel = hiltViewModel(key = popup.id)
+                PlaylistInviteBottomSheet(
+                    playlistId = popup.playlistId,
+                    playlistName = popup.playlistName,
+                    viewModel = inviteViewModel,
+                    onDismiss = { GlobalPopupController.dismiss(popup.id) },
                 )
             }
 
@@ -352,6 +375,7 @@ fun GlobalPopupHost(
             is PopupSpec.EditFolder -> {
                 // Handled locally in LibraryScreen
             }
+        }
         }
     }
 }

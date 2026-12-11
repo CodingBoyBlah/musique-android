@@ -16,7 +16,12 @@ class CreatePlaylistViewModel @Inject constructor(
     private val editor: PlaylistEditor,
 ) : ViewModel() {
 
-    data class SavedPlaylist(val id: String, val addedRequestedSongs: Boolean = true)
+    data class SavedPlaylist(
+        val id: String,
+        val addedRequestedSongs: Boolean = true,
+        val name: String = "",
+        val isCollaborative: Boolean = false,
+    )
 
     private val _result = Channel<Result<SavedPlaylist>>(Channel.BUFFERED)
     val result = _result.receiveAsFlow()
@@ -51,7 +56,12 @@ class CreatePlaylistViewModel @Inject constructor(
                         false
                     }
                     pendingLibrarySave = null
-                    SavedPlaylist(id, addedRequestedSongs = addedSongs)
+                    SavedPlaylist(
+                        id = id,
+                        addedRequestedSongs = addedSongs,
+                        name = name,
+                        isCollaborative = isCollaborative,
+                    )
                 }.onFailure { if (it is PlaylistSaveException) pendingLibrarySave = requestId to it.playlistId }
             )
         }
@@ -74,7 +84,11 @@ class CreatePlaylistViewModel @Inject constructor(
                         isPublic = isPublic && !isCollaborative,
                         collaborative = isCollaborative,
                     )
-                    SavedPlaylist(playlistId)
+                    SavedPlaylist(
+                        id = playlistId,
+                        name = name,
+                        isCollaborative = isCollaborative,
+                    )
                 }
             )
         }

@@ -446,6 +446,7 @@ fun LibraryCreateSheet(
                     stringResource(R.string.ylib_create_collaborative_playlist),
                     { close(onCollaborativePlaylist) },
                     icon = Icons.Rounded.GroupAdd,
+                    supportingText = stringResource(R.string.ylib_create_collaborative_playlist_sub),
                 )
                 SheetDivider()
                 SheetActionRow(

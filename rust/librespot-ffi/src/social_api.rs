@@ -252,6 +252,122 @@ pub async fn join_blend(session: &Session, invitation: &str) -> Result<String, E
 }
 
 // ---------------------------------------------------------------------------------------------
+// Playlist collaborators (fetchPlaylist members)
+
+fn best_avatar_url(sources: Option<&Value>) -> Option<String> {
+    let list = sources?.as_array()?;
+    let mut best: Option<(i64, &str)> = None;
+    for src in list {
+        let Some(url) = src.get("url").and_then(Value::as_str).filter(|u| !u.is_empty()) else {
+            continue;
+        };
+        let width = src.get("width").and_then(Value::as_i64).unwrap_or(0);
+        let replace = match best {
+            None => true,
+            Some((cur_w, _)) => {
+                let in_sweet_spot = (200..=700).contains(&width);
+                let cur_in_sweet_spot = (200..=700).contains(&cur_w);
+                (in_sweet_spot && !cur_in_sweet_spot)
+                    || (in_sweet_spot == cur_in_sweet_spot && width > cur_w)
+            }
+        };
+        if replace {
+            best = Some((width, url));
+        }
+    }
+    best.map(|(_, url)| url.to_owned())
+}
+
+fn member_entry(user: &Value, is_owner: bool) -> Option<Value> {
+    let username = user
+        .get("username")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            user.get("uri")
+                .and_then(Value::as_str)
+                .and_then(|u| u.strip_prefix("spotify:user:"))
+                .filter(|s| !s.is_empty())
+        })?;
+    let name = user
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let image_url = best_avatar_url(user.pointer("/avatarImage/sources"));
+    let mut map = Map::new();
+    map.insert("username".into(), json!(username));
+    if let Some(name) = name {
+        map.insert("name".into(), json!(name));
+    }
+    if let Some(url) = image_url {
+        map.insert("imageUrl".into(), json!(url));
+    }
+    map.insert("isOwner".into(), json!(is_owner));
+    Some(Value::Object(map))
+}
+
+fn parse_playlist_members(playlist_v2: &Value) -> Vec<Value> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    if let Some(owner_data) = playlist_v2.pointer("/ownerV2/data") {
+        if let Some(entry) = member_entry(owner_data, true) {
+            if let Some(username) = entry.get("username").and_then(Value::as_str) {
+                seen.insert(username.to_owned());
+                out.push(entry);
+            }
+        }
+    }
+
+    if let Some(items) = playlist_v2.pointer("/members/items").and_then(Value::as_array) {
+        for item in items {
+            let level = item
+                .get("permissionLevel")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if matches!(level, "VIEWER" | "BLOCKED") {
+                continue;
+            }
+            let is_owner = item.get("isOwner").and_then(Value::as_bool) == Some(true)
+                || level == "OWNER";
+            let Some(user_data) = item.pointer("/user/data") else { continue };
+            let Some(entry) = member_entry(user_data, is_owner) else { continue };
+            let Some(username) = entry.get("username").and_then(Value::as_str) else { continue };
+            if seen.insert(username.to_owned()) {
+                out.push(entry);
+            }
+        }
+    }
+
+    out
+}
+
+/// JSON array of `{ username, name?, imageUrl?, isOwner }` from Pathfinder `fetchPlaylist`.
+pub async fn playlist_members(session: &Session, id: &str) -> Result<String, Error> {
+    let id = crate::playlist_api::playlist_id(id)?;
+    let expected = identity(session)?;
+    let uri = format!("spotify:playlist:{id}");
+    let data = crate::pathfinder::query(
+        session,
+        &expected,
+        "fetchPlaylist",
+        json!({
+            "uri": uri,
+            "offset": 0,
+            "limit": 1,
+            "enableWatchFeedEntrypoint": false,
+        }),
+    )
+    .await?;
+    let playlist = data
+        .pointer("/data/playlistV2")
+        .or_else(|| data.pointer("/playlistV2"))
+        .ok_or_else(|| Error::not_found("playlist not in fetchPlaylist"))?;
+    Ok(Value::Array(parse_playlist_members(playlist)).to_string())
+}
+
+// ---------------------------------------------------------------------------------------------
 // Profiles
 
 /// Raw `user-profile-view` JSON; `user` empty means the signed-in account.
@@ -451,5 +567,50 @@ mod tests {
         assert_eq!(taste_match(&[kv("blend.tasteMatch", "87")]), Some(87));
         assert_eq!(taste_match(&[kv("blend.tasteMatch", "0.42")]), Some(42));
         assert_eq!(taste_match(&[kv("other", "87")]), None);
+    }
+
+    #[test]
+    fn parses_playlist_owner_and_collaborators_from_fetch_playlist() {
+        let playlist_v2 = json!({
+            "ownerV2": {
+                "data": {
+                    "username": "alice",
+                    "name": "Alice",
+                    "avatarImage": {
+                        "sources": [
+                            { "url": "https://i.scdn.co/image/small", "width": 64 },
+                            { "url": "https://i.scdn.co/image/med", "width": 300 }
+                        ]
+                    }
+                }
+            },
+            "members": {
+                "items": [
+                    {
+                        "isOwner": true,
+                        "permissionLevel": "OWNER",
+                        "user": { "data": { "username": "alice", "name": "Alice" } }
+                    },
+                    {
+                        "isOwner": false,
+                        "permissionLevel": "CONTRIBUTOR",
+                        "user": { "data": { "username": "bob", "name": "Bob" } }
+                    },
+                    {
+                        "isOwner": false,
+                        "permissionLevel": "VIEWER",
+                        "user": { "data": { "username": "viewer", "name": "Viewer" } }
+                    }
+                ]
+            }
+        });
+        let members = parse_playlist_members(&playlist_v2);
+        assert_eq!(members.len(), 2);
+        assert_eq!(members[0]["username"], "alice");
+        assert_eq!(members[0]["isOwner"], true);
+        assert_eq!(members[0]["imageUrl"], "https://i.scdn.co/image/med");
+        assert_eq!(members[1]["username"], "bob");
+        assert_eq!(members[1]["isOwner"], false);
+        assert!(members[1].get("imageUrl").is_none());
     }
 }

@@ -56,6 +56,16 @@ pub extern "system" fn playlist_format(mut env: JNIEnv, _class: JClass, id: JStr
     to_jstring(&mut env, result)
 }
 
+#[unsafe(export_name = "Java_app_musique_core_SocialApi_playlistMembers")]
+pub extern "system" fn playlist_members(mut env: JNIEnv, _class: JClass, id: JString) -> jstring {
+    let result = (|| {
+        let id = string(&mut env, &id)?;
+        let session = session()?;
+        block(social_api::playlist_members(&session, &id))
+    })();
+    to_jstring(&mut env, result)
+}
+
 #[unsafe(export_name = "Java_app_musique_core_SocialApi_blendInvite")]
 pub extern "system" fn blend_invite(mut env: JNIEnv, _class: JClass) -> jstring {
     let result = session().and_then(|session| block(social_api::blend_invite(&session)));

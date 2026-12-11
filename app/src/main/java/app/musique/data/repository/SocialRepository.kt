@@ -3,6 +3,7 @@ package app.musique.data.repository
 import app.musique.core.BlendInvitation
 import app.musique.core.FollowList
 import app.musique.core.PlaylistFormatInfo
+import app.musique.core.PlaylistMemberInfo
 import app.musique.core.ProfileCard
 import app.musique.core.ProfileView
 import app.musique.core.SocialApi
@@ -48,6 +49,11 @@ class SocialRepository @Inject constructor(
     }
 
     fun cachedFormat(playlistId: String): PlaylistFormatInfo? = formats[playlistId.substringAfterLast(':')]?.value
+
+    suspend fun playlistMembers(playlistId: String): List<PlaylistMemberInfo> {
+        val id = playlistId.substringAfterLast(':')
+        return json.decodeFromString(io { SocialApi.playlistMembers(id) })
+    }
 
     /** [user] blank = the signed-in account. */
     suspend fun profile(user: String, force: Boolean = false): ProfileView {

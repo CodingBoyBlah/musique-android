@@ -103,6 +103,12 @@ sealed class PopupSpec(
         override val id: String = UUID.randomUUID().toString(),
     ) : PopupSpec(id)
 
+    data class PlaylistInvite(
+        val playlistId: String,
+        val playlistName: String,
+        override val id: String = UUID.randomUUID().toString(),
+    ) : PopupSpec(id)
+
     data class ModifyPlaylist(
         override val id: String = UUID.randomUUID().toString(),
         val playlistId: String? = null,

@@ -2,6 +2,7 @@ package app.musique.ui.components.musique
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -101,6 +102,11 @@ fun DetailPaletteGradientBackdrop(
     }
 }
 
+data class CreatorAvatar(
+    val imageUrl: String? = null,
+    val label: String = "",
+)
+
 /**
  * Centered hero block for Album / Playlist / Show detail screens:
  * ~284dp artwork with elevation shadow, title, creator pill with avatar(s), and metadata line.
@@ -113,6 +119,7 @@ fun DetailHeroHeader(
     metadataLine: String,
     modifier: Modifier = Modifier,
     creatorAvatarUrls: List<String?> = emptyList(),
+    creatorAvatars: List<CreatorAvatar> = emptyList(),
     onCreatorClick: (() -> Unit)? = null,
     description: String? = null,
     monochrome: Boolean? = null,
@@ -168,9 +175,12 @@ fun DetailHeroHeader(
 
         if (creatorName.isNotBlank()) {
             Spacer(modifier = Modifier.height(4.dp))
+            val avatars = creatorAvatars.ifEmpty {
+                creatorAvatarUrls.filterNotNull().filter { it.isNotBlank() }.map { CreatorAvatar(imageUrl = it) }
+            }
             CreatorPill(
                 name = creatorName,
-                avatarUrls = creatorAvatarUrls,
+                avatars = avatars,
                 onClick = onCreatorClick,
             )
         }
@@ -204,7 +214,7 @@ fun DetailHeroHeader(
 @Composable
 private fun CreatorPill(
     name: String,
-    avatarUrls: List<String?>,
+    avatars: List<CreatorAvatar>,
     onClick: (() -> Unit)?,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -228,19 +238,55 @@ private fun CreatorPill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
-        val visibleAvatars = avatarUrls.filterNotNull().filter { it.isNotBlank() }.take(3)
+        val visibleAvatars = avatars.take(4)
         if (visibleAvatars.isNotEmpty()) {
-            val stackWidth = 22.dp + (12.dp * (visibleAvatars.size - 1))
-            Box(modifier = Modifier.width(stackWidth).height(22.dp)) {
-                visibleAvatars.forEachIndexed { index, url ->
-                    SmartImage(
-                        url = url,
-                        imageSize = 22.dp,
-                        shape = CircleShape,
+            val avatarSize = 24.dp
+            val step = 14.dp
+            val stackWidth = avatarSize + (step * (visibleAvatars.size - 1))
+            Box(modifier = Modifier.width(stackWidth).height(avatarSize)) {
+                visibleAvatars.forEachIndexed { index, avatar ->
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .offset(x = (index * 12).dp)
-                            .zIndex((visibleAvatars.size - index).toFloat()),
-                    )
+                            .offset(x = step * index)
+                            .zIndex((visibleAvatars.size - index).toFloat())
+                            .size(avatarSize)
+                            .clip(CircleShape)
+                            .background(MusiqueColors.avatarPlaceholder)
+                            .then(
+                                if (visibleAvatars.size > 1) {
+                                    Modifier.border(1.5.dp, Color.Black.copy(alpha = 0.65f), CircleShape)
+                                } else {
+                                    Modifier
+                                }
+                            ),
+                    ) {
+                        val url = avatar.imageUrl
+                        if (!url.isNullOrBlank()) {
+                            SmartImage(
+                                url = url,
+                                imageSize = avatarSize,
+                                shape = CircleShape,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            val initial = avatar.label.trim().firstOrNull()?.uppercaseChar()
+                            if (initial != null) {
+                                Text(
+                                    text = initial.toString(),
+                                    style = MusiqueType.caption.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+                                    color = MusiqueColors.textPrimary,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Person,
+                                    contentDescription = null,
+                                    tint = MusiqueColors.textSecondary,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
+                    }
                 }
             }
         } else {
