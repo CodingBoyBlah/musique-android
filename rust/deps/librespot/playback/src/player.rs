@@ -1304,10 +1304,15 @@ impl PlayerTrackLoader {
         // playback needed the network.
         let downloaded = self.session.cache().and_then(|cache| {
             formats.iter().find_map(|format| match audio_item.files.get(format) {
-                Some(&file_id) if cache.is_downloaded(file_id) => Some((*format, file_id)),
+                Some(&file_id) if cache.is_downloaded(file_id)
+                    || (cache.offline_playback() && cache.is_fully_cached(file_id)) => Some((*format, file_id)),
                 _ => None,
             })
         });
+
+        if downloaded.is_none() && self.session.cache().is_some_and(|cache| cache.offline_playback()) {
+            return None;
+        }
 
         let (format, file_id) =
             match downloaded.or_else(|| formats

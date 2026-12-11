@@ -2,6 +2,7 @@ package app.musique.core.downloads
 
 import android.content.Context
 import android.os.Looper
+import android.util.Log
 import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
@@ -20,10 +21,16 @@ import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -46,6 +53,14 @@ class OfflinePlayback @Inject constructor(
     private var lastLocalContext: String? = null
     private var lastLocalPosition = 0L
     private var lastIntent = -1L
+    private var contextUri: String? = null
+    private var streamQueue: StreamQueue? = null
+    private var waitingForIndex: Int? = null
+    private var handoff: Job? = null
+    private val failed = mutableSetOf<String>()
+
+    @Serializable
+    private data class StreamQueue(val context: String, val current: String?, val next: List<String>)
 
     @Volatile
     var isActive = false
@@ -64,8 +79,8 @@ class OfflinePlayback @Inject constructor(
         if (!requested) return null
         val contextUri = (context ?: OutifyUri.Liked).toUriString()
         val selectedUri = startUri ?: contextUri.takeIf { DownloadManager.isDownloadable(it) }
-        val items = orderedUris.ifEmpty { downloads.downloadedItemsOf(contextUri) }
-        return play(items.ifEmpty { listOfNotNull(selectedUri) }, selectedUri, shuffle)
+        val items = orderedUris.ifEmpty { downloads.itemsOf(contextUri) }
+        return play(items.ifEmpty { listOfNotNull(selectedUri) }, selectedUri, shuffle, contextUri = contextUri)
     }
 
     fun play(
@@ -73,29 +88,42 @@ class OfflinePlayback @Inject constructor(
         startUri: String? = null,
         shuffle: Boolean = false,
         positionMs: Long = 0L,
+        contextUri: String? = null,
     ): Boolean {
-        val downloaded = downloads.downloaded.value
-        if (startUri != null && startUri !in downloaded) return unavailable()
-        val playable = uris.filter { it in downloaded }.ifEmpty { listOfNotNull(startUri) }
-        if (playable.isEmpty()) return unavailable()
+        if (startUri != null && !canPlayOffline(startUri)) return unavailable()
+        val selected = startUri ?: uris.firstOrNull(::canPlayOffline) ?: return unavailable()
         fun open(): Boolean {
             start()
-            // Media notification startup is asynchronous on a cold launch. Register audio first.
-            player.get()
-            spirc.setOfflineTransportActive(true)
-            isActive = true
-            queue = if (shuffle) playable.shuffled() else playable
-            index = queue.indexOf(startUri).coerceAtLeast(0)
+            queue = if (shuffle) uris.shuffled() else uris
+            if (selected !in queue) queue = listOf(selected) + queue
+            index = queue.indexOf(selected)
+            this.contextUri = contextUri
             holder.playbackIntent.playByUser()
             holder.restorePlayer()
-            claimLocal(queue[index])
-            if (load(true, positionMs)) return true
+            begin(selected)
+            if (load(true, positionMs)) {
+                recoverToConnect()
+                return true
+            }
             stop()
             return unavailable()
         }
         if (Looper.myLooper() == Looper.getMainLooper()) return open()
         scope.launch { open() }
         return true
+    }
+
+    private fun canPlayOffline(uri: String): Boolean =
+        uri in downloads.downloaded.value || DownloadsNative.canPlayOffline(uri)
+
+    private fun begin(uri: String) {
+        player.get()
+        DownloadsNative.offlineBegin()
+        spirc.setOfflineTransportActive(true)
+        isActive = true
+        waitingForIndex = null
+        failed.clear()
+        claimLocal(uri)
     }
 
     private fun unavailable(): Boolean {
@@ -108,9 +136,9 @@ class OfflinePlayback @Inject constructor(
         else scope.launch { action() }
     }
 
-    private fun load(startPlaying: Boolean, positionMs: Long): Boolean {
+    private fun load(startPlaying: Boolean, positionMs: Long, keepOutput: Boolean = false): Boolean {
         val uri = queue.getOrNull(index) ?: return false
-        holder.discardPendingOutput()
+        if (!keepOutput) holder.discardPendingOutput()
         holder.setBuffering(true)
         val accepted = DownloadsNative.offlineLoad(uri, startPlaying, positionMs)
         playing = accepted && startPlaying
@@ -130,9 +158,10 @@ class OfflinePlayback @Inject constructor(
             }
             "skip_next" -> advance()
             "skip_prev" -> {
-                if (holder.estimatePosition().inWholeMilliseconds > 3_000 || index == 0) seek(0)
+                val previous = (0 until index).lastOrNull { queue[it] !in failed && canPlayOffline(queue[it]) }
+                if (holder.estimatePosition().inWholeMilliseconds > 3_000 || previous == null) seek(0)
                 else {
-                    index--
+                    index = previous
                     load(playing, 0)
                 }
             }
@@ -142,6 +171,10 @@ class OfflinePlayback @Inject constructor(
     }
 
     fun resumeDecoder(): Boolean {
+        if (waitingForIndex != null) {
+            recoverToConnect()
+            return false
+        }
         val uri = queue.getOrNull(index) ?: return false
         claimLocal(uri)
         playing = DownloadsNative.offlinePlay()
@@ -153,15 +186,25 @@ class OfflinePlayback @Inject constructor(
         return DownloadsNative.offlinePause()
     }
 
-    private fun advance(): Boolean {
-        val next = (index + 1 until queue.size).firstOrNull { queue[it] in downloads.downloaded.value }
-        if (next == null) {
-            pauseDecoder()
-            scope.launch { holder.setPlaying(false) }
-            return false
+    private fun advance(keepOutput: Boolean = false): Boolean =
+        loadAvailable(index + 1, 0, playing && holder.playbackIntent.canPlay, keepOutput)
+
+    private fun loadAvailable(from: Int, position: Long, resume: Boolean, keepOutput: Boolean): Boolean {
+        for (candidate in from until queue.size) {
+            if (queue[candidate] in failed || !canPlayOffline(queue[candidate])) continue
+            index = candidate
+            if (load(resume, if (candidate == from) position else 0, keepOutput)) {
+                waitingForIndex = null
+                recoverToConnect()
+                return true
+            }
         }
-        index = next
-        return load(playing, 0)
+        waitingForIndex = from
+        playing = false
+        holder.setBuffering(false)
+        scope.launch { holder.setPlaying(false) }
+        recoverToConnect()
+        return false
     }
 
     private fun seek(positionMs: Long): Boolean {
@@ -173,9 +216,82 @@ class OfflinePlayback @Inject constructor(
         if (!isActive) return
         isActive = false
         playing = false
+        waitingForIndex = null
         DownloadsNative.offlineStop()
         spirc.setOfflineTransportActive(false)
         holder.connectUnavailable()
+    }
+
+    internal fun retainLocalPlayback(): Boolean =
+        !downloads.hasConnection && holder.localPlaybackAllowed &&
+            (holder.state.value.isPlaying || lastLocalUri != null || isActive)
+
+    /** A streaming decoder may keep going on buffered data after the Dealer drops. */
+    private fun fallback(eventUri: String, ended: Boolean) {
+        val intent = holder.playbackIntent.state.value
+        val uri = lastLocalUri ?: return
+        if (isActive || !requested || !holder.localPlaybackAllowed || !intent.canPlay || intent.generation != lastIntent) return
+        if (eventUri != uri && eventUri != holder.state.value.currentAudio?.uri) return
+
+        val position = if (holder.state.value.isPlaying) outputPosition() else lastLocalPosition
+        val snapshot = streamQueue?.takeIf { it.current == uri }
+        contextUri = snapshot?.context?.takeIf { it.isNotBlank() } ?: lastLocalContext
+        val upcoming = upcoming(uri, snapshot)
+        queue = listOf(uri) + upcoming
+        index = 0
+        begin(uri)
+        val from = if (ended) 1 else 0
+        Log.i("PlaybackTrace", "offline_handoff ended=$ended upcoming=${upcoming.size}")
+        loadAvailable(from, if (ended) 0 else position, resume = true, keepOutput = true)
+    }
+
+    private fun upcoming(uri: String, snapshot: StreamQueue?): List<String> {
+        val ordered = snapshot?.next.orEmpty().filter { DownloadManager.isDownloadable(it) }
+        val contextUri = snapshot?.context?.takeIf { it.isNotBlank() } ?: lastLocalContext
+        val collection = contextUri?.let(downloads::itemsOf).orEmpty()
+        return ordered.ifEmpty { collection.indexOf(uri).takeIf { it >= 0 }?.let { collection.drop(it + 1) }.orEmpty() }
+    }
+
+    private fun recoverToConnect() {
+        if (!isActive || requested || handoff?.isActive == true) return
+        handoff = scope.launch {
+            repeat(3) {
+                if (!isActive || requested) return@launch
+                val activeQueue = queue
+                val next = waitingForIndex
+                val candidate = next ?: index
+                val finished = candidate >= activeQueue.size
+                val uri = activeQueue.getOrNull(if (finished) index else candidate) ?: return@launch
+                val context = contextUri?.takeIf { it.isNotBlank() && it != "spotify:web-api" } ?: uri
+                val position = when {
+                    finished -> holder.state.value.currentAudio?.duration ?: outputPosition()
+                    next == null -> outputPosition()
+                    next == 0 -> lastLocalPosition
+                    else -> 0
+                }
+                val prepared = withContext(Dispatchers.IO) { DownloadsNative.prepareConnect(context, uri, position) }
+                if (!isActive || requested) return@launch
+                if (prepared && queue === activeQueue && candidate == (waitingForIndex ?: index) && next == waitingForIndex) {
+                    val currentPosition = if (next == null) outputPosition() else null
+                    val resume = !finished && holder.playbackIntent.canPlay && (playing || next != null)
+                    if (spirc.finishOfflinePlayback(currentPosition, resume)) {
+                        isActive = false
+                        playing = false
+                        waitingForIndex = null
+                        Log.i("PlaybackTrace", "connect_handoff position_ms=${currentPosition ?: position}")
+                        return@launch
+                    }
+                }
+                delay(1_500)
+            }
+        }
+    }
+
+    private fun outputPosition(): Long {
+        val position = holder.estimatePosition().inWholeMilliseconds
+        val duration = holder.state.value.currentAudio?.duration ?: 0
+        val tail = if (playing) player.get().engine.pendingOutputMs() else 0
+        return (position + tail).coerceIn(0, if (duration > 0) duration else Long.MAX_VALUE)
     }
 
     private fun claimLocal(uri: String) {
@@ -195,10 +311,33 @@ class OfflinePlayback @Inject constructor(
         started = true
         scope.launch {
             OfflineEvents.events.collect { event ->
+                when (event.type) {
+                    "stream_queue" -> {
+                        if (!isActive) streamQueue = runCatching { Json.decodeFromString<StreamQueue>(event.uri) }.getOrNull()
+                        return@collect
+                    }
+                    "stream_end", "stream_stopped", "stream_unavailable" -> {
+                        fallback(event.uri, ended = event.type == "stream_end")
+                        return@collect
+                    }
+                    "stream_preload" -> {
+                        if (!downloads.hasConnection && !isActive) {
+                            val next = upcoming(event.uri, streamQueue?.takeIf { it.current == event.uri })
+                            withContext(Dispatchers.IO) { next.firstOrNull(::canPlayOffline)?.let(DownloadsNative::offlinePreload) }
+                        }
+                        return@collect
+                    }
+                }
                 if (!isActive || event.uri != queue.getOrNull(index)) return@collect
                 when (event.type) {
-                    "end", "unavailable" -> advance()
-                    "preload" -> queue.getOrNull(index + 1)?.let(DownloadsNative::offlinePreload)
+                    "end" -> advance(keepOutput = true)
+                    "unavailable" -> {
+                        failed.add(event.uri)
+                        advance(keepOutput = true)
+                    }
+                    "preload" -> queue.asSequence().drop(index + 1)
+                        .firstOrNull { it !in failed && canPlayOffline(it) }
+                        ?.let(DownloadsNative::offlinePreload)
                     "track" -> holder.setBuffering(false)
                 }
             }
@@ -214,22 +353,21 @@ class OfflinePlayback @Inject constructor(
                     queue.getOrNull(index)?.let(::claimLocal)
                 } else if (!isActive && state.owner == PlaybackOwner.LOCAL && state.isPlaying) {
                     lastLocalUri = state.currentAudio?.uri
-                    lastLocalContext = spirc.connectPlayback.snapshot.value?.contextUri
+                    spirc.connectPlayback.snapshot.value?.contextUri?.takeIf { it.isNotBlank() }?.let { lastLocalContext = it }
                     lastLocalPosition = holder.estimatePosition().inWholeMilliseconds
                     lastIntent = holder.playbackIntent.state.value.generation
+                } else if (!isActive && !state.isPlaying && !downloads.hasConnection) {
+                    lastLocalUri?.let { fallback(it, ended = false) }
                 }
             }
         }
         scope.launch {
-            // Continue the current local song from disk after a connection loss.
-            downloads.isOnline.collect { online ->
-                val intent = holder.playbackIntent.state.value
-                val uri = lastLocalUri
-                if (!online && !isActive && intent.canPlay && intent.generation == lastIntent &&
-                    uri != null && uri in downloads.downloaded.value
+            combine(downloads.isOnline, spirc.isUsableFlow) { online, ready -> online && ready }.collect { ready ->
+                if (ready) recoverToConnect()
+                else if (downloads.offlineMode.value || !holder.state.value.isPlaying ||
+                    (!downloads.hasConnection && !spirc.isUsable)
                 ) {
-                    val items = lastLocalContext?.let(downloads::downloadedItemsOf).orEmpty()
-                    play(items.ifEmpty { listOf(uri) }, uri, positionMs = lastLocalPosition)
+                    lastLocalUri?.let { fallback(it, ended = false) }
                 }
             }
         }
@@ -238,6 +376,8 @@ class OfflinePlayback @Inject constructor(
                 if (event == AuthStateEvent.PlaybackLoggedOut) {
                     stop()
                     lastLocalUri = null
+                    lastLocalContext = null
+                    streamQueue = null
                 }
             }
         }

@@ -127,8 +127,8 @@ internal fun DownloadedLibrary(
             } else {
                 item(key = "actions") {
                     PlayShuffleRow(
-                        onPlayClick = { offlinePlayback.play(selectedItems) },
-                        onShuffleClick = { offlinePlayback.play(selectedItems, shuffle = true) },
+                        onPlayClick = { offlinePlayback.play(selectedItems, contextUri = selected.uri) },
+                        onShuffleClick = { offlinePlayback.play(selectedItems, shuffle = true, contextUri = selected.uri) },
                         download = { DownloadButton(selected) },
                         modifier = Modifier.padding(horizontal = MusiqueDimens.screenPadding, vertical = 12.dp),
                     )
@@ -143,7 +143,7 @@ internal fun DownloadedLibrary(
                             DownloadArtwork(cover?.uri?.let { ALBUM_COVER_URL + it })
                         },
                         trailing = { DownloadedIndicator(uri) },
-                        onClick = { offlinePlayback.play(selectedItems, uri) },
+                        onClick = { offlinePlayback.play(selectedItems, uri, contextUri = selected.uri) },
                     )
                 }
             }

@@ -131,7 +131,7 @@ pub fn set_account(username: Option<&str>) -> Result<(), Error> {
     let mut guard = CACHE.lock().unwrap();
     if guard.is_none() {
         let files_dir = crate::FILES_DIR.get().ok_or_else(|| Error::failed_precondition("files directory unavailable"))?;
-        let cache = Cache::new::<&Path>(None, None, None, None)?;
+        let cache = Cache::new(None, None, crate::CACHE_DIR.get().map(PathBuf::as_path), None)?;
         *guard = Some((cache, files_dir.clone()));
     }
     let (cache, files_dir) = guard.as_ref().expect("cache initialized above");
@@ -219,6 +219,26 @@ pub fn is_downloaded(uri: &str) -> bool {
         .get(uri)
         .and_then(|entry| file_id_from_hex(&entry.file_id).ok())
         .is_some_and(|id| cache.is_downloaded(id))
+}
+
+pub fn is_offline_playable(uri: &str) -> bool {
+    use protobuf::Message;
+    if is_downloaded(uri) {
+        return true;
+    }
+    let Some(cache) = location().map(Cache::for_offline_playback) else { return false };
+    let Ok(id) = SpotifyUri::from_uri(uri) else { return false };
+    let Some(bytes) = cache.metadata(uri) else { return false };
+    let files = match id {
+        SpotifyUri::Track { .. } => <Track as Metadata>::Message::parse_from_bytes(&bytes).ok()
+            .and_then(|message| <Track as Metadata>::parse(&message, &id).ok())
+            .map(|track| track.files),
+        SpotifyUri::Episode { .. } => <Episode as Metadata>::Message::parse_from_bytes(&bytes).ok()
+            .and_then(|message| <Episode as Metadata>::parse(&message, &id).ok())
+            .map(|episode| episode.audio),
+        _ => None,
+    };
+    files.is_some_and(|files| files.0.values().any(|&file| cache.is_fully_cached(file)))
 }
 
 fn file_id_from_hex(hex: &str) -> Result<FileId, ()> {
@@ -420,7 +440,7 @@ pub fn remove_all() -> Result<(), Error> {
 /// sends (TrackJson / EpisodeJson). Reads only the disk, so it works offline.
 pub fn saved_json(uri: &str) -> Option<String> {
     use protobuf::Message;
-    let cache = location()?;
+    let cache = location()?.for_offline_playback();
     let spotify_uri = SpotifyUri::from_uri(uri).ok()?;
     let bytes = cache.metadata(uri)?;
     match spotify_uri {

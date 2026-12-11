@@ -379,6 +379,7 @@ struct SpircTask {
     mixer: Arc<dyn Mixer>,
 
     pub runtime_event_tx: Option<mpsc::Sender<PlayerEvent>>, // Added for Outify
+    events: broadcast::Sender<PlayerEvent>,
 
     /// the state management object
     connect_state: ConnectState,
@@ -447,6 +448,7 @@ enum SpircCommand {
     TransferIf {
         guard: TransferGuard,
         resume: Option<LoadRequest>,
+        replace_playing: bool,
         reply: oneshot::Sender<Result<bool, Error>>,
     },
     TransferTo {
@@ -579,6 +581,7 @@ impl Spirc {
             mixer,
 
             runtime_event_tx: runtime_event_tx.clone(),
+            events: events_tx.clone(),
 
             connect_state,
             connect_established: false,
@@ -903,12 +906,14 @@ impl Spirc {
     pub async fn transfer_if(
         &self,
         resume: Option<LoadRequest>,
+        replace_playing: bool,
         guard: impl FnOnce(RemotePlaybackState) -> bool + Send + 'static,
     ) -> Result<bool, Error> {
         let (reply, result) = oneshot::channel();
         self.commands.send(SpircCommand::TransferIf {
             guard: TransferGuard(Box::new(guard)),
             resume,
+            replace_playing,
             reply,
         })?;
         result
@@ -1335,6 +1340,7 @@ impl SpircTask {
             SpircCommand::TransferIf {
                 guard,
                 resume,
+                replace_playing,
                 reply,
             } => {
                 // Prefer already-received cluster updates over an older snapshot,
@@ -1363,7 +1369,7 @@ impl SpircTask {
                 }
                 finish_guarded_transfer(remote, guard, reply, async {
                     if let Some(request) = resume {
-                        if self.connect_state.is_active()
+                        if !replace_playing && self.connect_state.is_active()
                             && matches!(self.play_status, SpircPlayStatus::Playing { .. } | SpircPlayStatus::LoadingPlay { .. })
                         {
                             // The current decoder already owns the restore point.
@@ -1552,6 +1558,9 @@ impl SpircTask {
     // Added for Outify
     // Sends the received player event using mpsc to the FFI
     fn forward_event(&mut self, event: &PlayerEvent) {
+        if self.events.receiver_count() != 0 {
+            let _ = self.events.send(event.clone());
+        }
         if let Some(tx) = &self.runtime_event_tx {
             if let Err(e) = tx.try_send(event.clone()) {
                 match e {
@@ -1571,6 +1580,7 @@ impl SpircTask {
         self.forward_event(&event);
         if let PlayerEvent::TrackChanged { audio_item } = event {
             self.connect_state.update_duration(audio_item.duration_ms);
+            self.emit_set_queue_event();
             self.update_state = true;
             return Ok(());
         }

@@ -46,12 +46,14 @@ class ConnectPlaybackMonitor @Inject constructor(
     val error: StateFlow<String?> = _error.asStateFlow()
     private var started = false
     private var localOwnershipExpiry: Job? = null
+    private var retainLocalPlayback: () -> Boolean = { false }
     private val epoch = java.util.concurrent.atomic.AtomicLong()
     private val commandMutex = Mutex()
 
-    fun start(ready: StateFlow<Boolean>) {
+    fun start(ready: StateFlow<Boolean>, retainLocalPlayback: () -> Boolean = { false }) {
         if (started) return
         started = true
+        this.retainLocalPlayback = retainLocalPlayback
         scope.launch {
             var lastAccount: String? = null
             combine(ready, sessions.current) { usable, lease -> usable to lease }
@@ -154,7 +156,9 @@ class ConnectPlaybackMonitor @Inject constructor(
             holder.connectUnavailable()
         } else if (localOwnershipExpiry == null) {
             localOwnershipExpiry = scope.launch {
-                delay(LOCAL_OWNERSHIP_GRACE_MS)
+                do {
+                    delay(LOCAL_OWNERSHIP_GRACE_MS)
+                } while (holder.acceptsLocalEvent(localGeneration) && retainLocalPlayback())
                 val expiry = currentCoroutineContext()[Job]
                 synchronized(this@ConnectPlaybackMonitor) {
                     if (localOwnershipExpiry != expiry) return@synchronized

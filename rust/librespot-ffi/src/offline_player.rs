@@ -11,12 +11,13 @@
 //! Only one of the two may produce audio: Kotlin stops this player before Connect plays again.
 
 use std::{
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}},
     time::Duration,
 };
 
 use librespot_core::{Session, SessionConfig, SpotifyUri};
 use librespot_playback::{
+    audio_backend::android::AndroidSink,
     config::{AudioFormat, PlayerConfig},
     mixer::{self, Mixer, MixerConfig},
     player::{Player, PlayerEvent},
@@ -33,6 +34,7 @@ struct OfflinePlayer {
 }
 
 static PLAYER: Lazy<Mutex<Option<OfflinePlayer>>> = Lazy::new(|| Mutex::new(None));
+static PLAYER_GENERATION: AtomicU64 = AtomicU64::new(0);
 /// Metadata JSON of the item playing, for position updates.
 static CURRENT: Lazy<Mutex<Option<(String, String)>>> = Lazy::new(|| Mutex::new(None));
 
@@ -43,15 +45,13 @@ fn build() -> Result<OfflinePlayer, librespot_core::Error> {
         .get()
         .ok_or_else(|| librespot_core::Error::internal("tokio runtime not available"))?;
     // Never connected: the player only reads the download location through this cache.
-    let session = Session::with_handle(SessionConfig::default(), Some(cache), rt.handle().clone());
+    let session = Session::with_handle(SessionConfig::default(), Some(cache.for_offline_playback()), rt.handle().clone());
 
     let player_config = PlayerConfig {
         position_update_interval: Some(Duration::from_millis(5_000)),
         gapless: true,
         ..Default::default()
     };
-    let sink_builder = librespot_playback::audio_backend::find(None)
-        .ok_or_else(|| librespot_core::Error::internal("no audio backend available"))?;
     let mixer_builder =
         mixer::find(None).ok_or_else(|| librespot_core::Error::internal("no mixer available"))?;
     let mixer = mixer_builder(MixerConfig {
@@ -64,18 +64,29 @@ fn build() -> Result<OfflinePlayer, librespot_core::Error> {
     let player = {
         let _enter = rt.enter();
         Player::new(player_config, session.clone(), mixer.get_soft_volume(), move || {
-            sink_builder(None, AudioFormat::S16)
+            Box::new(AndroidSink::offline(AudioFormat::S16))
         })
     };
 
     let mut events = player.get_player_event_channel();
+    let generation = PLAYER_GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
     rt.spawn(async move {
         while let Some(event) = events.recv().await {
-            handle_event(event).await;
+            if generation == PLAYER_GENERATION.load(Ordering::Acquire) && is_active() {
+                handle_event(event).await;
+            }
         }
     });
 
     Ok(OfflinePlayer { player, _mixer: mixer, _session: session })
+}
+
+pub fn begin() {
+    AndroidSink::set_offline_output(true);
+}
+
+pub fn is_active() -> bool {
+    AndroidSink::is_offline_output()
 }
 
 fn with_player<R>(f: impl FnOnce(&Player) -> R) -> Result<R, librespot_core::Error> {
@@ -88,8 +99,8 @@ fn with_player<R>(f: impl FnOnce(&Player) -> R) -> Result<R, librespot_core::Err
 
 /// Starts `uri` (which must be downloaded) at `position_ms`.
 pub fn load(uri: &str, start_playing: bool, position_ms: u32) -> Result<(), librespot_core::Error> {
-    if !crate::downloads::is_downloaded(uri) {
-        return Err(librespot_core::Error::unavailable("not downloaded"));
+    if !crate::downloads::is_offline_playable(uri) {
+        return Err(librespot_core::Error::unavailable("no complete offline audio"));
     }
     let uri = SpotifyUri::from_uri(uri)?;
     with_player(|player| player.load(uri, start_playing, position_ms))
@@ -97,7 +108,7 @@ pub fn load(uri: &str, start_playing: bool, position_ms: u32) -> Result<(), libr
 
 /// Gets the next item ready so it follows without a gap.
 pub fn preload(uri: &str) -> Result<(), librespot_core::Error> {
-    if !crate::downloads::is_downloaded(uri) {
+    if !crate::downloads::is_offline_playable(uri) {
         return Ok(());
     }
     let uri = SpotifyUri::from_uri(uri)?;
@@ -118,10 +129,12 @@ pub fn seek(position_ms: u32) -> Result<(), librespot_core::Error> {
 
 /// Stops and frees the player, so the Connect runtime has the output to itself.
 pub fn stop() {
+    PLAYER_GENERATION.fetch_add(1, Ordering::AcqRel);
     if let Some(offline) = PLAYER.lock().unwrap().take() {
         offline.player.stop();
     }
     *CURRENT.lock().unwrap() = None;
+    AndroidSink::set_offline_output(false);
 }
 
 async fn current_json(track_id: &SpotifyUri) -> Option<(String, String)> {

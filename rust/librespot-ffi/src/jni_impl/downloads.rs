@@ -212,6 +212,38 @@ pub extern "system" fn offline_load(
     })
 }
 
+#[unsafe(export_name = "Java_app_musique_core_downloads_DownloadsNative_offlineBegin")]
+pub extern "system" fn offline_begin(_env: JNIEnv, _this: JObject) {
+    guard("DownloadsNative.offlineBegin", (), crate::offline_player::begin)
+}
+
+#[unsafe(export_name = "Java_app_musique_core_downloads_DownloadsNative_canPlayOffline")]
+pub extern "system" fn can_play_offline(mut env: JNIEnv, _this: JObject, uri: JString) -> jboolean {
+    guard("DownloadsNative.canPlayOffline", 0, || {
+        string(&mut env, &uri).is_ok_and(|uri| crate::downloads::is_offline_playable(&uri)) as jboolean
+    })
+}
+
+#[unsafe(export_name = "Java_app_musique_core_downloads_DownloadsNative_prepareConnect")]
+pub extern "system" fn prepare_connect(
+    mut env: JNIEnv,
+    _this: JObject,
+    context: JString,
+    uri: JString,
+    position_ms: jlong,
+) -> jboolean {
+    guard("DownloadsNative.prepareConnect", 0, || {
+        let (Ok(context), Ok(uri)) = (string(&mut env, &context), string(&mut env, &uri)) else { return 0 };
+        match crate::network_rt().block_on(crate::spirc::prepare_offline_return(context, uri, position_ms.max(0) as u32)) {
+            Ok(ready) => ready as jboolean,
+            Err(error) => {
+                debug!("Connect handback is not ready: {error}");
+                0
+            }
+        }
+    })
+}
+
 #[unsafe(export_name = "Java_app_musique_core_downloads_DownloadsNative_offlinePreload")]
 pub extern "system" fn offline_preload(mut env: JNIEnv, _this: JObject, uri: JString) {
     guard("DownloadsNative.offlinePreload", (), || {

@@ -1,6 +1,7 @@
 package app.musique.core.spirc
 
 import app.musique.core.downloads.OfflinePlayback
+import app.musique.core.downloads.DownloadsNative
 import android.content.Context
 import android.content.Intent
 import android.util.Log
@@ -90,7 +91,7 @@ class SpircWrapper @Inject constructor(
     private var rebuildPresentationJob: Job? = null
 
     init {
-        connectPlayback.start(connectMonitorReady)
+        connectPlayback.start(connectMonitorReady) { offlinePlayback.get().retainLocalPlayback() }
         scope.launch {
             playbackStateHolder.state.map { it.owner to (it.currentAudio != null) }.distinctUntilChanged()
                 .collect { (_, hasAudio) ->
@@ -120,7 +121,7 @@ class SpircWrapper @Inject constructor(
     @Synchronized
     internal fun setOfflineTransportActive(active: Boolean) {
         if (offlineTransportActive == active) return
-        val wasLocal = connectPlayback.snapshot.value?.isLocal == true
+        val wasLocal = playbackStateHolder.localPlaybackAllowed
         offlineTransportActive = active
         connectMonitorReady.value = isUsable && !active
         if (active) {
@@ -128,6 +129,17 @@ class SpircWrapper @Inject constructor(
             Spirc.setPlaybackPaused(true)
             if (isUsable && wasLocal) Spirc.playerPause()
         }
+    }
+
+    @Synchronized
+    internal fun finishOfflinePlayback(positionMs: Long?, resume: Boolean): Boolean {
+        if (!isUsable || !offlineTransportActive) return false
+        if (positionMs != null && !Spirc.seekTo(positionMs)) return false
+        DownloadsNative.offlineStop()
+        setOfflineTransportActive(false)
+        Spirc.setPlaybackPaused(!resume)
+        if (resume) Spirc.playerPlay()
+        return true
     }
 
     private fun dispatchLoad(play: ConnectPlay, loadLocal: () -> Boolean): Boolean {

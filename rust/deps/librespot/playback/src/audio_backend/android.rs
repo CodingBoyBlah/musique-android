@@ -3,16 +3,18 @@ use crate::config::AudioFormat;
 use crate::convert::Converter;
 use crate::decoder::AudioPacket;
 use crate::{NUM_CHANNELS, SAMPLE_RATE};
-use std::sync::OnceLock;
+use std::sync::{OnceLock, atomic::{AtomicBool, Ordering}};
 use zerocopy::IntoBytes;
 
 pub type PcmCallback =
     extern "C" fn(data: *const u8, len: usize, sample_rate: u32, channels: u8, format: AudioFormat);
 // Global PCM callback
 static PCM_CALLBACK: OnceLock<PcmCallback> = OnceLock::new();
+static OFFLINE_OUTPUT: AtomicBool = AtomicBool::new(false);
 
 pub struct AndroidSink {
     format: AudioFormat,
+    offline: bool,
 }
 
 impl AndroidSink {
@@ -23,12 +25,24 @@ impl AndroidSink {
             log::warn!("PCM Callback is already set!");
         }
     }
+
+    pub fn offline(format: AudioFormat) -> Self {
+        Self { format, offline: true }
+    }
+
+    pub fn set_offline_output(offline: bool) {
+        OFFLINE_OUTPUT.store(offline, Ordering::Release);
+    }
+
+    pub fn is_offline_output() -> bool {
+        OFFLINE_OUTPUT.load(Ordering::Acquire)
+    }
 }
 
 impl Open for AndroidSink {
     fn open(_: Option<String>, format: AudioFormat) -> Self {
         info!("Using AndroidSink with format: {format:?}");
-        Self { format }
+        Self { format, offline: false }
     }
 }
 
@@ -42,6 +56,9 @@ impl Sink for AndroidSink {
     }
 
     fn write(&mut self, packet: AudioPacket, converter: &mut Converter) -> SinkResult<()> {
+        if self.offline != Self::is_offline_output() {
+            return Ok(());
+        }
         let bytes: Vec<u8> = match packet {
             AudioPacket::Samples(samples) => match self.format {
                 AudioFormat::S16 => converter.f64_to_s16(&samples).as_bytes().to_vec(),
@@ -71,6 +88,9 @@ impl Sink for AndroidSink {
 
 impl SinkAsBytes for AndroidSink {
     fn write_bytes(&mut self, data: &[u8]) -> SinkResult<()> {
+        if self.offline != Self::is_offline_output() {
+            return Ok(());
+        }
         if let Some(cb) = PCM_CALLBACK.get() {
             cb(
                 data.as_ptr(),

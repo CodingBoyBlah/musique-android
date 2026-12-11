@@ -60,10 +60,19 @@ pub trait Metadata: Send + Sized + 'static {
                 return Ok(parsed);
             }
         }
+        if session.cache().is_some_and(|cache| cache.offline_playback()) {
+            return Err(Error::unavailable("offline metadata is unavailable"));
+        }
         let response = Self::request(session, id).await?;
         let msg = Self::Message::parse_from_bytes(&response)?;
         trace!("Received metadata: {msg:#?}");
-        Self::parse(&msg, id)
+        let item = Self::parse(&msg, id)?;
+        if matches!(id, SpotifyUri::Track { .. } | SpotifyUri::Episode { .. })
+            && let Some(cache) = session.cache()
+        {
+            cache.cache_stream_metadata(&id.to_uri(), &response);
+        }
+        Ok(item)
     }
 
     fn parse(msg: &Self::Message, _: &SpotifyUri) -> Result<Self, Error>;

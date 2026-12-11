@@ -8,7 +8,7 @@ use std::{
 
 use librespot_connect::{
     ConnectConfig, LoadContextOptions, LoadRequest, LoadRequestOptions, Options, PlayingTrack,
-    Spirc,
+    RemotePlaybackState, Spirc,
 };
 use librespot_core::{Session, SpotifyUri, authentication::Credentials, spclient::TransferRequest};
 use librespot_playback::{
@@ -777,6 +777,12 @@ fn pending_command_expired(generation: u64) -> Option<&'static str> {
 
 // Handles each player event accordingly
 fn handle_event(event: PlayerEvent) {
+    if crate::offline_player::is_active() {
+        if matches!(event, PlayerEvent::Stopped { .. } | PlayerEvent::Paused { .. }) {
+            IS_PLAYING.store(false, Ordering::Relaxed);
+        }
+        return;
+    }
     if let Some(tracker) = crate::listening::tracker() {
         tracker.on_event(&event);
     }
@@ -857,15 +863,31 @@ fn handle_event(event: PlayerEvent) {
             IS_PLAYING.store(false, Ordering::Relaxed);
             notify_buffer_state("stopped");
             crate::jni_utils::playback::on_player_status(false);
+            if let Some(uri) = current_track() {
+                crate::jni_impl::downloads::offline_event("stream_stopped", &uri, LAST_POSITION.load(Ordering::Relaxed));
+            }
+        }
+        PlayerEvent::EndOfTrack { track_id, .. } => {
+            crate::jni_impl::downloads::offline_event("stream_end", &track_id.to_uri(), 0);
+        }
+        PlayerEvent::Unavailable { track_id, .. } => {
+            crate::jni_impl::downloads::offline_event("stream_unavailable", &track_id.to_uri(), 0);
         }
         PlayerEvent::TimeToPreloadNextTrack {
             play_request_id: _,
             track_id,
         } => {
             info!("preloading track {track_id}");
+            crate::jni_impl::downloads::offline_event("stream_preload", &track_id.to_uri(), 0);
         }
-        PlayerEvent::SetQueue { ref context_uri, .. } => {
-            remember_context_uri(context_uri);
+        PlayerEvent::SetQueue { context_uri, current_track, next_tracks, .. } => {
+            remember_context_uri(&context_uri);
+            let queue = serde_json::json!({
+                "context": context_uri,
+                "current": current_track.map(|track| track.uri),
+                "next": next_tracks.into_iter().map(|track| track.uri).collect::<Vec<_>>(),
+            });
+            crate::jni_impl::downloads::offline_event("stream_queue", &queue.to_string(), 0);
         }
         PlayerEvent::AddedToQueue { track_id } => {
             info!("track queued: {track_id}");
@@ -1221,6 +1243,9 @@ async fn automatic_transfer_allowed(
 /// Shared native path for cold startup, reconnects, and explicit smart transfer.
 /// Manual device selection continues to use the unconditional transfer command.
 pub async fn automatic_transfer(force_smart: bool, restore: Option<bool>) -> Result<bool, String> {
+    if crate::offline_player::is_active() {
+        return Ok(false);
+    }
     transfer_with_policy(force_smart, false, restore).await
 }
 
@@ -1264,7 +1289,7 @@ async fn transfer_with_policy(force_smart: bool, resuming_own: bool, restore: Op
 
         let expected = spirc.clone();
         spirc
-            .transfer_if(resume, move |state| {
+            .transfer_if(resume, false, move |state| {
                 if resuming_own {
                     info!(target: "PlaybackTrace", "reconnect transfer remote_state={state:?}");
                 }
@@ -1289,7 +1314,7 @@ async fn transfer_with_policy(force_smart: bool, resuming_own: bool, restore: Op
 pub async fn reestablish_after_restart(was_playing: bool, was_active: bool) {
     // Only take back what was ours. A rebuild while another device plays
     // must never pull playback over to the phone.
-    if !was_active {
+    if !was_active || crate::offline_player::is_active() {
         info!("not resuming after restart: this device was not the active one");
         return;
     }
@@ -1300,6 +1325,48 @@ pub async fn reestablish_after_restart(was_playing: bool, was_active: bool) {
         ),
         Err(error) => warn!("skipping automatic transfer: {error}"),
     }
+}
+
+/// Prepare a paused Connect decoder while the offline decoder still owns audio output.
+pub async fn prepare_offline_return(context: String, uri: String, position: u32) -> Result<bool, librespot_core::Error> {
+    let (spirc, generation, _) = device_runtime(None)?;
+    let mut events = spirc.events.subscribe();
+    let repeat = RepeatMode::from_u8(REPEAT_MODE.load(Ordering::Relaxed));
+    let options = LoadRequestOptions {
+        context_options: Some(LoadContextOptions::Options(Options {
+            shuffle: IS_SHUFFLING.load(Ordering::Relaxed),
+            repeat: repeat == RepeatMode::All,
+            repeat_track: repeat == RepeatMode::Track,
+        })),
+        playing_track: Some(PlayingTrack::Uri(uri.clone())),
+        start_playing: false,
+        seek_to: position,
+    };
+    let request = LoadRequest::from_context_uri(context.clone(), options);
+    let expected = spirc.clone();
+    tokio::time::timeout(Duration::from_secs(15), async {
+        if !spirc.transfer_if(Some(request), true, move |state| {
+            crate::offline_player::is_active()
+                && is_current_runtime(&expected, generation)
+                && !crate::jam_runtime::has_jam()
+                && matches!(state, RemotePlaybackState::Local | RemotePlaybackState::Inactive)
+        }).await? {
+            return Ok(false);
+        }
+        let mut decoder_loaded = false;
+        while let Ok(event) = events.recv().await {
+            match event {
+                PlayerEvent::PlayRequestIdChanged { .. } => decoder_loaded = true,
+                PlayerEvent::Paused { track_id, .. } if decoder_loaded && track_id.to_uri() == uri => {
+                    remember_context_uri(&context);
+                    return Ok(true);
+                }
+                PlayerEvent::Unavailable { track_id, .. } if track_id.to_uri() == uri => return Ok(false),
+                _ => (),
+            }
+        }
+        Ok(false)
+    }).await.map_err(|_| librespot_core::Error::deadline_exceeded("offline handoff is still buffering"))?
 }
 
 // Notifies UI of buffer state with given method

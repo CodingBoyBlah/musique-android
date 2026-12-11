@@ -132,7 +132,11 @@ class SpircController @Inject constructor(
 
     private fun recoverIfFailed(reason: String) {
         spirc.scope.launch {
-            if (_state.value == SpircState.Failed) restart(reason)
+            val connectivity = context.getSystemService(ConnectivityManager::class.java)
+            val network = connectivity?.getNetworkCapabilities(connectivity.activeNetwork)
+            if (_state.value == SpircState.Failed && network?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true) {
+                restart(reason)
+            }
         }
     }
 

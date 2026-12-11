@@ -33,6 +33,9 @@ object DownloadsNative {
     external fun storageUsed(): Long
 
     external fun offlineLoad(uri: String, startPlaying: Boolean, positionMs: Long): Boolean
+    external fun offlineBegin()
+    external fun canPlayOffline(uri: String): Boolean
+    external fun prepareConnect(context: String, uri: String, positionMs: Long): Boolean
     external fun offlinePreload(uri: String)
     external fun offlinePlay(): Boolean
     external fun offlinePause(): Boolean

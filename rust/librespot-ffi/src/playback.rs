@@ -62,12 +62,6 @@ extern "C" fn rust_pcm_trampoline(
         return;
     }
 
-    let dst = buffer_ptr as *mut u8;
-    unsafe {
-        // Copying PCM to buffer
-        std::ptr::copy_nonoverlapping(data, dst, len);
-    }
-
     let cb_mutex = match PCM_CALLBACK.get() {
         Some(c) => c,
         None => return,
@@ -82,6 +76,10 @@ extern "C" fn rust_pcm_trampoline(
         Some(r) => r,
         None => return,
     };
+
+    // The two decoders can overlap during handoff. Protect the shared buffer
+    // from the copy through the Android callback that consumes it.
+    unsafe { std::ptr::copy_nonoverlapping(data, buffer_ptr as *mut u8, len) };
 
     let method_id = match PCM_METHOD.get() {
         Some(m) => m.0,

@@ -96,8 +96,15 @@ impl AudioKeyManager {
         if let Some(key) = self.downloaded_key(file) {
             return Ok(key);
         }
+        if self.session().cache().is_some_and(|cache| cache.offline_playback()) {
+            return Err(Error::unavailable("offline audio key is unavailable"));
+        }
         let pacer = self.pacer();
-        pacer.request(|| self.request_now(track, file)).await
+        let key = pacer.request(|| self.request_now(track, file)).await?;
+        if let Some(cache) = self.session().cache() {
+            cache.cache_stream_key(file, &key.0);
+        }
+        Ok(key)
     }
 
     /// Requests the audio key of `file` once, for a caller that can do
@@ -109,8 +116,15 @@ impl AudioKeyManager {
         if let Some(key) = self.downloaded_key(file) {
             return Ok(key);
         }
+        if self.session().cache().is_some_and(|cache| cache.offline_playback()) {
+            return Err(Error::unavailable("offline audio key is unavailable"));
+        }
         let pacer = self.pacer();
-        pacer.ask(false, || self.request_now(track, file)).await
+        let key = pacer.ask(false, || self.request_now(track, file)).await?;
+        if let Some(cache) = self.session().cache() {
+            cache.cache_stream_key(file, &key.0);
+        }
+        Ok(key)
     }
 
     /// PATCHED (Musique): the key saved next to a downloaded file, so a

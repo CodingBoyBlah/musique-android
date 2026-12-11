@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.util.Log
 import app.musique.core.AuthManager
 import app.musique.core.AuthStateEvent
@@ -454,8 +453,7 @@ class DownloadManager @Inject constructor(
 
     private fun watchNetwork() {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
-        fun evaluate() {
-            val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+        fun evaluate(caps: NetworkCapabilities?) {
             network.value = NetworkInfo(
                 connected = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
                     caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
@@ -464,13 +462,25 @@ class DownloadManager @Inject constructor(
                     caps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true,
             )
         }
-        evaluate()
-        val request = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
+        val initialNetwork = cm.activeNetwork
+        evaluate(cm.getNetworkCapabilities(initialNetwork))
         runCatching {
-            cm.registerNetworkCallback(request, object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) = evaluate()
-                override fun onLost(network: Network) = evaluate()
-                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = evaluate()
+            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                private var current = initialNetwork
+
+                override fun onAvailable(network: Network) {
+                    current = network
+                }
+
+                override fun onLost(network: Network) {
+                    if (network != current) return
+                    current = null
+                    evaluate(null)
+                }
+
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    if (network == current) evaluate(caps)
+                }
             })
         }.onFailure { Log.w(TAG, "cannot watch the network", it) }
     }
@@ -483,10 +493,11 @@ class DownloadManager @Inject constructor(
 
     /** Downloaded collections whose items are all on disk or at least partly so. */
     fun downloadedItemsOf(uri: String): List<String> {
-        val collection = _collections.value.firstOrNull { it.uri == uri } ?: return emptyList()
-        val downloaded = _downloaded.value
-        return collection.wantedItems.filter { it in downloaded }
+        return itemsOf(uri).filter { it in _downloaded.value }
     }
+
+    internal fun itemsOf(uri: String): List<String> =
+        _collections.value.firstOrNull { it.uri == uri }?.wantedItems.orEmpty()
 
     suspend fun savedAudio(uris: List<String>): Map<String, PlayableAudio> = withContext(Dispatchers.IO) {
         uris.distinct().chunked(100).flatMap { batch ->

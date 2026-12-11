@@ -534,6 +534,9 @@ impl AudioFile {
             debug!("File {file_id} already in cache");
             return Ok(AudioFile::Cached(file));
         }
+        if session.cache().is_some_and(|cache| cache.offline_playback()) {
+            return Err(Error::unavailable("offline audio file is unavailable"));
+        }
 
         debug!("Downloading file {file_id}");
 

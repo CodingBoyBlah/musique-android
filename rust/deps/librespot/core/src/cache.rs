@@ -6,7 +6,7 @@ use std::{
     fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError, atomic::{AtomicU64, Ordering}},
     time::SystemTime,
 };
 
@@ -16,6 +16,7 @@ use thiserror::Error;
 use crate::{Error, FileId, authentication::Credentials, error::ErrorKind};
 
 const CACHE_LIMITER_POISON_MSG: &str = "cache limiter mutex should not be poisoned";
+static STREAM_WRITE_ID: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Error)]
 pub enum CacheError {
@@ -273,6 +274,7 @@ pub struct Cache {
     /// Set once the signed-in account is known (see `set_download_location`)
     /// and shared by every clone, so the session's cache picks it up too.
     download_location: Arc<std::sync::RwLock<Option<PathBuf>>>,
+    offline_playback: bool,
 }
 
 impl Cache {
@@ -316,6 +318,7 @@ impl Cache {
             audio_location,
             size_limiter,
             download_location: Arc::new(std::sync::RwLock::new(None)),
+            offline_playback: false,
         };
 
         Ok(cache)
@@ -456,21 +459,24 @@ impl Cache {
     }
 
     pub fn save_file<F: Read>(&self, file: FileId, contents: &mut F) -> Result<PathBuf, Error> {
-        if let Some(path) = self.file_path(file) {
-            if let Some(parent) = path.parent() {
-                if let Ok(size) = fs::create_dir_all(parent)
-                    .and_then(|_| File::create(&path))
-                    .and_then(|mut file| io::copy(contents, &mut file))
-                {
-                    if let Some(limiter) = self.size_limiter.as_deref() {
-                        limiter.add(&path, size);
-                        limiter.prune()?;
-                    }
-                    return Ok(path);
-                }
-            }
+        let path = self.file_path(file).ok_or(CacheError::Path)?;
+        fs::create_dir_all(path.parent().ok_or(CacheError::Path)?)?;
+        let write_id = STREAM_WRITE_ID.fetch_add(1, Ordering::Relaxed);
+        let partial = path.with_extension(format!("part-{}-{write_id}", std::process::id()));
+        let result = (|| {
+            let size = io::copy(contents, &mut File::create(&partial)?)?;
+            fs::rename(&partial, &path)?;
+            Ok::<u64, io::Error>(size)
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(partial);
         }
-        Err(CacheError::Path.into())
+        let size = result?;
+        if let Some(limiter) = self.size_limiter.as_deref() {
+            limiter.add(&path, size);
+            limiter.prune()?;
+        }
+        Ok(path)
     }
 
     pub fn remove_file(&self, file: FileId) -> Result<(), Error> {
@@ -576,8 +582,27 @@ impl Cache {
 
     /// The saved audio key of a downloaded file.
     pub fn audio_key(&self, file: FileId) -> Option<[u8; 16]> {
-        let bytes = fs::read(self.key_path(file)?).ok()?;
+        let bytes = self.key_path(file).and_then(|path| fs::read(path).ok())
+            .or_else(|| fs::read(self.stream_asset_path("keys", &file.to_base16())?).ok())?;
         bytes.try_into().ok()
+    }
+
+    pub fn cache_stream_key(&self, file: FileId, key: &[u8; 16]) {
+        self.cache_stream_asset("keys", &file.to_base16(), key);
+    }
+
+    pub fn for_offline_playback(mut self) -> Self {
+        self.offline_playback = true;
+        self
+    }
+
+    pub fn offline_playback(&self) -> bool {
+        self.offline_playback
+    }
+
+    pub fn is_fully_cached(&self, file: FileId) -> bool {
+        (self.is_downloaded(file) || self.file_path(file).is_some_and(|path| path.is_file()))
+            && self.audio_key(file).is_some()
     }
 
     pub fn save_audio_key(&self, file: FileId, key: &[u8; 16]) -> Result<(), Error> {
@@ -587,17 +612,40 @@ impl Cache {
     }
 
     fn metadata_path(&self, uri: &str) -> Option<PathBuf> {
-        let safe: String = uri
+        self.download_location().map(|location| location.join("meta").join(Self::metadata_name(uri)))
+    }
+
+    fn metadata_name(uri: &str) -> String {
+        uri
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-            .collect();
-        self.download_location()
-            .map(|location| location.join("meta").join(safe))
+            .collect()
     }
 
     /// Raw metadata saved for offline use, keyed by the item's URI.
     pub fn metadata(&self, uri: &str) -> Option<Vec<u8>> {
-        fs::read(self.metadata_path(uri)?).ok()
+        self.metadata_path(uri).and_then(|path| fs::read(path).ok()).or_else(|| {
+            if !self.offline_playback { return None; }
+            fs::read(self.stream_asset_path("meta", &Self::metadata_name(uri))?).ok()
+        })
+    }
+
+    pub fn cache_stream_metadata(&self, uri: &str, bytes: &[u8]) {
+        self.cache_stream_asset("meta", &Self::metadata_name(uri), bytes);
+    }
+
+    fn stream_asset_path(&self, kind: &str, name: &str) -> Option<PathBuf> {
+        let account = self.download_location()?;
+        Some(self.audio_location.as_ref()?.join("offline-stream").join(account.file_name()?).join(kind).join(name))
+    }
+
+    fn cache_stream_asset(&self, kind: &str, name: &str, bytes: &[u8]) {
+        if let Some(path) = self.stream_asset_path(kind, name)
+            && let Some(parent) = path.parent()
+            && fs::create_dir_all(parent).is_ok()
+        {
+            let _ = fs::write(path, bytes);
+        }
     }
 
     pub fn save_metadata(&self, uri: &str, bytes: &[u8]) -> Result<(), Error> {
