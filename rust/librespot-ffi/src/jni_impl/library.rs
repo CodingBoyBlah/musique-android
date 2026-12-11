@@ -23,7 +23,10 @@ fn strings(env: &mut JNIEnv, array: &JObjectArray) -> Result<Vec<String>, Error>
     let mut out = Vec::with_capacity(length as usize);
     for index in 0..length {
         let element = env.get_object_array_element(array, index).map_err(Error::internal)?;
-        out.push(string(env, &JString::from(element))?);
+        let element = JString::from(element);
+        let value = string(env, &element)?;
+        env.delete_local_ref(element).map_err(Error::internal)?;
+        out.push(value);
     }
     Ok(out)
 }
@@ -75,6 +78,24 @@ pub extern "system" fn page(
             ))
         })();
         finish(&mut env, "load Your Library", result)
+    })
+}
+
+#[unsafe(export_name = "Java_app_musique_core_library_LibraryNative_playlistContents")]
+pub extern "system" fn playlist_contents(
+    mut env: JNIEnv,
+    _this: JObject,
+    playlist_id: JString,
+    track_uris: JObjectArray,
+) -> jstring {
+    crate::jni_utils::guard("LibraryNative.playlistContents", std::ptr::null_mut(), || {
+        let result = (|| {
+            let id = string(&mut env, &playlist_id)?;
+            let uris = strings(&mut env, &track_uris)?;
+            let session = session()?;
+            block(crate::library_v3::playlist_contents(&session, &id, &uris))
+        })();
+        finish(&mut env, "check playlist contents", result)
     })
 }
 

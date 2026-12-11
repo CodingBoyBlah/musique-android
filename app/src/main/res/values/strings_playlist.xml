@@ -10,6 +10,8 @@
     <string name="playlist_new">New playlist</string>
     <string name="playlist_find">Find playlist</string>
     <string name="playlist_none_yet">You don\'t have any playlists you can add to yet.</string>
+    <string name="playlist_picker_load_failed">Couldn\'t load all playlist information.</string>
+    <string name="playlist_picker_check_failed">Couldn\'t check for these tracks</string>
     <string name="playlist_none_match">No playlists match.</string>
     <string name="playlist_some_already_in">%1$d already in this playlist</string>
     <string name="playlist_already_added">Already added</string>

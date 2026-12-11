@@ -38,6 +38,7 @@ class LibraryPageParserTest {
             """.trimIndent()
         )
         assertEquals(120, page.total)
+        assertEquals(8, page.returnedRows)
         assertEquals(listOf("Playlists", "Podcasts & Shows"), page.availableFilters.map { it.id })
         assertEquals("Recents", page.selectedSort?.id)
         assertEquals(

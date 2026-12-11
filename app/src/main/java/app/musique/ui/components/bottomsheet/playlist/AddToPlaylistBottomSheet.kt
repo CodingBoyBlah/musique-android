@@ -50,7 +50,6 @@ import androidx.compose.ui.unit.dp
 import app.musique.ALBUM_COVER_URL
 import app.musique.R
 import app.musique.core.model.CoverSize
-import app.musique.core.model.Playlist
 import app.musique.core.model.Track
 import app.musique.core.model.getCover
 import app.musique.data.setting.LocalUiSettings
@@ -66,6 +65,8 @@ import app.musique.ui.components.musique.CapsuleSearchField
 import app.musique.ui.theme.MusiqueColors
 import app.musique.ui.theme.MusiqueType
 import app.musique.ui.viewmodel.bottomsheet.AddToPlaylistViewModel
+import app.musique.ui.viewmodel.bottomsheet.AddToPlaylistViewModel.PlaylistPickerState
+import app.musique.ui.viewmodel.bottomsheet.AddToPlaylistViewModel.PlaylistUi
 import kotlinx.coroutines.launch
 
 /**
@@ -83,14 +84,17 @@ fun AddToPlaylistBottomSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
-    val playlists by viewModel.ownedPlaylists.collectAsState(initial = emptyList())
     val trackUris = remember(tracks) { tracks.map { it.uri }.toSet() }
+    var attempt by remember { mutableStateOf(0) }
+    val pickerState by remember(viewModel, trackUris, attempt) { viewModel.playlistsFor(trackUris) }
+        .collectAsState(initial = PlaylistPickerState())
+    val playlists = pickerState.playlists
     val single = tracks.size == 1
 
     var filter by remember { mutableStateOf("") }
     /** Single-song mode: playlist id -> ticked, only for rows the user changed. */
     val toggled = remember { mutableStateMapOf<String, Boolean>() }
-    var duplicateTarget by remember { mutableStateOf<Playlist?>(null) }
+    var duplicateTarget by remember { mutableStateOf<PlaylistUi?>(null) }
 
     fun close() {
         scope.launch {
@@ -101,7 +105,7 @@ fun AddToPlaylistBottomSheet(
 
     val visible = remember(playlists, filter) {
         if (filter.isBlank()) playlists
-        else playlists.filter { it.playlist.attributes.name.contains(filter.trim(), ignoreCase = true) }
+        else playlists.filter { it.name.contains(filter.trim(), ignoreCase = true) }
     }
 
     MusiqueModalSheet(
@@ -146,11 +150,26 @@ fun AddToPlaylistBottomSheet(
                 contentPadding = PaddingValues(vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                if (visible.isEmpty()) {
+                if (pickerState.failed) {
+                    item(key = "retry") {
+                        Text(
+                            text = stringResource(R.string.playlist_picker_load_failed),
+                            style = MusiqueType.cardSubtitle,
+                            color = MusiqueColors.textSecondary,
+                        )
+                        TextButton(onClick = { attempt++ }) {
+                            Text(stringResource(R.string.common_retry))
+                        }
+                    }
+                } else if (visible.isEmpty()) {
                     item(key = "empty") {
                         Text(
                             text = stringResource(
-                                if (playlists.isEmpty()) R.string.playlist_none_yet else R.string.playlist_none_match
+                                when {
+                                    pickerState.loading -> R.string.common_loading
+                                    playlists.isEmpty() -> R.string.playlist_none_yet
+                                    else -> R.string.playlist_none_match
+                                }
                             ),
                             style = MusiqueType.cardSubtitle,
                             color = MusiqueColors.textTertiary,
@@ -158,22 +177,24 @@ fun AddToPlaylistBottomSheet(
                         )
                     }
                 }
-                items(items = visible, key = { it.playlist.id }) { playlistUi ->
-                    val playlist = playlistUi.playlist
-                    val existing = playlist.contents.count { it.uri in trackUris }
-                    val containsAll = trackUris.isNotEmpty() &&
-                        trackUris.all { uri -> playlist.contents.any { it.uri == uri } }
+                items(items = visible, key = { it.id }) { playlist ->
+                    val contents = playlist.contents
+                    val existing = contents?.matchingUris?.size ?: 0
+                    val containsAll = trackUris.isNotEmpty() && existing == trackUris.size
                     val ticked = toggled[playlist.id] ?: containsAll
                     PlaylistItem(
-                        playlistName = playlist.attributes.name,
-                        artworkUrl = playlistUi.artworkUrl,
+                        playlistName = playlist.name,
+                        artworkUrl = playlist.artworkUrl,
                         subtitle = when {
+                            playlist.contentsFailed -> stringResource(R.string.playlist_picker_check_failed)
+                            contents == null -> stringResource(R.string.common_loading)
                             !single && existing > 0 ->
                                 stringResource(R.string.playlist_some_already_in, existing)
-                            else -> stringResource(R.string.count_tracks, playlist.length)
+                            else -> stringResource(R.string.count_tracks, contents.length)
                         },
                         checkMode = single,
                         ticked = ticked,
+                        enabled = contents != null,
                         onClick = {
                             if (single) {
                                 val next = !ticked
@@ -193,10 +214,10 @@ fun AddToPlaylistBottomSheet(
                 Spacer(Modifier.height(12.dp))
                 PillButton(
                     text = stringResource(R.string.common_done),
+                    enabled = !pickerState.loading && playlists.none { it.id in toggled && it.contents == null },
                     onClick = {
-                        val byId = playlists.associateBy { it.playlist.id }
-                        val add = toggled.filterValues { it }.keys.mapNotNull { byId[it]?.playlist }
-                        val remove = toggled.filterValues { !it }.keys.mapNotNull { byId[it]?.playlist }
+                        val add = playlists.filter { toggled[it.id] == true && it.contents?.matchingUris?.isEmpty() == true }
+                        val remove = playlists.filter { toggled[it.id] == false && it.contents?.matchingUris?.isNotEmpty() == true }
                         viewModel.applySelection(tracks.first(), add, remove)
                         close()
                     },
@@ -206,7 +227,7 @@ fun AddToPlaylistBottomSheet(
     }
 
     duplicateTarget?.let { playlist ->
-        val missing = tracks.filter { track -> playlist.contents.none { it.uri == track.uri } }
+        val missing = tracks.filter { it.uri !in playlist.contents?.matchingUris.orEmpty() }
         val allPresent = missing.isEmpty()
         AlertDialog(
             onDismissRequest = { duplicateTarget = null },
@@ -216,7 +237,7 @@ fun AddToPlaylistBottomSheet(
                 Text(
                     stringResource(
                         if (allPresent) R.string.playlist_already_added_all else R.string.playlist_already_added_some,
-                        playlist.attributes.name,
+                        playlist.name,
                     ),
                     color = MusiqueColors.textSecondary,
                 )
@@ -341,6 +362,7 @@ private fun PlaylistItem(
     subtitle: String,
     checkMode: Boolean,
     ticked: Boolean,
+    enabled: Boolean,
     onClick: () -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -349,7 +371,7 @@ private fun PlaylistItem(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .clickable(enabled = enabled, interactionSource = interaction, indication = null, onClick = onClick)
             .padding(vertical = 6.dp)
     ) {
         Box(
@@ -396,6 +418,7 @@ private fun PlaylistItem(
 
         Spacer(Modifier.width(8.dp))
 
+        if (!enabled) return@Row
         if (checkMode) {
             Box(
                 contentAlignment = Alignment.Center,

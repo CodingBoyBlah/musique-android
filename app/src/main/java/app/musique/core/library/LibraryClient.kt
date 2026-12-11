@@ -1,10 +1,12 @@
 package app.musique.core.library
 
 import android.content.Context
+import android.util.Log
 import androidx.compose.runtime.Immutable
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -24,6 +26,8 @@ class LibraryNative @Inject constructor() {
         offset: Int,
         limit: Int,
     ): String?
+
+    external fun playlistContents(playlistId: String, trackUris: Array<String>): String?
 
     external fun setPinned(uri: String, pinned: Boolean): String?
     external fun createFolder(name: String): String?
@@ -73,7 +77,11 @@ data class LibraryPage(
     val availableSorts: List<LibraryChip> = emptyList(),
     val selectedSort: LibraryChip? = null,
     val folderName: String? = null,
+    val returnedRows: Int = items.size,
 )
+
+@Serializable
+data class PlaylistContents(val length: Int, val matchingUris: Set<String>)
 
 sealed interface PinResult {
     data object Done : PinResult
@@ -133,29 +141,45 @@ class LibraryClient @Inject constructor(
     suspend fun editablePlaylists(account: String): List<LibraryEntry> {
         val playlists = LinkedHashMap<String, LibraryEntry>()
         val folders = mutableSetOf<String>()
-        val remaining = mutableListOf<String?>(null)
+        val remaining = ArrayDeque<String?>().apply { add(null) }
+        val ownerId = account.removePrefix("spotify:user:")
         while (remaining.isNotEmpty()) {
-            val folder = remaining.removeAt(0)
+            val folder = remaining.removeFirst()
             var offset = 0
             do {
+                // Use the same unfiltered browse as Your Library so folders stay visible.
                 val page = page(
-                    filters = listOf("Playlists"), order = null, folderUri = folder,
-                    offset = offset, limit = 200, cacheFirstPage = false,
+                    filters = emptyList(), order = null, folderUri = folder,
+                    offset = offset, cacheFirstPage = false,
+                )
+                Log.d(
+                    "AddToPlaylist",
+                    "libraryV3 offset=$offset folder=${folder != null} rows=${page.returnedRows} total=${page.total}",
                 )
                 for (entry in page.items) {
                     when (entry.kind) {
                         LibraryKind.Playlist -> {
-                            val owner = entry.ownerUsername ?: entry.ownerUri?.removePrefix("spotify:user:")
-                            if (owner == account || entry.canEditItems) playlists.putIfAbsent(entry.uri, entry)
+                            val owned = entry.ownerUsername?.removePrefix("spotify:user:") == ownerId ||
+                                entry.ownerUri?.removePrefix("spotify:user:") == ownerId
+                            if (owned || entry.canEditItems) {
+                                playlists.putIfAbsent(entry.uri.substringAfterLast(':'), entry)
+                            }
                         }
                         LibraryKind.Folder -> if (folders.add(entry.uri)) remaining.add(entry.uri)
                         else -> Unit
                     }
                 }
-                offset += page.items.size
-            } while (page.items.isNotEmpty() && offset < page.total)
+                offset += page.returnedRows
+            } while (page.returnedRows > 0 && offset < page.total)
         }
         return playlists.values.toList()
+    }
+
+    suspend fun playlistContents(playlistId: String, trackUris: Set<String>): PlaylistContents = io {
+        val raw = requireNotNull(native.playlistContents(playlistId, trackUris.toTypedArray())) {
+            "Spotify returned no playlist contents"
+        }
+        json.decodeFromString<PlaylistContents>(raw)
     }
 
     /** All owned library playlists, including ones inside folders. */
@@ -240,16 +264,18 @@ internal fun parseLibraryPage(root: JsonObject): LibraryPage {
             error("Spotify rejected the library filter")
         "NotFound" -> error(root.str("message") ?: "Folder not found")
     }
-    val items = root.arr("items").orEmpty().mapNotNull { (it as? JsonObject)?.let(::parseEntry) }
+    val rows = root.arr("items").orEmpty()
+    val items = rows.mapNotNull { (it as? JsonObject)?.let(::parseEntry) }
     return LibraryPage(
         items = items,
-        total = root.int("totalCount") ?: items.size,
+        total = root.int("totalCount") ?: rows.size,
         offset = root.obj("pagingInfo")?.int("offset") ?: 0,
         availableFilters = root.chips("availableFilters").filter { it.id != "Writable" },
         selectedFilters = root.chips("selectedFilters"),
         availableSorts = root.chips("availableSortOrders"),
         selectedSort = root.obj("selectedSortOrder")?.chip(),
         folderName = root.arr("breadcrumbs")?.lastOrNull()?.let { (it as? JsonObject)?.str("name") },
+        returnedRows = rows.size,
     )
 }
 
@@ -363,14 +389,15 @@ private fun parseEntry(row: JsonObject): LibraryEntry? {
                     imageUrl = image.image(),
                 )
             }
-            val owner = data.obj("ownerV2")?.obj("data")
+            val ownerWrapper = data.obj("ownerV2")
+            val owner = ownerWrapper?.obj("data")
             base.copy(
                 kind = LibraryKind.Playlist,
                 uri = data.str("uri") ?: uri,
                 name = data.str("name").orEmpty(),
                 imageUrl = image.image(),
                 creator = owner?.str("name"),
-                ownerUri = owner?.str("uri"),
+                ownerUri = owner?.str("uri") ?: ownerWrapper?.str("_uri"),
                 ownerUsername = owner?.str("username"),
                 canEditItems = data.obj("currentUserCapabilities")?.bool("canEditItems") == true,
             )

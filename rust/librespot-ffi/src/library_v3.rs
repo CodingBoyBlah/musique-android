@@ -48,6 +48,27 @@ pub async fn page(
     serde_json::to_string(library).map_err(Error::internal)
 }
 
+/// Check membership against the full playlist, including tracks past its first page.
+pub async fn playlist_contents(
+    session: &Session,
+    id: &str,
+    track_uris: &[String],
+) -> Result<String, Error> {
+    let id = playlist_api::playlist_id(id)?;
+    let expected = collection_session::identity(session)?;
+    let path = format!("/playlist/v2/playlist/{id}");
+    let playlist = playlist_api::snapshot(session, &expected, &path).await?;
+    let wanted: std::collections::HashSet<_> = track_uris.iter().map(String::as_str).collect();
+    let matching: std::collections::HashSet<_> = playlist
+        .contents
+        .items
+        .iter()
+        .map(|item| item.uri())
+        .filter(|uri| wanted.contains(uri))
+        .collect();
+    Ok(json!({ "length": playlist.length(), "matchingUris": matching }).to_string())
+}
+
 /// Pin or unpin a library item (up to Spotify's limit, usually 4). Returns the mutation's JSON,
 /// e.g. `{"pinResult":"SUCCESSFUL"}` or `{"pinResult":"FAILED_ITEM_LIMIT_REACHED","pinLimit":4}`.
 pub async fn set_pinned(session: &Session, uri: &str, pinned: bool) -> Result<String, Error> {

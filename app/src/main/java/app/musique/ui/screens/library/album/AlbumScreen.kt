@@ -39,8 +39,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -163,6 +167,7 @@ fun SharedTransitionScope.AlbumDetailScreen(
             val collapseFraction = rememberCollapseFraction(lazyList, thresholdDp = 280.dp)
 
             var highlightedUri by remember { mutableStateOf(highlightTrackUri) }
+            var showAlbumMenu by remember { mutableStateOf(false) }
             LaunchedEffect(highlightedUri) {
                 if (highlightedUri != null) {
                     delay(2500)
@@ -451,23 +456,38 @@ fun SharedTransitionScope.AlbumDetailScreen(
                     onBack = onBack,
                     tintColor = palette.backgroundTop,
                     trailingContent = {
-                        FloatingRoundButton(
-                            onClick = {
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    putExtra(Intent.EXTRA_TEXT, "https://open.spotify.com/album/${album.id}")
-                                    type = "text/plain"
-                                }
-                                context.startActivity(
-                                    Intent.createChooser(shareIntent, context.getString(R.string.common_share))
+                        Box {
+                            FloatingRoundButton(
+                                onClick = { showAlbumMenu = true },
+                                contentDescription = stringResource(R.string.common_more_information),
+                            ) {
+                                Icon(Icons.Rounded.MoreHoriz, contentDescription = null, modifier = Modifier.size(20.dp))
+                            }
+                            DropdownMenu(expanded = showAlbumMenu, onDismissRequest = { showAlbumMenu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.menu_add_to_playlist)) },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null) },
+                                    enabled = tracks.isNotEmpty(),
+                                    onClick = {
+                                        showAlbumMenu = false
+                                        GlobalPopupController.show(PopupSpec.AddToPlaylist(tracks))
+                                    },
                                 )
-                            },
-                            contentDescription = stringResource(R.string.common_share),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Share,
-                                contentDescription = null,
-                                modifier = Modifier.size(19.dp),
-                            )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.common_share)) },
+                                    leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
+                                    onClick = {
+                                        showAlbumMenu = false
+                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                            putExtra(Intent.EXTRA_TEXT, "https://open.spotify.com/album/${album.id}")
+                                            type = "text/plain"
+                                        }
+                                        context.startActivity(
+                                            Intent.createChooser(shareIntent, context.getString(R.string.common_share))
+                                        )
+                                    },
+                                )
+                            }
                         }
                     },
                 )
