@@ -50,7 +50,7 @@ class CreatePlaylistViewModel @Inject constructor(
                         collaborative = isCollaborative,
                         existingId = existingId,
                     )
-                    val addedSongs = runCatching { editor.addTracks(id, trackUris) }.getOrElse {
+                    val addedSongs = runCatching { editor.addTracks(id, trackUris); true }.getOrElse {
                         if (it is CancellationException) throw it
                         false
                     }
