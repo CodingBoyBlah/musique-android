@@ -61,6 +61,8 @@ pub struct Snapshot {
     repeat_track: bool,
     volume: Option<u32>,
     allowed: Vec<&'static str>,
+    track_provider: String,
+    has_next_context_track: bool,
 }
 
 fn track_key(roster: &ConnectDevices) -> String {
@@ -155,6 +157,21 @@ pub fn snapshot(
         .max(0)
         .saturating_add((elapsed as f64 * speed) as i64);
     let info = roster.devices.get(&roster.active_device_id);
+    let track_provider = if p.track.provider.is_empty()
+        && p.track.metadata.get("is_queued").map(|v| v == "true") == Some(true)
+    {
+        "queue".to_string()
+    } else {
+        p.track.provider.clone()
+    };
+    let has_next_context_track = p.next_tracks.iter().any(|t| {
+        !t.uri.is_empty()
+            && !t.uri.starts_with("spotify:delimiter")
+            && t.provider != "queue"
+            && t.provider != "autoplay"
+            && t.provider != "unavailable"
+            && t.metadata.get("is_queued").map(|v| v == "true") != Some(true)
+    });
     Snapshot {
         target: Target {
             session,
@@ -200,6 +217,8 @@ pub fn snapshot(
         .into_iter()
         .filter(|a| allowed(roster, a))
         .collect(),
+        track_provider,
+        has_next_context_track,
     }
 }
 
