@@ -228,8 +228,10 @@ class SpircWrapper @Inject constructor(
         val canResumeNow = playbackStateHolder.localPlaybackAllowed && (isUsable || offlineTransportActive)
         if (!playbackStateHolder.playbackIntent.resumeAfterAudioFocus(deferResume = !canResumeNow)) return false
         if (offlineTransportActive) return offlinePlayback.get().resumeDecoder()
+        // Deferred until Connect confirms this phone owns playback (reconcileAudioFocus).
+        if (!canResumeNow) return false
         Spirc.setPlaybackPaused(false)
-        return canResumeNow && Spirc.playerPlay()
+        return Spirc.playerPlay()
     }
 
     @Synchronized
@@ -242,6 +244,7 @@ class SpircWrapper @Inject constructor(
             intent.clearAudioFocus()
             Spirc.setPlaybackPaused(!intent.canPlay)
         } else if (isUsable && playbackStateHolder.localPlaybackAllowed && intent.consumeFocusResume()) {
+            Spirc.setPlaybackPaused(false)
             Spirc.playerPlay()
         }
     }

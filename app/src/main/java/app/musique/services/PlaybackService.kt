@@ -205,7 +205,11 @@ class PlaybackService : MediaLibraryService(),
 
     override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
         // Keep the startup notification until Media3 can promote the session itself.
-        if (foregroundStartJob?.isActive == true && !startInForegroundRequired) return
+        if (foregroundStartJob?.isActive == true && !startInForegroundRequired && !isPlaybackOngoing) return
+        if (startInForegroundRequired || isPlaybackOngoing) {
+            foregroundStartJob?.cancel()
+            foregroundStartJob = null
+        }
         super.onUpdateNotification(session, startInForegroundRequired)
     }
 

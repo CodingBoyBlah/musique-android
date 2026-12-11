@@ -320,6 +320,13 @@ class AudioEngine(
             val written = writeWithTrackRecovery { track ->
                 track.write(holdover, offset, holdoverLen - offset, AudioTrack.WRITE_BLOCKING)
             }
+            if (written < 0 && !outputPaused) {
+                // The output stayed broken after a rebuild: drop the stale holdover rather than
+                // wedging every later chunk behind it (silent "playing").
+                Log.w("PlaybackTrace", "reason=holdover_dropped origin=audio_output code=$written")
+                offset = holdoverLen
+                break
+            }
             if (written <= 0) break
             offset += written
         }
