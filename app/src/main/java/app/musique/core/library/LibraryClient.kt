@@ -161,7 +161,9 @@ class LibraryClient @Inject constructor(
                         LibraryKind.Playlist -> {
                             val owned = entry.ownerUsername?.removePrefix("spotify:user:") == ownerId ||
                                 entry.ownerUri?.removePrefix("spotify:user:") == ownerId
-                            if (owned || entry.canEditItems) {
+                            // "Your Episodes" (…:collection:your-episodes) is listed as a playlist but
+                            // only takes episodes; Spotify never offers it as a target for songs.
+                            if ((owned || entry.canEditItems) && entry.uri.startsWith("spotify:playlist:")) {
                                 playlists.putIfAbsent(entry.uri.substringAfterLast(':'), entry)
                             }
                         }
