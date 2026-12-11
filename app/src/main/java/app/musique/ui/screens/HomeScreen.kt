@@ -116,14 +116,18 @@ fun SharedTransitionScope.HomeScreen(
     val screenshotMode = LocalUiSettings.current.screenshotMode
 
     val open: (HomeItem) -> Unit = { item ->
-        if (viewModel.isCurrent(state.lease)) homeItemRoute(item)?.let { backStack.add(it) }
+        if (viewModel.canOpen(state.accountId)) homeItemRoute(item)?.let { backStack.add(it) }
     }
-    val play: (HomeItem) -> Unit = { viewModel.play(it, state.lease) }
+    val play: (HomeItem) -> Unit = { viewModel.play(it, state.accountId) }
     val tap: (HomeItem) -> Unit = { item -> if (item.playsOnTap()) play(item) else open(item) }
     val longPress: (HomeItem) -> (() -> Unit)? = { item ->
         val track = tracks[item.uri] ?: item.track
         when {
-            track != null -> { { GlobalPopupController.show(PopupSpec.TrackInfo(track = track, isLiked = track.id in likedIds)) } }
+            item.kind == "track" -> {
+                {
+                    if (track != null) GlobalPopupController.show(PopupSpec.TrackInfo(track = track, isLiked = track.id in likedIds))
+                }
+            }
             item.kind == "episode" && item.parentUri != null -> { { open(item) } }
             else -> null
         }
@@ -138,12 +142,12 @@ fun SharedTransitionScope.HomeScreen(
             isLiked = track?.id in likedIds,
             onRowClick = { play(item) },
             onArtworkClick = {
-                if (viewModel.isCurrent(state.lease)) {
+                if (viewModel.canOpen(state.accountId)) {
                     track?.album?.uri?.let { backStack.add(Route.AlbumScreen(it)) } ?: open(item)
                 }
             },
             onArtistClick = { artist ->
-                if (viewModel.isCurrent(state.lease)) backStack.add(Route.ArtistScreen(artist.uri))
+                if (viewModel.canOpen(state.accountId)) backStack.add(Route.ArtistScreen(artist.uri))
             },
         )
     }
@@ -450,13 +454,15 @@ private fun ShortcutsGrid(
         items.chunked(2).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { item ->
-                    ShortcutTile(
-                        item = item,
-                        imageUrl = resolveHomeArtwork(item, tracks),
-                        onClick = { onOpen(item) },
-                        onLongClick = onLongClick(item),
-                        modifier = Modifier.weight(1f),
-                    )
+                    key(item.uri) {
+                        ShortcutTile(
+                            item = item,
+                            imageUrl = resolveHomeArtwork(item, tracks),
+                            onClick = { onOpen(item) },
+                            onLongClick = onLongClick(item),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
                 if (row.size == 1) Spacer(Modifier.weight(1f))
             }

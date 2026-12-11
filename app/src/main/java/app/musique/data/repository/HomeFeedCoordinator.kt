@@ -105,7 +105,7 @@ class HomeFeedCoordinator(
                             if (feed.chips.isNotEmpty()) lastChips = feed.chips
                             publish(lease) { feed.toState(lease) }
                             if (feed.warnings.isEmpty()) cache.saveHome(feed)
-                            if (feed.facet != chip) {
+                            if (feed.facet != chip && revision == refreshes.value && chip == facet.value) {
                                 served = revision to feed.facet
                                 facet.value = feed.facet
                             }

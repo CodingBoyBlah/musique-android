@@ -4,9 +4,12 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.musique.core.model.CoverSize
+import app.musique.core.model.OutifyUri
 import app.musique.core.model.PlayableAudio
 import app.musique.core.model.Track
 import app.musique.core.model.getCover
+import app.musique.core.model.toPlayableAudio
+import app.musique.core.model.toSpotifyUri
 import app.musique.core.spirc.SpircWrapper
 import app.musique.data.database.toDomain
 import app.musique.data.repository.CollectionSessionState
@@ -14,6 +17,7 @@ import app.musique.data.repository.LikedRepository
 import app.musique.data.repository.SettingsRepository
 import app.musique.playback.PlaybackStateHolder
 import app.musique.services.SyncNotificationManager
+import app.musique.ui.viewmodel.CatalogPlaybackSelection
 import coil3.ImageLoader
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -59,12 +63,13 @@ class LikedViewModel @Inject constructor(
     private val likedRepository: LikedRepository,
     private val playbackStateHolder: PlaybackStateHolder,
     private val syncNotificationManager: SyncNotificationManager,
-    sessions: CollectionSessionState,
+    private val sessions: CollectionSessionState,
     settings: SettingsRepository,
 ) : ViewModel() {
     val isRefreshing = MutableStateFlow(false)
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
+    private val selection = CatalogPlaybackSelection(viewModelScope, spirc, playbackStateHolder, sessions)
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val displayName = sessions.current.flatMapLatest { lease ->
@@ -309,8 +314,16 @@ class LikedViewModel @Inject constructor(
                 ?.uri
         }
 
-    fun setAudio(audio: PlayableAudio) {
-        playbackStateHolder.setAudio(audio)
+    fun play(track: Track? = null) {
+        selection.submit(sessions.current.value?.session?.accountId) {
+            if (spirc.load(OutifyUri.Liked, track?.toSpotifyUri())) {
+                track?.let { playbackStateHolder.setAudio(it.toPlayableAudio()) }
+            }
+        }
+    }
+
+    fun shuffle() {
+        selection.submit(sessions.current.value?.session?.accountId) { spirc.shuffleLoad() }
     }
 
     val currentAudio: StateFlow<PlayableAudio?> = playbackStateHolder.state

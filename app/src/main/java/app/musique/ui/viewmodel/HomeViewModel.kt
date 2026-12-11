@@ -13,7 +13,6 @@ import app.musique.core.jam.JamClient
 import app.musique.core.model.Profile
 import app.musique.core.spirc.SpircController
 import app.musique.core.spirc.SpircWrapper
-import app.musique.data.repository.CollectionLease
 import app.musique.data.repository.CollectionSessionState
 import app.musique.data.repository.HiddenTracksRepository
 import app.musique.data.repository.HomeFeedCoordinator
@@ -78,6 +77,7 @@ class HomeViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
     val isPlaying = playback.state.map { it.isPlaying }.distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+    private val selection = CatalogPlaybackSelection(viewModelScope, spirc, playback, sessions)
 
     init {
         hiddenTracksRepository.ensureInitialized()
@@ -128,11 +128,13 @@ class HomeViewModel @Inject constructor(
         } else coordinator.refresh()
     }
 
-    fun isCurrent(lease: CollectionLease?): Boolean = lease != null && sessions.current.value == lease
+    fun canOpen(accountId: String?): Boolean {
+        if (accountId == null || accountId != uiState.value.accountId) return false
+        return sessions.current.value?.session?.accountId?.let { it == accountId } ?: true
+    }
 
-    fun play(item: HomeItem, displayedLease: CollectionLease?) {
-        if (!isCurrent(displayedLease)) return
-        // The shared loader follows the active Connect device; browsing home never activates Outify.
-        spirc.playHomeItem(item)
+    fun play(item: HomeItem, accountId: String?) {
+        if (!canOpen(accountId)) return
+        selection.submit(accountId) { if (canOpen(accountId)) spirc.playHomeItem(item) }
     }
 }

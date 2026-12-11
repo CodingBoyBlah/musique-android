@@ -14,7 +14,7 @@ internal fun homeItemRoute(item: HomeItem): NavKey? = when (item.kind) {
     "audiobook" -> Route.ShowScreen(item.uri.replace(":audiobook:", ":show:"))
     "episode" -> item.parentUri?.let { Route.ShowScreen(it) }
     "collection" -> Route.LikedScreen()
-    "your-episodes" -> Route.LibraryScreen
+    "your-episodes" -> Route.YourEpisodesScreen
     "track" -> Route.TrackScreen(item.uri)
     else -> null
 }

@@ -78,8 +78,6 @@ import app.musique.ScreenBottomPadding
 import app.musique.core.model.Album
 import app.musique.core.model.Artist
 import app.musique.core.model.OutifyUri
-import app.musique.core.model.toPlayableAudio
-import app.musique.core.model.toSpotifyUri
 import app.musique.ui.components.bottomsheet.library.FilterSortBottomSheet
 import app.musique.ui.components.rows.SwipeableTrackRowConfigured
 import app.musique.ui.components.musique.CapsuleSearchField
@@ -111,7 +109,6 @@ fun SharedTransitionScope.LikedScreen(
     onArtworkClick: (Album) -> Unit,
     onFindSongs: () -> Unit = {},
 ) {
-    val spirc = viewModel.spirc
     val tracks by viewModel.likedTracks.collectAsState()
 
     val context = LocalContext.current
@@ -221,16 +218,10 @@ fun SharedTransitionScope.LikedScreen(
                         )
                         PlayShuffleRow(
                             onPlayClick = {
-                                if (spirc.usesOfflinePlayback) {
-                                    spirc.load(OutifyUri.Liked)
-                                    return@PlayShuffleRow
-                                }
-                                tracks.firstOrNull()?.let { first ->
-                                    spirc.load(OutifyUri.Liked, first.toSpotifyUri())
-                                    viewModel.setAudio(first.toPlayableAudio())
-                                }
+                                if (viewModel.spirc.usesOfflinePlayback) viewModel.play()
+                                else tracks.firstOrNull()?.let(viewModel::play)
                             },
-                            onShuffleClick = { spirc.shuffleLoad() },
+                            onShuffleClick = viewModel::shuffle,
                             download = {
                                 DownloadButton(DownloadCollection(
                                     OutifyUri.Liked.toUriString(), DownloadKind.LIKED_SONGS,
@@ -318,13 +309,9 @@ fun SharedTransitionScope.LikedScreen(
                         track = track,
                         currentAudio = currentAudio,
                         isPlaybackPlaying = isPlaybackPlaying,
-                        onRowClick = remember(track.uri) {
-                            {
-                                transitioningTrackUri = track.uri
-                                spirc.load(OutifyUri.Liked, track.toSpotifyUri())
-                                // Optimistic UI
-                                viewModel.setAudio(track.toPlayableAudio())
-                            }
+                        onRowClick = {
+                            transitioningTrackUri = track.uri
+                            viewModel.play(track)
                         },
                         onArtworkClick = {
                             transitioningTrackUri = track.uri
