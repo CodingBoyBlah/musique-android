@@ -320,8 +320,8 @@ fun SharedTransitionScope.NavigationRoot(
 
             entry<Route.PlaylistScreen>(metadata = EntryScopedViewModels + navRank(4)) {
                 val viewModel: PlaylistDetailViewModel = hiltViewModel()
-                LaunchedEffect(it.playlistUri) {
-                    viewModel.loadPlaylist(it.playlistUri, false)
+                LaunchedEffect(it) {
+                    viewModel.loadPlaylist(it.playlistUri, cleanFetch = false, newlyCreated = it.newlyCreated)
                 }
                 val special = rememberSpecialPlaylistSlots(
                     playlistUri = it.playlistUri,

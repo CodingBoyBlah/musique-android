@@ -202,13 +202,10 @@ class PlaylistDetailViewModel @Inject constructor(
 
     init {
         hiddenTracksRepository.ensureInitialized()
-        savedStateHandle.get<String>(PLAYLIST_URI_KEY)?.let { uri ->
-            loadPlaylist(uri, false)
-        }
         viewModelScope.launch { _username.value = runCatching { editor.username() }.getOrDefault("") }
     }
 
-    fun loadPlaylist(playlistUri: String, cleanFetch: Boolean) {
+    fun loadPlaylist(playlistUri: String, cleanFetch: Boolean, newlyCreated: Boolean = false) {
         val uri = playlistUri.substringAfterLast(":").let { "spotify:playlist:$it" }
 
         viewModelScope.launch {
@@ -217,8 +214,10 @@ class PlaylistDetailViewModel @Inject constructor(
             if (currentPlaylist?.uri != uri) _uiState.value = PlaylistUiState.Loading
 
             runCatching {
-                val justCreated = !cleanFetch && uri in editor.newLibraryPlaylists.value
-                val cached = if (justCreated) metadata.observePlaylist(uri).first() else null
+                // The library can acknowledge the new entry before navigation reaches this page.
+                // Its Room row still has a local revision until a full Spotify read confirms it.
+                val useLocal = !cleanFetch && (newlyCreated || uri in editor.newLibraryPlaylists.value)
+                val cached = if (useLocal) metadata.observePlaylist(uri).first() else null
                 cached ?: metadata.getPlaylistMetadata(uri, !cleanFetch)
                     ?: throw IllegalStateException("Couldn't load this playlist")
             }.onSuccess { playlist ->

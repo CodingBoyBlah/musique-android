@@ -1,5 +1,6 @@
 package app.musique.data.repository
 
+import android.os.SystemClock
 import android.util.Log
 import androidx.room.withTransaction
 import app.musique.core.PlaylistEditApi
@@ -74,7 +75,7 @@ class PlaylistEditor @Inject constructor(
 
     private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
 
-    suspend fun username(): String = io { spClient.username() }.orEmpty()
+    suspend fun username(): String = sessions.current.value?.session?.accountId ?: io { spClient.username() }.orEmpty()
 
     suspend fun ownedLibraryPlaylistCount(): Int {
         val lease = sessions.current.value ?: return 0
@@ -137,8 +138,12 @@ class PlaylistEditor @Inject constructor(
     }
 
     /** Appends [uris] to the end of the playlist. */
-    suspend fun addTracks(playlistId: String, uris: List<String>) = mutex.withLock {
-        if (uris.isEmpty()) return@withLock
+    suspend fun addTracks(playlistId: String, uris: List<String>) {
+        if (uris.isEmpty()) return
+        mutex.withLock { appendTracks(playlistId, uris) }
+    }
+
+    private suspend fun appendTracks(playlistId: String, uris: List<String>) {
         val before = playlistDao.getPlaylistWithItems(playlistId)
         val account = username()
         val start = playlistDao.getMaxPosition(playlistId) + 1
@@ -239,6 +244,7 @@ class PlaylistEditor @Inject constructor(
         collaborative: Boolean,
         existingId: String? = null,
     ): String {
+        val startedAt = SystemClock.elapsedRealtime()
         val account = username()
         val id = if (existingId == null) {
             io { spClient.createPlaylist(name, description, isPublic, collaborative) }
@@ -255,6 +261,8 @@ class PlaylistEditor @Inject constructor(
             }
             existingId
         }
+        val nativeFinishedAt = SystemClock.elapsedRealtime()
+        Log.d("PlaylistEditor", "Spotify create completed in ${nativeFinishedAt - startedAt} ms")
         val uri = "spotify:playlist:$id"
         val now = System.currentTimeMillis()
         val playlist = PlaylistEntity(
@@ -273,6 +281,7 @@ class PlaylistEditor @Inject constructor(
         metadata.addLikedPlaylist(uri)
         _newLibraryPlaylists.update { it + (uri to playlist) }
         PlaylistLibraryChanges.emit(PlaylistLibraryChanges.Added(uri))
+        Log.d("PlaylistEditor", "Local playlist published in ${SystemClock.elapsedRealtime() - nativeFinishedAt} ms")
         return id
     }
 

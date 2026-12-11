@@ -255,7 +255,7 @@ fun GlobalPopupHost(
                         GlobalPopupController.dismiss(popup.id)
                     },
                     onCreated = { id ->
-                        backStack.add(Route.PlaylistScreen("spotify:playlist:$id"))
+                        backStack.add(Route.PlaylistScreen("spotify:playlist:$id", newlyCreated = true))
                     },
                     trackUris = popup.trackUris,
                     initialCollaborative = popup.collaborative,

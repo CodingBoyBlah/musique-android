@@ -18,7 +18,7 @@ sealed interface Route : NavKey {
     data object LibraryScreen : Route, NavKey
 
     @Serializable
-    data class PlaylistScreen(val playlistUri: String) : Route, NavKey
+    data class PlaylistScreen(val playlistUri: String, val newlyCreated: Boolean = false) : Route, NavKey
 
     /**
      * When we know only the Track uri and want to open the Album Screen
