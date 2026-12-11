@@ -18,6 +18,7 @@ import app.musique.data.repository.CollectionSessionState
 import app.musique.data.repository.HiddenTracksRepository
 import app.musique.data.repository.HomeFeedCoordinator
 import app.musique.data.repository.HomeTrackMetadata
+import app.musique.data.repository.LandingPageCache
 import app.musique.data.dao.LikedDao
 import app.musique.data.metadata.TrackMetadataHelper
 import app.musique.playback.PlaybackStateHolder
@@ -54,8 +55,9 @@ class HomeViewModel @Inject constructor(
     metadata: TrackMetadataHelper,
     likedDao: LikedDao,
     private val hiddenTracksRepository: HiddenTracksRepository,
+    cache: LandingPageCache,
 ) : ViewModel() {
-    private val coordinator = HomeFeedCoordinator(client, sessions, viewModelScope)
+    private val coordinator = HomeFeedCoordinator(client, sessions, cache, viewModelScope)
     val uiState = coordinator.state
     val trackMetadata = HomeTrackMetadata(uiState, sessions, viewModelScope) { uris ->
         withContext(Dispatchers.IO) { metadata.getTrackMetadata(uris) }

@@ -178,7 +178,7 @@ fun SharedTransitionScope.HomeScreen(
                 }
 
                 when {
-                    state.lease == null -> item(key = "login") {
+                    state.lease == null && !state.hasContent -> item(key = "login") {
                         HomeMessage(
                             title = stringResource(if (loggedIn) R.string.home_connecting else R.string.connect_to_spotify),
                             message = stringResource(

@@ -322,7 +322,7 @@ fun SharedTransitionScope.SearchScreen(
                     )
 
                     query.isBlank() -> {
-                        if (!isLoggedIn) {
+                        if (!isLoggedIn && browse.page == null) {
                             item(key = "logged_out") {
                                 SearchMessage(
                                     icon = Icons.Rounded.NoAccounts,

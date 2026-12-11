@@ -23,6 +23,7 @@ import app.musique.data.dao.LikedDao
 import app.musique.data.metadata.Metadata
 import app.musique.data.repository.CollectionLease
 import app.musique.data.repository.CollectionSessionState
+import app.musique.data.repository.LandingPageCache
 import app.musique.data.repository.SearchRepository
 import app.musique.data.repository.SettingsRepository
 import app.musique.playback.PlaybackStateHolder
@@ -47,6 +48,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -92,6 +94,7 @@ class SearchViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val likedDao: LikedDao,
     private val collectionSessions: CollectionSessionState,
+    private val landingCache: LandingPageCache,
 ) : ViewModel() {
     private val queryFlow = MutableStateFlow("")
 
@@ -134,8 +137,21 @@ class SearchViewModel @Inject constructor(
         }
         // The landing page follows the playback login: load it once a login is there.
         viewModelScope.launch {
-            collectionSessions.current.collectLatest { lease ->
-                if (lease != null && _browse.value.page?.session != lease.session) loadBrowse(lease)
+            var hadSession = false
+            collectionSessions.current.onEach { lease ->
+                browseJob?.cancel()
+                if (lease?.session?.accountId != _browse.value.page?.session?.accountId) {
+                    _browse.value = BrowseUiState(loading = lease != null)
+                }
+            }.collectLatest { lease ->
+                if (lease != null) {
+                    hadSession = true
+                    loadBrowse(lease)
+                } else if (!hadSession) {
+                    val account = landingCache.startupAccount() ?: return@collectLatest
+                    val cached = landingCache.browse(account) ?: return@collectLatest
+                    if (collectionSessions.current.value == null) _browse.value = BrowseUiState(page = cached)
+                }
             }
         }
     }
@@ -237,14 +253,21 @@ class SearchViewModel @Inject constructor(
         _browse.update { it.copy(loading = true, error = false) }
         browseJob = viewModelScope.launch {
             try {
+                if (_browse.value.page == null) {
+                    val cached = landingCache.browse(lease.session.accountId)
+                    collectionSessions.ensureCurrent(lease)
+                    if (cached != null) _browse.value = BrowseUiState(page = cached)
+                }
                 val page = repository.browseAll(lease.session)
                 collectionSessions.ensureSource(lease, page.session)
                 _browse.value = BrowseUiState(page = page)
+                landingCache.saveBrowse(page)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
+                collectionSessions.ensureCurrent(lease)
                 Log.w(TAG, "browse failed", e)
-                _browse.update { it.copy(loading = false, error = true) }
+                _browse.update { it.copy(loading = false, error = it.page == null) }
             }
         }
     }

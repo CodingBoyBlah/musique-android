@@ -30,6 +30,7 @@ data class HomeFeedState(
     val refreshing: Boolean = false,
     val error: String? = null,
     val partial: Boolean = false,
+    val accountId: String? = lease?.session?.accountId,
 ) {
     val hasContent: Boolean get() = shortcuts.isNotEmpty() || sections.isNotEmpty()
 }
@@ -38,6 +39,7 @@ data class HomeFeedState(
 class HomeFeedCoordinator(
     private val client: HomeFeedClient,
     private val sessions: CollectionSessionState,
+    private val cache: LandingPageCache,
     scope: CoroutineScope,
 ) {
     private val _state = MutableStateFlow(HomeFeedState())
@@ -51,13 +53,30 @@ class HomeFeedCoordinator(
 
     init {
         scope.launch {
+            var hadSession = false
             sessions.current.onEach { lease ->
                 // Clear before collectLatest waits for a blocking old JNI call to unwind.
-                lastChips = emptyList()
                 served = null
-                _state.value = HomeFeedState(lease = lease, facet = facet.value, refreshing = lease != null)
+                val previous = _state.value
+                if (lease != null && previous.accountId == lease.session.accountId) {
+                    _state.value = previous.copy(lease = lease)
+                } else {
+                    lastChips = emptyList()
+                    _state.value = HomeFeedState(lease = lease, facet = facet.value, refreshing = lease != null)
+                }
             }.collectLatest { lease ->
-                if (lease == null) return@collectLatest
+                if (lease == null) {
+                    if (!hadSession) {
+                        val account = cache.startupAccount() ?: return@collectLatest
+                        val cached = cache.home(account, facet.value) ?: return@collectLatest
+                        if (sessions.current.value == null) {
+                            lastChips = cached.chips
+                            _state.value = cached.toState(null)
+                        }
+                    }
+                    return@collectLatest
+                }
+                hadSession = true
                 combine(refreshes, facet) { revision, chip -> revision to chip }.collectLatest refresh@{ (revision, chip) ->
                     // Spotify already served this facet for this revision; do not fetch it twice.
                     if (served == (revision to chip)) return@refresh
@@ -65,6 +84,15 @@ class HomeFeedCoordinator(
                         if (it.facet == chip) it.copy(refreshing = true, error = null)
                         // A different chip replaces the shelves instead of showing the old facet under it.
                         else HomeFeedState(lease = lease, facet = chip, chips = lastChips, refreshing = true)
+                    }
+                    if (!_state.value.hasContent) {
+                        val cached = cache.home(lease.session.accountId, chip)
+                        if (cached != null) {
+                            lastChips = cached.chips.ifEmpty { lastChips }
+                            publish(lease) { cached.toState(lease) }
+                        }
+                    } else if (revision == 0L) {
+                        publish(lease) { it.copy(refreshing = false) }
                     }
                     val retries = listOf(3000L, 10000L, 30000L)
                     var attempt = 0
@@ -75,16 +103,8 @@ class HomeFeedCoordinator(
                             sessions.ensureSource(lease, feed.session)
                             if (revision != refreshes.value || chip != facet.value) return@refresh
                             if (feed.chips.isNotEmpty()) lastChips = feed.chips
-                            publish(lease) { HomeFeedState(
-                                lease = lease,
-                                // Spotify drops an unknown facet; show the chip it actually served.
-                                facet = feed.facet,
-                                greeting = feed.greeting,
-                                chips = feed.chips.ifEmpty { lastChips },
-                                shortcuts = feed.shortcuts,
-                                sections = feed.sections,
-                                partial = feed.warnings.isNotEmpty(),
-                            ) }
+                            publish(lease) { feed.toState(lease) }
+                            if (feed.warnings.isEmpty()) cache.saveHome(feed)
                             if (feed.facet != chip) {
                                 served = revision to feed.facet
                                 facet.value = feed.facet
@@ -106,6 +126,17 @@ class HomeFeedCoordinator(
             }
         }
     }
+
+    private fun HomeFeed.toState(lease: CollectionLease?) = HomeFeedState(
+        lease = lease,
+        facet = facet,
+        greeting = greeting,
+        chips = chips.ifEmpty { lastChips },
+        shortcuts = shortcuts,
+        sections = sections,
+        partial = warnings.isNotEmpty(),
+        accountId = session.accountId,
+    )
 
     fun refresh() { refreshes.value += 1 }
 
