@@ -465,6 +465,8 @@ enum SpircCommand {
     /// Provided Track : Is Queued
     GetNextTracks(oneshot::Sender<Option<Vec<(ProvidedTrack, bool)>>>),
     SetQueue(Vec<SpotifyUri>, Option<PlayingTrack>),
+    GetUpcomingQueue(oneshot::Sender<Option<crate::UpcomingQueue>>),
+    UpdateUpcomingQueue(crate::UpcomingQueueAction, oneshot::Sender<bool>),
 }
 
 const CONTEXT_FETCH_THRESHOLD: usize = 2;
@@ -943,6 +945,20 @@ impl Spirc {
         Ok(self
             .commands
             .send(SpircCommand::SetQueue(tracks, playing_track))?)
+    }
+
+    pub async fn upcoming_queue(&self) -> Option<crate::UpcomingQueue> {
+        let (reply, result) = oneshot::channel();
+        self.commands.send(SpircCommand::GetUpcomingQueue(reply)).ok()?;
+        result.await.ok().flatten()
+    }
+
+    pub async fn update_upcoming_queue(&self, action: crate::UpcomingQueueAction) -> bool {
+        let (reply, result) = oneshot::channel();
+        if self.commands.send(SpircCommand::UpdateUpcomingQueue(action, reply)).is_err() {
+            return false;
+        }
+        result.await.unwrap_or(false)
     }
 }
 
@@ -1503,6 +1519,24 @@ impl SpircTask {
             }
             SpircCommand::SetQueue(tracks, playing_track) => {
                 self.handle_set_queue(tracks, playing_track).await?
+            }
+            SpircCommand::GetUpcomingQueue(reply) => {
+                let snapshot = self.connect_state.is_active()
+                    .then(|| crate::UpcomingQueue::from_player(self.connect_state.player()));
+                let _ = reply.send(snapshot);
+                return Ok(());
+            }
+            SpircCommand::UpdateUpcomingQueue(action, reply) => {
+                if reply.is_closed() {
+                    return Ok(());
+                }
+                let updated = self.connect_state.update_upcoming(action);
+                let _ = reply.send(updated);
+                if !updated {
+                    return Ok(());
+                }
+                self.add_autoplay_resolving_when_required();
+                self.emit_set_queue_event();
             }
         };
 

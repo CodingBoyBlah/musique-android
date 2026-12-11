@@ -6,6 +6,9 @@ pub(super) mod provider;
 mod restrictions;
 mod tracks;
 mod transfer;
+mod upcoming_queue;
+
+pub use upcoming_queue::{UpcomingQueue, UpcomingQueueAction, UpcomingTrack};
 
 use crate::{
     core::{

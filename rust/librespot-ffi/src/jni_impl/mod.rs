@@ -9,6 +9,7 @@ mod canvas;
 mod jam;
 mod oauth;
 mod playlist;
+mod queue_snapshot;
 mod social;
 pub mod playback;
 pub mod session;

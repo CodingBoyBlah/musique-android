@@ -449,7 +449,9 @@ impl<'ct> ConnectState {
         }
 
         let next_tracks = self.next_tracks_mut();
-        if let Some(next_not_queued_track) = next_tracks.iter().position(|t| !t.is_queue()) {
+        if let Some(next_not_queued_track) = next_tracks.iter().position(|t| {
+            !t.is_queue() || super::upcoming_queue::is_smart(t)
+        }) {
             next_tracks.insert(next_not_queued_track, track);
         } else {
             next_tracks.push(track)
