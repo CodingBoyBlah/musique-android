@@ -6,6 +6,7 @@ import app.musique.core.AuthManager
 import app.musique.core.AuthStateEvent
 import app.musique.core.AuthStateEventBus
 import app.musique.core.UserProfile
+import app.musique.core.downloads.DownloadManager
 import app.musique.core.home.HomeItem
 import app.musique.core.home.NativeHomeFeedClient
 import app.musique.core.home.playHomeItem
@@ -55,8 +56,12 @@ class HomeViewModel @Inject constructor(
     likedDao: LikedDao,
     private val hiddenTracksRepository: HiddenTracksRepository,
     cache: LandingPageCache,
+    downloads: DownloadManager,
 ) : ViewModel() {
-    private val coordinator = HomeFeedCoordinator(client, sessions, cache, viewModelScope)
+    private val _isPlaybackLoggedIn = MutableStateFlow(false)
+    val isPlaybackLoggedIn = _isPlaybackLoggedIn.asStateFlow()
+    val online = downloads.isOnline
+    private val coordinator = HomeFeedCoordinator(client, sessions, cache, viewModelScope, online, isPlaybackLoggedIn)
     val uiState = coordinator.state
     val trackMetadata = HomeTrackMetadata(uiState, sessions, viewModelScope) { uris ->
         withContext(Dispatchers.IO) { metadata.getTrackMetadata(uris) }
@@ -71,8 +76,6 @@ class HomeViewModel @Inject constructor(
     val username = _username.asStateFlow()
     private val _userImageUrl = MutableStateFlow<String?>(null)
     val userImageUrl = _userImageUrl.asStateFlow()
-    private val _isPlaybackLoggedIn = MutableStateFlow(false)
-    val isPlaybackLoggedIn = _isPlaybackLoggedIn.asStateFlow()
     val currentAudio = playback.state.map { it.currentAudio }.distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
     val isPlaying = playback.state.map { it.isPlaying }.distinctUntilChanged()

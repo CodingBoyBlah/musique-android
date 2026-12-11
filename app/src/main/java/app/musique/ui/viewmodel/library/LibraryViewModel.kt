@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.musique.core.EpisodeDetails
 import app.musique.core.SpClient
+import app.musique.core.downloads.DownloadManager
 import app.musique.core.library.LibraryChip
 import app.musique.core.library.LibraryClient
 import app.musique.core.library.LibraryEntry
@@ -20,6 +21,7 @@ import app.musique.core.model.toPlayableAudio
 import app.musique.core.spirc.SpircController
 import app.musique.core.spirc.SpircWrapper
 import app.musique.data.metadata.Metadata
+import app.musique.data.repository.CollectionSessionState
 import app.musique.data.repository.LikedRepository
 import app.musique.data.repository.PlaylistEditor
 import app.musique.data.repository.PlaylistLibraryChanges
@@ -40,6 +42,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -69,6 +72,7 @@ data class LibraryUiState(
     val isLoading: Boolean = true,
     val isLoadingMore: Boolean = false,
     val error: String? = null,
+    val offline: Boolean = false,
     /** Musique's own on-device chips (e.g. Downloaded), shown after Spotify's. */
     val localFilters: List<LocalChip> = emptyList(),
     val selectedLocalFilter: String? = null,
@@ -108,6 +112,8 @@ class LibraryViewModel @Inject constructor(
     private val playbackStateHolder: PlaybackStateHolder,
     private val likedRepository: LikedRepository,
     private val playlistEditor: PlaylistEditor,
+    private val downloads: DownloadManager,
+    private val sessions: CollectionSessionState,
     private val localFilters: Set<@JvmSuppressWildcards LocalLibraryFilter>,
 ) : ViewModel() {
 
@@ -128,6 +134,7 @@ class LibraryViewModel @Inject constructor(
     val isRefreshing = MutableStateFlow(false)
 
     private var started = false
+    private var viewLoaded = false
     private var loadJob: Job? = null
     private val queryFlow = MutableStateFlow("")
 
@@ -164,6 +171,12 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch {
             queryFlow.drop(1).debounce(300).distinctUntilChanged().collect { reload(showSpinner = false) }
         }
+        viewModelScope.launch {
+            combine(downloads.isOnline, sessions.current) { online, lease -> lease.takeIf { online } }
+                .distinctUntilChanged().collect {
+                    if (viewLoaded) reload(showSpinner = false)
+                }
+        }
     }
 
     /** Starts the root library (null) or one folder's contents. Safe to call on every composition. */
@@ -180,12 +193,17 @@ class LibraryViewModel @Inject constructor(
             _state.update {
                 it.copy(sort = view.sort, grid = view.grid, selectedFilters = view.filters)
             }
-            library.cached(view.filters, view.sort, folderUri)?.let { cached ->
+            cachedPage(_state.value)?.let { cached ->
                 if (_state.value.items.isEmpty()) applyPage(cached, append = false, isLoading = true)
             }
+            viewLoaded = true
             reload(showSpinner = _state.value.items.isEmpty())
         }
     }
+
+    private suspend fun cachedPage(state: LibraryUiState): LibraryPage? =
+        library.cached(state.selectedFilters, state.sort, state.folderUri)
+            ?: state.sort?.let { library.cached(state.selectedFilters, null, state.folderUri) }
 
     private fun applyPage(page: LibraryPage, append: Boolean, isLoading: Boolean = false) {
         _state.update { current ->
@@ -211,8 +229,18 @@ class LibraryViewModel @Inject constructor(
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             val s = _state.value
-            if (showSpinner) _state.update { it.copy(isLoading = true, error = null) }
+            val offline = !downloads.hasConnection || downloads.offlineMode.value || sessions.current.value == null
+            _state.update { it.copy(offline = offline, isLoading = !offline && showSpinner, error = null) }
             try {
+                if (offline) {
+                    val cached = cachedPage(s)
+                    if (cached != null) {
+                        val items = cached.items.filter { it.name.contains(s.query, ignoreCase = true) }
+                        applyPage(cached.copy(items = items), append = false, isLoading = true)
+                        _state.update { it.copy(isLoading = false) }
+                    }
+                    return@launch
+                }
                 val page = library.page(s.selectedFilters, s.sort, s.query, s.folderUri, 0, PAGE_SIZE)
                 // Spotify drops filters it no longer offers (e.g. a sub-filter after the main one changed).
                 applyPage(page, append = false)
@@ -230,7 +258,7 @@ class LibraryViewModel @Inject constructor(
 
     fun loadMore() {
         val s = _state.value
-        if (s.isLoading || s.isLoadingMore || !s.hasMore) return
+        if (s.offline || s.isLoading || s.isLoadingMore || !s.hasMore) return
         _state.update { it.copy(isLoadingMore = true) }
         viewModelScope.launch {
             try {

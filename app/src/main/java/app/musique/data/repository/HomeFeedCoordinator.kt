@@ -11,9 +11,11 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -41,6 +43,8 @@ class HomeFeedCoordinator(
     private val sessions: CollectionSessionState,
     private val cache: LandingPageCache,
     scope: CoroutineScope,
+    online: Flow<Boolean>,
+    signedIn: Flow<Boolean>,
 ) {
     private val _state = MutableStateFlow(HomeFeedState())
     val state = _state.asStateFlow()
@@ -53,30 +57,30 @@ class HomeFeedCoordinator(
 
     init {
         scope.launch {
-            var hadSession = false
-            sessions.current.onEach { lease ->
-                // Clear before collectLatest waits for a blocking old JNI call to unwind.
+            combine(sessions.current, online, signedIn) { lease, connected, loggedIn ->
+                lease.takeIf { connected && loggedIn } to loggedIn
+            }.distinctUntilChanged().onEach { (lease, loggedIn) ->
                 served = null
                 val previous = _state.value
-                if (lease != null && previous.accountId == lease.session.accountId) {
-                    _state.value = previous.copy(lease = lease)
+                val account = lease?.session?.accountId ?: if (loggedIn) cache.startupAccount() else null
+                if (account != null && previous.accountId == account) {
+                    _state.value = previous.copy(lease = lease, refreshing = false, error = null)
                 } else {
                     lastChips = emptyList()
                     _state.value = HomeFeedState(lease = lease, facet = facet.value, refreshing = lease != null)
                 }
-            }.collectLatest { lease ->
+            }.collectLatest { (lease, loggedIn) ->
                 if (lease == null) {
-                    if (!hadSession) {
-                        val account = cache.startupAccount() ?: return@collectLatest
-                        val cached = cache.home(account, facet.value) ?: return@collectLatest
-                        if (sessions.current.value == null) {
-                            lastChips = cached.chips
-                            _state.value = cached.toState(null)
-                        }
+                    if (!loggedIn) return@collectLatest
+                    val account = cache.startupAccount() ?: return@collectLatest
+                    facet.collectLatest offline@{ chip ->
+                        if (_state.value.facet == chip && _state.value.hasContent) return@offline
+                        val cached = cache.home(account, chip)
+                        if (cached != null) lastChips = cached.chips.ifEmpty { lastChips }
+                        _state.value = cached?.toState(null) ?: HomeFeedState(facet = chip, chips = lastChips, accountId = account)
                     }
                     return@collectLatest
                 }
-                hadSession = true
                 combine(refreshes, facet) { revision, chip -> revision to chip }.collectLatest refresh@{ (revision, chip) ->
                     // Spotify already served this facet for this revision; do not fetch it twice.
                     if (served == (revision to chip)) return@refresh

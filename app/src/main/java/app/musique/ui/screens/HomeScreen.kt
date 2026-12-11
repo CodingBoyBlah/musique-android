@@ -106,6 +106,7 @@ fun SharedTransitionScope.HomeScreen(
     val state = viewModel.uiState.collectAsState().value
     val avatar by viewModel.userImageUrl.collectAsState()
     val loggedIn by viewModel.isPlaybackLoggedIn.collectAsState()
+    val online by viewModel.online.collectAsState(initial = true)
     val current by viewModel.currentAudio.collectAsState()
     val playing by viewModel.isPlaying.collectAsState()
     val jam = viewModel.jam.collectAsState().value
@@ -114,9 +115,10 @@ fun SharedTransitionScope.HomeScreen(
     val tracks = metadata.takeIf { it.lease == state.lease }?.tracks.orEmpty()
 
     val listState = rememberLazyListState()
+    val showOffline = loggedIn && (!online || state.lease == null) && state.hasContent
     val showLogin = state.lease == null && !state.hasContent
     val showChips = state.chips.isNotEmpty()
-    val showWarning = state.error != null || state.partial
+    val showWarning = !showOffline && (state.error != null || state.partial)
     val showShortcuts = state.shortcuts.isNotEmpty()
     val showShortcutsLoading = state.refreshing && !state.hasContent
     val showIdleJam = jam == null && state.facet.isEmpty()
@@ -135,6 +137,7 @@ fun SharedTransitionScope.HomeScreen(
             add("login")
         } else {
             if (showChips) add("chips")
+            if (showOffline) add("offline")
             if (showWarning) add("warning")
             if (showShortcuts) add("shortcuts")
             else if (showShortcutsLoading) add("shortcuts_loading")
@@ -246,6 +249,16 @@ fun SharedTransitionScope.HomeScreen(
                             }
                         }
 
+                        if (showOffline) {
+                            item(key = "offline") {
+                                Text(
+                                    stringResource(R.string.downloads_offline_title),
+                                    style = MusiqueType.rowSubtitle,
+                                    color = MusiqueColors.textSecondary,
+                                    modifier = Modifier.padding(horizontal = MusiqueDimens.screenPadding, vertical = 8.dp),
+                                )
+                            }
+                        }
                         if (showWarning) {
                             item(key = "warning") {
                                 Surface(
