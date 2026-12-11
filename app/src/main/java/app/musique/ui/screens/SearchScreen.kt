@@ -76,6 +76,7 @@ import androidx.navigation3.runtime.NavKey
 import app.musique.R
 import app.musique.ScreenBottomPadding
 import app.musique.core.model.toOutifyUri
+import app.musique.core.search.BrowsePage
 import app.musique.core.search.SearchFilter
 import app.musique.core.search.SearchItem
 import app.musique.core.search.SearchResults
@@ -86,6 +87,8 @@ import app.musique.core.search.toTrack
 import app.musique.fabBottomPadding
 import app.musique.ui.GlobalPopupController
 import app.musique.ui.PopupSpec
+import app.musique.ui.components.KeepLandingScrollPosition
+import app.musique.ui.components.landingItemKeys
 import app.musique.ui.components.musique.CapsuleSearchField
 import app.musique.ui.components.musique.FloatingRoundButton
 import app.musique.ui.components.musique.LargeTitleTopBar
@@ -94,6 +97,7 @@ import app.musique.ui.components.musique.TopBarIconButton
 import app.musique.ui.components.musique.rememberCollapseFraction
 import app.musique.ui.components.navigation.Route
 import app.musique.ui.components.rows.SwipeableTrackRowConfigured
+import app.musique.ui.screens.search.BrowseCategoryRow
 import app.musique.ui.screens.search.SearchEntityRow
 import app.musique.ui.screens.search.SearchHeaderAction
 import app.musique.ui.screens.search.SearchLoadingRow
@@ -142,6 +146,25 @@ fun SharedTransitionScope.SearchScreen(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val query = state.query
     val results = state.results?.takeIf { query.isNotBlank() }
+    val browsePage = browse.page
+    val browseSectionKeys = remember(browsePage) {
+        browsePage?.sections.orEmpty().landingItemKeys { section ->
+            section.uri.ifBlank { "${section.kind}:${section.title}" }
+        }
+    }
+    val browseItemKeys = remember(browsePage, browseSectionKeys) {
+        buildList {
+            browsePage?.sections?.forEachIndexed { index, section ->
+                val sectionKey = browseSectionKeys[index]
+                add("browse_header_$sectionKey")
+                for (tileIndex in section.tiles.indices step 2) {
+                    add(browseRowKey(sectionKey, section.tiles[tileIndex].uri))
+                }
+                if (section.items.isNotEmpty()) add("browse_items_$sectionKey")
+            }
+        }
+    }
+    KeepLandingScrollPosition(listState, browseItemKeys.takeIf { query.isBlank() && !fieldFocused })
 
     val showScrollToTop by remember {
         derivedStateOf { listState.firstVisibleItemIndex > 4 }
@@ -333,7 +356,8 @@ fun SharedTransitionScope.SearchScreen(
                             }
                         } else {
                             browseLanding(
-                                browse = browse.page,
+                                browse = browsePage,
+                                sectionKeys = browseSectionKeys,
                                 loading = browse.loading,
                                 error = browse.error,
                                 onRetry = viewModel::retryBrowse,
@@ -530,7 +554,8 @@ private fun LazyListScope.recentSearches(
 
 /** The landing page: Spotify's own browse sections (Start browsing, Browse all...) as tiles. */
 private fun LazyListScope.browseLanding(
-    browse: app.musique.core.search.BrowsePage?,
+    browse: BrowsePage?,
+    sectionKeys: List<String>,
     loading: Boolean,
     error: Boolean,
     onRetry: () -> Unit,
@@ -553,27 +578,32 @@ private fun LazyListScope.browseLanding(
         return
     }
     browse.sections.forEachIndexed { index, section ->
-        item(key = "browse_header_${index}_${section.uri}") {
+        val sectionKey = sectionKeys[index]
+        item(key = "browse_header_$sectionKey") {
             SearchSectionHeader(text = section.title.ifBlank { stringResource(R.string.search_browse_all) })
         }
         if (section.tiles.isNotEmpty()) {
-            browseCategoryGrid(
-                tiles = section.tiles.map { browseTileItem(it.title, it.imageUrl, it.color, it.uri) },
-                keyPrefix = "browse_${index}",
-            ) { tile -> tile.uri?.let { onTile(it, tile.title, section.tiles.firstOrNull { t -> t.uri == it }?.color) } }
+            val rows = section.tiles.chunked(2)
+            itemsIndexed(rows, key = { _, row -> browseRowKey(sectionKey, row.first().uri) }) { _, row ->
+                BrowseCategoryRow(row.map { browseTileItem(it.title, it.imageUrl, it.color, it.uri) }) { tile ->
+                    row.firstOrNull { it.uri == tile.uri }?.let { onTile(it.uri, it.title, it.color) }
+                }
+            }
         }
         if (section.items.isNotEmpty()) {
-            item(key = "browse_items_${index}_${section.uri}") {
+            item(key = "browse_items_$sectionKey") {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = MusiqueDimens.screenPadding),
                     horizontalArrangement = Arrangement.spacedBy(MusiqueDimens.cardSpacing),
                 ) {
-                    itemsIndexed(section.items, key = { i, item -> "${i}_${item.uri}" }) { _, item -> card(item) }
+                    itemsIndexed(section.items, key = { _, item -> item.uri }) { _, item -> card(item) }
                 }
             }
         }
     }
 }
+
+private fun browseRowKey(sectionKey: String, tileUri: String): String = "browse_row_${sectionKey}_$tileUri"
 
 /** "All": the Top result, the rest of Spotify's top hits, Featuring, then a taste of every category. */
 private fun LazyListScope.allResults(

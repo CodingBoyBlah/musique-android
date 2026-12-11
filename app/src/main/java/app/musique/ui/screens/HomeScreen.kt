@@ -47,6 +47,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,8 +75,10 @@ import app.musique.data.setting.LocalUiSettings
 import app.musique.ui.GlobalPopupController
 import app.musique.ui.PopupSpec
 import app.musique.ui.components.HomeJamCard
+import app.musique.ui.components.KeepLandingScrollPosition
 import app.musique.ui.components.SkeletonBox
 import app.musique.ui.components.SmartImage
+import app.musique.ui.components.landingItemKeys
 import app.musique.ui.components.musique.GroupedTrackList
 import app.musique.ui.components.musique.LargeTitleTopBar
 import app.musique.ui.components.musique.PortraitCard
@@ -100,17 +103,54 @@ fun SharedTransitionScope.HomeScreen(
     viewModel: HomeViewModel,
     onShowJam: () -> Unit,
 ) {
-    val state by viewModel.uiState.collectAsState()
+    val state = viewModel.uiState.collectAsState().value
     val avatar by viewModel.userImageUrl.collectAsState()
     val loggedIn by viewModel.isPlaybackLoggedIn.collectAsState()
     val current by viewModel.currentAudio.collectAsState()
     val playing by viewModel.isPlaying.collectAsState()
-    val jam by viewModel.jam.collectAsState()
+    val jam = viewModel.jam.collectAsState().value
     val metadata by viewModel.trackMetadata.collectAsState()
     val likedIds by viewModel.likedIds.collectAsState()
     val tracks = metadata.takeIf { it.lease == state.lease }?.tracks.orEmpty()
 
     val listState = rememberLazyListState()
+    val showLogin = state.lease == null && !state.hasContent
+    val showChips = state.chips.isNotEmpty()
+    val showWarning = state.error != null || state.partial
+    val showShortcuts = state.shortcuts.isNotEmpty()
+    val showShortcutsLoading = state.refreshing && !state.hasContent
+    val showIdleJam = jam == null && state.facet.isEmpty()
+    val showSectionsLoading = state.sections.isEmpty() && state.refreshing
+    val showEmpty = !state.hasContent && !state.refreshing && state.error == null
+    val sectionKeys = remember(state.sections) {
+        state.sections.landingItemKeys { section ->
+            // Older cached shelves without a Spotify URI use "home-<index>".
+            section.id.takeUnless { it.isBlank() || it.startsWith("home-") }
+                ?: "${section.kind}:${section.title}:${section.header?.uri.orEmpty()}"
+        }
+    }
+    KeepLandingScrollPosition(listState, buildList {
+        if (jam != null) add("jam_active")
+        if (showLogin) {
+            add("login")
+        } else {
+            if (showChips) add("chips")
+            if (showWarning) add("warning")
+            if (showShortcuts) add("shortcuts")
+            else if (showShortcutsLoading) add("shortcuts_loading")
+            if (showIdleJam) add("jam_idle")
+            for (key in sectionKeys) {
+                add("section_header_$key")
+                add("section_body_$key")
+            }
+            if (showSectionsLoading) {
+                add("sections_loading_header")
+                add("sections_loading")
+            }
+            if (showEmpty) add("empty")
+            add("source")
+        }
+    })
     val collapseFraction = rememberCollapseFraction(listState)
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val screenshotMode = LocalUiSettings.current.screenshotMode
@@ -182,7 +222,7 @@ fun SharedTransitionScope.HomeScreen(
                 }
 
                 when {
-                    state.lease == null && !state.hasContent -> item(key = "login") {
+                    showLogin -> item(key = "login") {
                         HomeMessage(
                             title = stringResource(if (loggedIn) R.string.home_connecting else R.string.connect_to_spotify),
                             message = stringResource(
@@ -196,7 +236,7 @@ fun SharedTransitionScope.HomeScreen(
 
                     else -> {
                         // Spotify's filter chips: All / Music / Podcasts (and a chip's own sub chips).
-                        if (state.chips.isNotEmpty()) {
+                        if (showChips) {
                             item(key = "chips") {
                                 HomeChipsRow(
                                     chips = state.chips,
@@ -206,7 +246,7 @@ fun SharedTransitionScope.HomeScreen(
                             }
                         }
 
-                        if (state.error != null || state.partial) {
+                        if (showWarning) {
                             item(key = "warning") {
                                 Surface(
                                     color = MusiqueColors.cardRaised,
@@ -246,7 +286,7 @@ fun SharedTransitionScope.HomeScreen(
                         }
 
                         // The shortcuts grid: Spotify's 8 recent and heavy-rotation items, two per row.
-                        if (state.shortcuts.isNotEmpty()) {
+                        if (showShortcuts) {
                             item(key = "shortcuts") {
                                 ShortcutsGrid(
                                     items = state.shortcuts.take(8),
@@ -255,11 +295,11 @@ fun SharedTransitionScope.HomeScreen(
                                     onLongClick = longPress,
                                 )
                             }
-                        } else if (state.refreshing && !state.hasContent) {
+                        } else if (showShortcutsLoading) {
                             item(key = "shortcuts_loading") { ShortcutsGridSkeleton() }
                         }
 
-                        if (jam == null && state.facet.isEmpty()) {
+                        if (showIdleJam) {
                             item(key = "jam_idle") {
                                 HomeJamCard(
                                     jam = null,
@@ -271,11 +311,12 @@ fun SharedTransitionScope.HomeScreen(
 
                         // Every shelf Spotify's home returns, in its order, with its own titles.
                         state.sections.forEachIndexed { index, section ->
+                            val sectionKey = sectionKeys[index]
                             val (prefix, title) = splitSectionTitle(section.title)
                             val eyebrow = section.subtitle.takeIf { it.isNotBlank() && prefix == null } ?: prefix
                             val seedImage = section.header?.imageUrl
                                 ?: if (prefix != null) section.items.firstOrNull()?.let { resolveHomeArtwork(it, tracks) } else null
-                            item(key = "section_header_${index}_${section.id}") {
+                            item(key = "section_header_$sectionKey") {
                                 SectionHeader(
                                     modifier = HomeHeaderSpacing,
                                     title = title,
@@ -288,7 +329,7 @@ fun SharedTransitionScope.HomeScreen(
                                     },
                                 )
                             }
-                            item(key = "section_body_${index}_${section.id}") {
+                            item(key = "section_body_$sectionKey") {
                                 // Cider's tall portrait cards lead the page; the rest are square shelves.
                                 if (index == 0 && section.items.any { it.kind != "track" }) {
                                     PortraitCarousel(
@@ -311,7 +352,7 @@ fun SharedTransitionScope.HomeScreen(
                             }
                         }
 
-                        if (state.sections.isEmpty() && state.refreshing) {
+                        if (showSectionsLoading) {
                             item(key = "sections_loading_header") {
                                 SkeletonBox(
                                     modifier = HomeHeaderSpacing
@@ -324,7 +365,7 @@ fun SharedTransitionScope.HomeScreen(
                             item(key = "sections_loading") { PortraitCarouselSkeleton() }
                         }
 
-                        if (!state.hasContent && !state.refreshing && state.error == null) {
+                        if (showEmpty) {
                             item(key = "empty") {
                                 HomeMessage(
                                     title = stringResource(R.string.home_feed_empty),

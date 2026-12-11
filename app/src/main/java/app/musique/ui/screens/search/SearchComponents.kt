@@ -183,24 +183,29 @@ fun LazyListScope.browseCategoryGrid(
     onTileClick: (BrowseTileItem) -> Unit,
 ) {
     itemsIndexed(tiles.chunked(2), key = { index, row -> "${keyPrefix}_${index}_${row.first().uri ?: row.first().title}" }) { _, row ->
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = MusiqueDimens.screenPadding)
-                .padding(bottom = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            row.forEach { tile ->
-                BrowseCategoryTile(
-                    title = tile.title,
-                    imageUrl = tile.imageUrl,
-                    color = tile.color,
-                    onClick = { onTileClick(tile) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            if (row.size == 1) Spacer(Modifier.weight(1f))
+        BrowseCategoryRow(row, onTileClick)
+    }
+}
+
+@Composable
+internal fun BrowseCategoryRow(row: List<BrowseTileItem>, onTileClick: (BrowseTileItem) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = MusiqueDimens.screenPadding)
+            .padding(bottom = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        row.forEach { tile ->
+            BrowseCategoryTile(
+                title = tile.title,
+                imageUrl = tile.imageUrl,
+                color = tile.color,
+                onClick = { onTileClick(tile) },
+                modifier = Modifier.weight(1f),
+            )
         }
+        if (row.size == 1) Spacer(Modifier.weight(1f))
     }
 }
 
