@@ -1,5 +1,9 @@
 package app.musique.ui.screens.library.album
 
+import app.musique.core.downloads.DownloadCollection
+import app.musique.core.downloads.DownloadKind
+import app.musique.ui.components.musique.DownloadButton
+
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SharedTransitionScope
@@ -233,6 +237,10 @@ fun SharedTransitionScope.AlbumDetailScreen(
                     item(key = "album_actions") {
                         PlayShuffleRow(
                             onPlayClick = {
+                                if (spirc.usesOfflinePlayback) {
+                                    spirc.load(album.toSpotifyUri())
+                                    return@PlayShuffleRow
+                                }
                                 val first = tracks.firstOrNull()
                                 if (first != null) {
                                     spirc.load(album.toSpotifyUri(), first.toSpotifyUri())
@@ -242,6 +250,11 @@ fun SharedTransitionScope.AlbumDetailScreen(
                                 }
                             },
                             onShuffleClick = { spirc.shuffleLoad(album.uri) },
+                            download = {
+                                DownloadButton(DownloadCollection(
+                                    album.uri, DownloadKind.ALBUM, album.name, albumArtistsLine, artworkUrl, album.tracks,
+                                ), enabled = album.tracks.isNotEmpty())
+                            },
                             onSaveClick = { viewModel.toggleSave() },
                             isSaved = isSaved,
                             primaryColor = Color.White,
@@ -326,6 +339,7 @@ fun SharedTransitionScope.AlbumDetailScreen(
                                 containerColor = rowContainer,
                             ) {
                                 CiderDetailTrackRow(
+                                    trackUri = track.uri,
                                     trackIndex = pageTrack?.trackNumber?.takeIf { it > 0 }?.minus(1) ?: discIndex,
                                     title = track.name,
                                     durationMs = track.duration,

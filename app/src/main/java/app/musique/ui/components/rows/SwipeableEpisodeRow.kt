@@ -1,5 +1,7 @@
 package app.musique.ui.components.rows
 
+import app.musique.ui.components.musique.DownloadedIndicator
+import app.musique.ui.components.musique.EpisodeDownloadMenu
 import android.annotation.SuppressLint
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -162,7 +164,11 @@ fun SharedTransitionScope.SwipeableEpisodeRowConfigured(
                 onArtworkClick = onArtworkClick,
                 onTitleClick = onTitleClick,
                 onShowNameClick = onShowNameClick,
-                trailingContent = trailingContent
+                trailingContent = {
+                    DownloadedIndicator(episode.uri)
+                    trailingContent?.invoke()
+                    EpisodeDownloadMenu(episode, artworkUrl)
+                }
             )
         }
     }

@@ -67,6 +67,7 @@ fun PlayShuffleRow(
     secondaryColor: Color = MusiqueColors.fillOnArtwork,
     onSecondaryColor: Color = MusiqueColors.textPrimary,
     enabled: Boolean = true,
+    download: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -150,6 +151,7 @@ fun PlayShuffleRow(
                     modifier = Modifier.size(22.dp),
                 )
             }
+            download?.invoke()
         }
     } else {
         Row(
@@ -218,6 +220,7 @@ fun PlayShuffleRow(
                     )
                 }
             }
+            download?.invoke()
         }
     }
 }

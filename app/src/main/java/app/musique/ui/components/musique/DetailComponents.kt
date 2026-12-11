@@ -295,6 +295,7 @@ fun CiderDetailTrackRow(
     onLongClick: (() -> Unit)? = null,
     onArtworkClick: (() -> Unit)? = null,
     trailingAccessory: (@Composable () -> Unit)? = null,
+    trackUri: String? = null,
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -385,6 +386,7 @@ fun CiderDetailTrackRow(
                         modifier = Modifier.size(15.dp),
                     )
                 }
+                DownloadedIndicator(trackUri, Modifier.padding(start = 5.dp))
             }
             if (!subtitle.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(2.dp))

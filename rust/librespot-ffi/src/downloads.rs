@@ -78,16 +78,47 @@ static INDEX_LOCK: Mutex<()> = Mutex::new(());
 /// Cancel flags of downloads in progress, by uri.
 static RUNNING: Lazy<Mutex<HashMap<String, Arc<AtomicBool>>>> = Lazy::new(|| Mutex::new(HashMap::new()));
 
+struct RunningDownload<'a> {
+    uri: &'a str,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl<'a> RunningDownload<'a> {
+    fn start(uri: &'a str) -> Result<Self, Error> {
+        let mut running = RUNNING.lock().unwrap();
+        if running.contains_key(uri) {
+            return Err(Error::failed_precondition("download already running"));
+        }
+        let cancelled = Arc::new(AtomicBool::new(false));
+        running.insert(uri.to_owned(), cancelled.clone());
+        Ok(Self { uri, cancelled })
+    }
+
+    fn check(&self) -> Result<(), Error> {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err(Error::unavailable("download cancelled"));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for RunningDownload<'_> {
+    fn drop(&mut self) {
+        RUNNING.lock().unwrap().remove(self.uri);
+    }
+}
+
 /// Remembers the session's freshly built cache and gives it the download location of the account
 /// that last signed in (saved in `downloads/account`), so downloads play offline before any
 /// connection. Called from session setup only.
 pub fn register_cache(cache: &Cache, files_dir: &Path) {
+    let mut current = CACHE.lock().unwrap();
     let account = fs::read_to_string(account_file(files_dir)).ok();
     let location = account.as_deref().and_then(account_dir_name).map(|name| files_dir.join("downloads").join(name));
     if let Err(e) = cache.set_download_location(location) {
         warn!("cannot prepare the downloads dir: {e}");
     }
-    *CACHE.lock().unwrap() = Some((cache.clone(), files_dir.to_owned()));
+    *current = Some((cache.clone(), files_dir.to_owned()));
 }
 
 fn account_file(files_dir: &Path) -> PathBuf {
@@ -97,11 +128,19 @@ fn account_file(files_dir: &Path) -> PathBuf {
 /// Points downloads at `username`'s directory, or at nothing when signed out. Each account only
 /// ever sees (and plays) its own downloads.
 pub fn set_account(username: Option<&str>) -> Result<(), Error> {
-    let guard = CACHE.lock().unwrap();
-    let Some((cache, files_dir)) = guard.as_ref() else { return Ok(()) };
+    let mut guard = CACHE.lock().unwrap();
+    if guard.is_none() {
+        let files_dir = crate::FILES_DIR.get().ok_or_else(|| Error::failed_precondition("files directory unavailable"))?;
+        let cache = Cache::new::<&Path>(None, None, None, None)?;
+        *guard = Some((cache, files_dir.clone()));
+    }
+    let (cache, files_dir) = guard.as_ref().expect("cache initialized above");
     let name = username.and_then(account_dir_name);
     let location = name.as_ref().map(|n| files_dir.join("downloads").join(n));
     if cache.download_location() == location {
+        if username.is_none() {
+            let _ = fs::remove_file(account_file(files_dir));
+        }
         return Ok(());
     }
     fs::create_dir_all(files_dir.join("downloads"))?;
@@ -245,17 +284,18 @@ pub async fn download(
     quality: Quality,
     mut progress: impl FnMut(u64, u64) + Send,
 ) -> Result<Entry, Error> {
-    let username = session.username();
-    if !username.is_empty() && username != "UNKNOWN" {
-        set_account(Some(&username))?;
-    }
-    let cache = session
-        .cache()
-        .map(|c| (**c).clone())
-        .filter(|c| c.download_location().is_some())
+    let job = RunningDownload::start(uri)?;
+    let account = account_dir_name(&session.username())
         .ok_or_else(|| Error::failed_precondition("downloads need a signed-in account"))?;
+    let location = location_or_err()?.download_location()
+        .filter(|dir| dir.file_name().is_some_and(|name| name == account.as_str()))
+        .ok_or_else(|| Error::failed_precondition("the download account changed"))?;
+    // Keep this job's file paths on the same account if the UI signs out while it is running.
+    let cache = Cache::new::<&Path>(None, None, None, None)?;
+    cache.set_download_location(Some(location))?;
     let spotify_uri = SpotifyUri::from_uri(uri)?;
     let (played, files) = refresh_metadata(session, &cache, &spotify_uri).await?;
+    job.check()?;
 
     let existing = files.iter().find(|(_, id)| cache.is_downloaded(**id)).map(|(f, id)| (*f, *id));
     let (format, file_id) = match existing {
@@ -271,17 +311,14 @@ pub async fn download(
     if cache.audio_key(file_id).is_none() {
         let id: SpotifyId = (&played).try_into()?;
         let key = session.audio_key().request(id, file_id).await?;
+        job.check()?;
         cache.save_audio_key(file_id, &key.0)?;
     }
 
     let size = if existing.is_some() {
         cache.download_path(file_id).and_then(|p| fs::metadata(p).ok()).map(|m| m.len()).unwrap_or_default()
     } else {
-        let cancel = Arc::new(AtomicBool::new(false));
-        RUNNING.lock().unwrap().insert(uri.to_owned(), cancel.clone());
-        let result = fetch_file(session, &cache, file_id, &cancel, &mut progress).await;
-        RUNNING.lock().unwrap().remove(uri);
-        result?
+        fetch_file(session, &cache, file_id, &job.cancelled, &mut progress).await?
     };
     progress(size, size);
 
@@ -352,9 +389,10 @@ pub fn remove(uris: &[String]) -> Result<(), Error> {
                 cache.remove_download(id)?;
             }
         }
-        cache.remove_metadata(&entry.uri);
-        if let Some(played) = &entry.played_uri {
-            cache.remove_metadata(played);
+        for uri in std::iter::once(entry.uri.as_str()).chain(entry.played_uri.as_deref()) {
+            if !index.values().any(|other| other.uri == uri || other.played_uri.as_deref() == Some(uri)) {
+                cache.remove_metadata(uri);
+            }
         }
     }
     write_index(&cache, &index)

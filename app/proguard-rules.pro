@@ -14,3 +14,7 @@
 -keep interface app.musique.core.jam.JamRequestCallback { *; }
 -keepclassmembers class * implements app.musique.core.jam.JamCallback { *; }
 -keepclassmembers class * implements app.musique.core.jam.JamRequestCallback { *; }
+
+-keep class app.musique.core.downloads.DownloadsNative { *; }
+-keep interface app.musique.core.downloads.DownloadsListener { *; }
+-keepclassmembers class * implements app.musique.core.downloads.DownloadsListener { *; }

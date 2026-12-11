@@ -1,5 +1,9 @@
 package app.musique.ui.screens.library
 
+import app.musique.core.downloads.DownloadCollection
+import app.musique.core.downloads.DownloadKind
+import app.musique.core.downloads.DownloadedLibraryFilter
+import app.musique.ui.components.musique.DownloadButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -84,6 +88,16 @@ fun androidx.compose.animation.SharedTransitionScope.YourEpisodesScreen(viewMode
                 ),
                 modifier = Modifier.fillMaxSize(),
             ) {
+                item(key = "download") {
+                    DownloadButton(
+                        DownloadCollection(
+                            DownloadedLibraryFilter.YOUR_EPISODES, DownloadKind.YOUR_EPISODES,
+                            stringResource(R.string.ylib_episodes_title),
+                        ),
+                        enabled = episodes.isNotEmpty(),
+                        modifier = Modifier.padding(horizontal = MusiqueDimens.screenPadding),
+                    )
+                }
                 item(key = "search") {
                     CapsuleSearchField(
                         query = query,

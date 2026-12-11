@@ -1,5 +1,9 @@
 package app.musique.ui.screens.library.show
 
+import app.musique.core.downloads.DownloadCollection
+import app.musique.core.downloads.DownloadKind
+import app.musique.ui.components.musique.DownloadButton
+
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SharedTransitionScope
@@ -238,6 +242,9 @@ fun SharedTransitionScope.ShowDetailScreen(
                                     modifier = Modifier.size(22.dp),
                                 )
                             }
+                            DownloadButton(DownloadCollection(
+                                show.uri, DownloadKind.SHOW, show.name, show.publisher, artworkUrl, show.episodes,
+                            ), enabled = show.episodes.isNotEmpty())
                         }
                     }
 

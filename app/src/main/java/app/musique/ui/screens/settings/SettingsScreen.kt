@@ -124,6 +124,8 @@ fun SettingsScreen(
             }
         }
 
+        item(key = "downloads") { DownloadsSettingsSection() }
+
         item {
             SettingsSection {
                 entry {

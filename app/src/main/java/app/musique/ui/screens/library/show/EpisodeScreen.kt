@@ -1,5 +1,11 @@
 package app.musique.ui.screens.library.show
 
+import app.musique.core.downloads.DownloadCollection
+import app.musique.core.downloads.DownloadKind
+import app.musique.ui.components.musique.DownloadButton
+import app.musique.ui.components.musique.EpisodeDownloadMenu
+import androidx.compose.material3.DropdownMenuItem
+
 import android.text.format.DateUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -214,12 +220,27 @@ fun EpisodeScreen(
                             tint = if (state.fullyPlayed) MaterialTheme.colorScheme.primary else MusiqueColors.textPrimary,
                         )
                     }
-                    IconButton(onClick = { shareSpotifyLink(context, episode.uri, episode.name) }) {
-                        Icon(Icons.Rounded.Share, contentDescription = stringResource(R.string.ylib_share), tint = MusiqueColors.textPrimary)
+                    EpisodeDownloadMenu(episode, artworkUrl) { dismiss ->
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.ylib_share)) },
+                            leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
+                            onClick = {
+                                dismiss()
+                                shareSpotifyLink(context, episode.uri, episode.name)
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.ylib_copy_link)) },
+                            leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
+                            onClick = {
+                                dismiss()
+                                copySpotifyLink(context, episode.uri)
+                            },
+                        )
                     }
-                    IconButton(onClick = { copySpotifyLink(context, episode.uri) }) {
-                        Icon(Icons.Rounded.ContentCopy, contentDescription = stringResource(R.string.ylib_copy_link), tint = MusiqueColors.textPrimary)
-                    }
+                    DownloadButton(DownloadCollection(
+                        episode.uri, DownloadKind.EPISODE, episode.name, episode.showName, artworkUrl, listOf(episode.uri),
+                    ))
                     Spacer(Modifier.weight(1f))
                     ActionSquircleButton(
                         onClick = viewModel::playOrPause,

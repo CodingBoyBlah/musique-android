@@ -71,6 +71,12 @@ class OutifyApplication : Application(), SingletonImageLoader.Factory {
     @Inject
     lateinit var exceptionCollector: ExceptionCollector
 
+    /** Offline downloads; started after the native library is initialised. */
+    @Inject
+    lateinit var downloadManager: dagger.Lazy<app.musique.core.downloads.DownloadManager>
+    @Inject
+    lateinit var offlinePlayback: dagger.Lazy<app.musique.core.downloads.OfflinePlayback>
+
     // context.imageLoader must resolve to the Hilt loader so there is one memory and disk cache.
     // An entry point works even if Coil asks before field injection has run.
     override fun newImageLoader(context: PlatformContext): ImageLoader =
@@ -101,6 +107,10 @@ class OutifyApplication : Application(), SingletonImageLoader.Factory {
             LibrespotFfi.libInit(applicationContext)
             spircController.start()
             userProfileCache.start(appScope)
+            if (libraryLoaded) {
+                downloadManager.get().start()
+                offlinePlayback.get().start()
+            }
         }
     }
 }

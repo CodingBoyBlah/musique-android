@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Download toggle on playlists, albums, Liked Songs and episodes -->
+    <string name="download_action_download">Download</string>
+    <string name="download_episode_actions">Episode actions</string>
+    <string name="download_no_items">No downloadable items</string>
+    <string name="download_action_downloaded">Downloaded</string>
+    <string name="download_action_downloading">Downloading</string>
+    <string name="download_cd_download">Download</string>
+    <string name="download_cd_remove">Remove download</string>
+    <string name="download_cd_downloaded">Downloaded</string>
+    <string name="download_waiting_wifi">Waiting for Wi-Fi</string>
+    <string name="download_waiting_network">Waiting for connection</string>
+    <string name="download_progress">%1$d of %2$d downloaded</string>
+    <string name="download_remove_title">Remove from Downloads?</string>
+    <string name="download_remove_message">You won\'t be able to play this offline.</string>
+    <string name="download_remove_confirm">Remove</string>
+    <string name="download_cancel">Cancel</string>
+    <string name="download_started">Downloading</string>
+    <string name="download_needs_premium">Downloads need Spotify Premium</string>
+
+    <!-- Settings → Downloads -->
+    <string name="downloads_settings_title">Downloads</string>
+    <string name="downloads_settings_summary">Quality, cellular and storage</string>
+    <string name="downloads_section_audio">Download audio quality</string>
+    <string name="downloads_quality_normal">Normal</string>
+    <string name="downloads_quality_normal_summary">About 96 kbit/s</string>
+    <string name="downloads_quality_high">High</string>
+    <string name="downloads_quality_high_summary">About 160 kbit/s</string>
+    <string name="downloads_quality_very_high">Very high</string>
+    <string name="downloads_quality_very_high_summary">About 320 kbit/s</string>
+    <string name="downloads_quality_note">Higher quality uses more storage. Songs already downloaded keep their quality.</string>
+    <string name="downloads_cellular_title">Download using cellular</string>
+    <string name="downloads_cellular_summary">Recommended setting: Off</string>
+    <string name="downloads_section_storage">Storage</string>
+    <string name="downloads_storage_downloads">Downloads</string>
+    <string name="downloads_storage_free">Free space</string>
+    <string name="downloads_storage_items">%1$d songs and episodes</string>
+    <string name="downloads_remove_all">Remove all downloads</string>
+    <string name="downloads_remove_all_summary">Remove all the content you have downloaded for offline use.</string>
+    <string name="downloads_remove_all_title">Remove all downloads?</string>
+    <string name="downloads_remove_all_message">You won\'t be able to listen offline until you download again.</string>
+    <string name="downloads_retry_failed">Retry failed downloads</string>
+    <string name="downloads_failed_count">%1$d couldn\'t be downloaded</string>
+
+    <!-- Your Library and offline -->
+    <string name="library_filter_downloaded">Downloaded</string>
+    <string name="downloads_offline_title">You\'re offline</string>
+    <string name="downloads_offline_mode">Offline mode</string>
+    <string name="downloads_offline_message">Only your downloads are available.</string>
+    <string name="downloads_empty_title">No downloads yet</string>
+    <string name="downloads_empty_message">Tap the download button on a playlist, album or episode to listen without a connection.</string>
+    <string name="downloads_not_on_disk">Not downloaded yet</string>
+    <string name="downloads_play">Play</string>
+    <string name="downloads_shuffle">Shuffle</string>
+    <string name="downloads_songs_count">%1$d of %2$d downloaded</string>
+
+    <!-- Notification -->
+    <string name="downloads_notification_channel">Downloads</string>
+    <string name="downloads_notification_title">Downloading for offline</string>
+    <string name="downloads_notification_progress">%1$d of %2$d</string>
+    <string name="downloads_notification_preparing">Preparing</string>
+</resources>

@@ -1,5 +1,9 @@
 package app.musique.ui.screens.library
 
+import app.musique.core.downloads.DownloadCollection
+import app.musique.core.downloads.DownloadKind
+import app.musique.ui.components.musique.DownloadButton
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.fadeIn
@@ -215,12 +219,22 @@ fun SharedTransitionScope.LikedScreen(
                         )
                         PlayShuffleRow(
                             onPlayClick = {
+                                if (spirc.usesOfflinePlayback) {
+                                    spirc.load(OutifyUri.Liked)
+                                    return@PlayShuffleRow
+                                }
                                 tracks.firstOrNull()?.let { first ->
                                     spirc.load(OutifyUri.Liked, first.toSpotifyUri())
                                     viewModel.setAudio(first.toPlayableAudio())
                                 }
                             },
                             onShuffleClick = { spirc.shuffleLoad() },
+                            download = {
+                                DownloadButton(DownloadCollection(
+                                    OutifyUri.Liked.toUriString(), DownloadKind.LIKED_SONGS,
+                                    stringResource(R.string.common_liked_songs),
+                                ), enabled = totalCount > 0)
+                            },
                             primaryColor = MaterialTheme.colorScheme.primary,
                             onPrimaryColor = MaterialTheme.colorScheme.onPrimary,
                             enabled = tracks.isNotEmpty(),

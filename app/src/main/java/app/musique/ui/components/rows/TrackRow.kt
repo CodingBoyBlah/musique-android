@@ -1,5 +1,6 @@
 package app.musique.ui.components.rows
 
+import app.musique.ui.components.musique.DownloadedIndicator
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -100,6 +101,7 @@ fun TrackRow(
     sharedTransitionScope: SharedTransitionScope? = null,
     sharedTransitionKey: String? = "${SharedElementKey.ALBUM_ARTWORK}_${artworkUrl}",
     color: Color = MusiqueColors.cardRaised,
+    trackUri: String? = null,
 ) {
     val imageDp = density.artworkSize()
     val accent = MaterialTheme.colorScheme.primary
@@ -216,6 +218,7 @@ fun TrackRow(
                         modifier = Modifier.size(15.dp),
                     )
                 }
+                DownloadedIndicator(trackUri, Modifier.padding(start = 5.dp))
             }
 
             if (!showAlbumName) {

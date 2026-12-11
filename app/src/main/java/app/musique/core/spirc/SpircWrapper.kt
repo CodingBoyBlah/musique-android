@@ -1,5 +1,6 @@
 package app.musique.core.spirc
 
+import app.musique.core.downloads.OfflinePlayback
 import android.content.Context
 import android.content.Intent
 import android.util.Log
@@ -20,11 +21,14 @@ import app.musique.core.model.OutifyUri
 import app.musique.data.repository.SavedQueueRepository
 import app.musique.data.repository.SettingsRepository
 import app.musique.playback.PlaybackStateHolder
+import app.musique.playback.model.PlaybackOwner
+import app.musique.playback.model.PlaybackState
 import app.musique.services.PlaybackService
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,6 +39,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -44,6 +49,7 @@ import kotlin.time.DurationUnit
 import kotlin.time.toDuration
 
 private const val TAG = "SpircWrapper"
+private const val REBUILD_PRESENTATION_GRACE_MS = 5_000L
 
 @Serializable
 data class QueueTrackDto(
@@ -61,12 +67,15 @@ class SpircWrapper @Inject constructor(
     private val json: Json,
     val connectPlayback: ConnectPlaybackMonitor,
     private val jamGuest: JamGuestRouter,
+    private val offlinePlayback: dagger.Lazy<OfflinePlayback>,
 ) : ISpircWrapper {
     val scope = CoroutineScope(
         Dispatchers.Main.immediate + SupervisorJob()
     )
 
     private val _isUsable = MutableStateFlow(false)
+    private val connectMonitorReady = MutableStateFlow(false)
+    private var offlineTransportActive = false
 
     /**
      * Whether playback commands may be forwarded to the native runtime.
@@ -76,8 +85,12 @@ class SpircWrapper @Inject constructor(
 
     val isUsableFlow: StateFlow<Boolean> = _isUsable.asStateFlow()
 
+    private val _rebuildingPlayback = MutableStateFlow<PlaybackState?>(null)
+    val rebuildingPlayback = _rebuildingPlayback.asStateFlow()
+    private var rebuildPresentationJob: Job? = null
+
     init {
-        connectPlayback.start(isUsableFlow)
+        connectPlayback.start(connectMonitorReady)
         scope.launch {
             playbackStateHolder.state.map { it.owner to (it.currentAudio != null) }.distinctUntilChanged()
                 .collect { (_, hasAudio) ->
@@ -93,6 +106,34 @@ class SpircWrapper @Inject constructor(
                 if (error != null) android.widget.Toast.makeText(context, error, android.widget.Toast.LENGTH_LONG).show()
             }
         }
+        scope.launch {
+            connectPlayback.snapshot.collect { snapshot ->
+                if (snapshot?.isRemote == true) reconcileAudioFocus(local = false)
+                else if (snapshot?.isLocal == true) reconcileAudioFocus(local = true)
+            }
+        }
+    }
+
+    val usesOfflinePlayback: Boolean get() = offlinePlayback.get().requested
+
+    /** Prevent the Connect decoder and state monitor from taking over local offline audio. */
+    @Synchronized
+    internal fun setOfflineTransportActive(active: Boolean) {
+        if (offlineTransportActive == active) return
+        offlineTransportActive = active
+        connectMonitorReady.value = isUsable && !active
+        if (active) {
+            Spirc.setPlaybackPaused(true)
+            if (isUsable && connectPlayback.snapshot.value?.isLocal == true) Spirc.playerPause()
+        }
+    }
+
+    private fun dispatchLoad(play: ConnectPlay, loadLocal: () -> Boolean): Boolean {
+        if (offlineTransportActive) {
+            offlinePlayback.get().stop()
+            return loadLocal()
+        }
+        return dispatchPlaybackLoad(connectPlayback.snapshot.value, play, connectPlayback::submit, loadLocal)
     }
 
     /** Logs who asked for a play or pause, so a stray pause can be traced to its source. */
@@ -130,9 +171,33 @@ class SpircWrapper @Inject constructor(
     fun submitRemote(command: ConnectCommand): Boolean = connectPlayback.submit(command)
 
     /** Reflects a lifecycle state published by [SpircController]. */
+    @Synchronized
     fun onStateChanged(state: SpircState) {
+        rebuildPresentationJob?.cancel()
+        when (state) {
+            SpircState.Rebuilding -> {
+                val playback = playbackStateHolder.state.value
+                val intent = playbackStateHolder.playbackIntent.state.value
+                if (playback.owner == PlaybackOwner.LOCAL && playback.currentAudio != null &&
+                    !offlineTransportActive && !intent.userPaused && (playback.isPlaying || playback.isBuffering ||
+                        intent.focusPaused || intent.focusResumePending)
+                ) {
+                    // Keep the media session visible while Connect has no usable ownership snapshot.
+                    _rebuildingPlayback.value = playback
+                }
+            }
+            SpircState.Ready -> Unit
+            else -> _rebuildingPlayback.value = null
+        }
         _isUsable.value = state.isUsable
-        if (!state.isUsable) connectPlayback.clear()
+        connectMonitorReady.value = state.isUsable && !offlineTransportActive
+        if (!state.isUsable && !offlineTransportActive) connectPlayback.clear()
+        if (state == SpircState.Ready && _rebuildingPlayback.value != null) {
+            rebuildPresentationJob = scope.launch {
+                withTimeoutOrNull(REBUILD_PRESENTATION_GRACE_MS) { connectPlayback.snapshot.first { it != null } }
+                _rebuildingPlayback.value = null
+            }
+        }
     }
 
     @Synchronized
@@ -145,20 +210,40 @@ class SpircWrapper @Inject constructor(
     /** Focus changes must not be mistaken for an explicit Play/Pause action. */
     @Synchronized
     fun pauseForAudioFocus() {
-        tracePlayback("pause for audio focus")
-        if (!playbackStateHolder.localPlaybackAllowed) return
+        val owner = playbackStateHolder.state.value.owner
+        if (owner == PlaybackOwner.REMOTE || (owner != PlaybackOwner.LOCAL && rebuildingPlayback.value == null)) return
+        tracePlayback("reason=audio_focus_pause origin=audio_focus")
         playbackStateHolder.playbackIntent.pauseForAudioFocus()
         Spirc.setPlaybackPaused(true)
         scope.launch { playbackStateHolder.setPlaying(false) }
-        if (isUsable) Spirc.playerPause()
+        if (isUsable && !offlineTransportActive) Spirc.playerPause()
     }
 
     @Synchronized
     fun resumeAfterAudioFocus(): Boolean {
-        if (!playbackStateHolder.localPlaybackAllowed) return false
-        if (!playbackStateHolder.playbackIntent.resumeAfterAudioFocus()) return false
+        if (playbackStateHolder.state.value.owner == PlaybackOwner.REMOTE) {
+            reconcileAudioFocus(local = false)
+            return false
+        }
+        val canResumeNow = playbackStateHolder.localPlaybackAllowed && (isUsable || offlineTransportActive)
+        if (!playbackStateHolder.playbackIntent.resumeAfterAudioFocus(deferResume = !canResumeNow)) return false
+        if (offlineTransportActive) return offlinePlayback.get().resumeDecoder()
         Spirc.setPlaybackPaused(false)
-        return isUsable && Spirc.playerPlay()
+        return canResumeNow && Spirc.playerPlay()
+    }
+
+    @Synchronized
+    private fun reconcileAudioFocus(local: Boolean) {
+        if (offlineTransportActive) return
+        val intent = playbackStateHolder.playbackIntent
+        val state = intent.state.value
+        if (!local) {
+            if (!state.focusPaused && !state.focusResumePending) return
+            intent.clearAudioFocus()
+            Spirc.setPlaybackPaused(!intent.canPlay)
+        } else if (isUsable && playbackStateHolder.localPlaybackAllowed && intent.consumeFocusResume()) {
+            Spirc.playerPlay()
+        }
     }
 
     /**
@@ -170,6 +255,7 @@ class SpircWrapper @Inject constructor(
     @Synchronized
     fun resumeAfterForeignPause(): Boolean {
         if (!playbackStateHolder.localPlaybackAllowed || !playbackStateHolder.playbackIntent.canPlay) return false
+        if (offlineTransportActive) return offlinePlayback.get().resumeDecoder()
         Spirc.setPlaybackPaused(false)
         return isUsable && Spirc.playerPlay()
     }
@@ -187,6 +273,10 @@ class SpircWrapper @Inject constructor(
         // Native teardown publishes no callback, so drop the gate here or the
         // wrapper would keep reporting itself as usable.
         _isUsable.value = false
+        connectMonitorReady.value = false
+        rebuildPresentationJob?.cancel()
+        _rebuildingPlayback.value = null
+        playbackStateHolder.playbackIntent.clearAudioFocus()
         connectPlayback.clear()
         Spirc.shutdown()
     }
@@ -225,11 +315,11 @@ class SpircWrapper @Inject constructor(
     @OptIn(UnstableApi::class)
     private fun startForegroundPlaybackService() {
         val intent = Intent(context, PlaybackService::class.java)
+            .putExtra(PlaybackService.EXTRA_REQUIRE_FOREGROUND, true)
         try {
             context.startService(intent)
         } catch (e: IllegalStateException) {
             Log.d(TAG, "background service start not allowed, starting in foreground", e)
-            intent.putExtra(PlaybackService.EXTRA_REQUIRE_FOREGROUND, true)
             ContextCompat.startForegroundService(context, intent)
         }
     }
@@ -260,10 +350,9 @@ class SpircWrapper @Inject constructor(
      */
     @Synchronized
     override fun load(context: OutifyUri?, playingTrackUri: OutifyUri?): Boolean {
+        offlinePlayback.get().routeLoad(context, playingTrackUri?.toUriString())?.let { return it }
         if (!requireReady("load")) return false
-        return dispatchPlaybackLoad(connectPlayback.snapshot.value,
-            ConnectPlay(context?.toUriString() ?: OutifyUri.Liked.toUriString(), playingTrackUri?.toUriString()),
-            connectPlayback::submit) {
+        return dispatchLoad(ConnectPlay(context?.toUriString() ?: OutifyUri.Liked.toUriString(), playingTrackUri?.toUriString())) {
             playByUser()
             playbackStateHolder.discardPendingOutput()
 
@@ -291,6 +380,7 @@ class SpircWrapper @Inject constructor(
      * device, it is a normal load.
      */
     fun loadInOrder(context: OutifyUri, orderedTrackUris: List<String>, startTrackUri: String): Boolean {
+        offlinePlayback.get().routeLoad(context, startTrackUri, orderedTrackUris)?.let { return it }
         if (orderedTrackUris.isEmpty()) return load(context)
         val loaded = load(context, OutifyUri.fromUriString(startTrackUri))
         if (!loaded || playbackStateHolder.state.value.shuffleEnabled) return loaded
@@ -324,8 +414,10 @@ class SpircWrapper @Inject constructor(
 
     @Synchronized
     override fun localLoad(uri: String): Boolean {
+        offlinePlayback.get().routeLoad(OutifyUri.fromUriString(uri))?.let { return it }
         if (!requireReady("localLoad")) return false
-        if (connectPlayback.snapshot.value?.let { it.isLocal || it.target.deviceId.isBlank() } != true) return false
+        if (offlineTransportActive) offlinePlayback.get().stop()
+        else if (connectPlayback.snapshot.value?.let { it.isLocal || it.target.deviceId.isBlank() } != true) return false
         playByUser()
         playbackStateHolder.discardPendingOutput()
 
@@ -383,9 +475,9 @@ class SpircWrapper @Inject constructor(
      */
     @Synchronized
     override fun shuffleLoad(uri: String?): Boolean {
+        offlinePlayback.get().routeLoad(uri?.let { OutifyUri.fromUriString(it) }, shuffle = true)?.let { return it }
         if (!requireReady("shuffleLoad")) return false
-        return dispatchPlaybackLoad(connectPlayback.snapshot.value,
-            ConnectPlay(uri ?: OutifyUri.Liked.toUriString(), shuffle = true), connectPlayback::submit) {
+        return dispatchLoad(ConnectPlay(uri ?: OutifyUri.Liked.toUriString(), shuffle = true)) {
             playByUser()
             playbackStateHolder.discardPendingOutput()
 
@@ -489,6 +581,7 @@ class SpircWrapper @Inject constructor(
         if (positionMs < 0) {
             return false
         }
+        offlinePlayback.get().route("seek_to", positionMs)?.let { return it }
 
         // Checked before the optimistic UI update below, so a seek that cannot be
         // delivered does not leave the progress bar lying about the position.
@@ -515,6 +608,7 @@ class SpircWrapper @Inject constructor(
     @Synchronized
     override fun playerPlay(): Boolean {
         tracePlayback("play")
+        offlinePlayback.get().route("resume")?.let { return it }
         if (!requireReady("playerPlay")) return false
         routeRemote("resume")?.let { return it }
 
@@ -531,7 +625,8 @@ class SpircWrapper @Inject constructor(
     @Synchronized
     override fun playerPause(): Boolean {
         tracePlayback("pause")
-        routeRemote("pause")?.let { return it }
+        offlinePlayback.get().route("pause")?.let { return it }
+        if (isUsable || rebuildingPlayback.value == null) routeRemote("pause")?.let { return it }
         // Record intent even during a rebuild, before a delayed Playing event can arrive.
         playbackStateHolder.playbackIntent.pauseByUser()
         Spirc.setPlaybackPaused(true)
@@ -551,6 +646,7 @@ class SpircWrapper @Inject constructor(
      * Tells the player to skip to the next track
      */
     override fun playerNext(): Boolean {
+        offlinePlayback.get().route("skip_next")?.let { return it }
         if (!requireReady("playerNext")) return false
         playbackStateHolder.restorePlayer()
         routeRemote("skip_next")?.let { return it }
@@ -562,6 +658,7 @@ class SpircWrapper @Inject constructor(
      * Tells the player to play the previous track, or return to the start of current track
      */
     override fun playerPrevious(): Boolean {
+        offlinePlayback.get().route("skip_prev")?.let { return it }
         if (!requireReady("playerPrevious")) return false
         playbackStateHolder.restorePlayer()
         routeRemote("skip_prev")?.let { return it }

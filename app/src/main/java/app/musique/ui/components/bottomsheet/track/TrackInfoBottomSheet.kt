@@ -1,5 +1,9 @@
 package app.musique.ui.components.bottomsheet.track
 
+import app.musique.core.downloads.DownloadCollection
+import app.musique.core.downloads.DownloadKind
+import app.musique.core.downloads.DownloadManager
+import app.musique.ui.components.musique.DownloadMenuAction
 import app.musique.ui.components.jam.JamStartMenuGroup
 import app.musique.ui.components.bottomsheet.*
 import androidx.compose.material.icons.rounded.*
@@ -224,6 +228,16 @@ fun TrackInfoBottomSheet(
                     icon = Icons.Rounded.Link,
                     onClick = { onCopyUri?.invoke() ?: defaultCopy() }
                 )
+                if (DownloadManager.isDownloadable(track.uri)) {
+                    SheetDivider()
+                    DownloadMenuAction(
+                        DownloadCollection(
+                            track.uri, DownloadKind.TRACK, track.name, track.artists.joinToString { it.name },
+                            artworkUrl, listOf(track.uri),
+                        ),
+                        onDismiss,
+                    )
+                }
                 SheetDivider()
                 SheetActionRow(
                     label = stringResource(R.string.sheet_share_song_link),

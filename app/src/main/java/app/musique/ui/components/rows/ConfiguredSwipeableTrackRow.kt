@@ -148,6 +148,7 @@ fun SharedTransitionScope.SwipeableTrackRowConfigured(
         ) {
             TrackRow(
                 title = track.name,
+                trackUri = track.uri,
                 artists = track.artists,
                 artworkUrl = artworkUrl,
                 isExplicit = track.explicit,

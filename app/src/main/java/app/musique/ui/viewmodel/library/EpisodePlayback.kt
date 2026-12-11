@@ -38,7 +38,7 @@ fun playEpisodeFromResumePoint(
     showUri: String?,
 ) {
     scope.launch {
-        val details = fetchEpisodeDetails(spClient, episode.id)
+        val details = if (spirc.usesOfflinePlayback) null else fetchEpisodeDetails(spClient, episode.id)
         val context = (showUri ?: details?.showUri)?.takeIf { it.isNotBlank() }
             ?.let { runCatching { OutifyUri.fromUriString(it) }.getOrNull() }
         if (!spirc.load(context, episode.toSpotifyUri())) return@launch

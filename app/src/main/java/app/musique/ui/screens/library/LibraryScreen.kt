@@ -1,5 +1,7 @@
 package app.musique.ui.screens.library
 
+import app.musique.core.downloads.DownloadedLibraryFilter
+import app.musique.ui.components.musique.rememberDownloadManager
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -96,10 +98,25 @@ fun SharedTransitionScope.LibraryScreen(
     val username by viewModel.username.collectAsState()
     val folders by viewModel.folders.collectAsState()
     val context = LocalContext.current
+    val downloads = rememberDownloadManager()
+    val online by downloads.isOnline.collectAsState(initial = true)
 
     LaunchedEffect(folderUri) { viewModel.start(folderUri) }
     LaunchedEffect(Unit) {
         viewModel.messages.collect { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
+    }
+
+    if (folderUri == null && (!online || state.selectedLocalFilter == DownloadedLibraryFilter.ID)) {
+        DownloadedLibrary(
+            online = online,
+            onClearFilter = {
+                if (state.selectedLocalFilter == DownloadedLibraryFilter.ID) {
+                    viewModel.toggleFilter(DownloadedLibraryFilter.ID)
+                }
+            },
+            modifier = modifier,
+        )
+        return
     }
 
     var showSearch by rememberSaveable { mutableStateOf(false) }
@@ -193,7 +210,8 @@ fun SharedTransitionScope.LibraryScreen(
                     }
                 }
 
-                if (folderUri == null && (state.availableFilters.isNotEmpty() || state.selectedFilters.isNotEmpty())) {
+                if (folderUri == null && (state.availableFilters.isNotEmpty() ||
+                        state.selectedFilters.isNotEmpty() || state.localFilters.isNotEmpty())) {
                     item(key = "chips", span = full) {
                         val context = LocalContext.current
                         FilterChips(

@@ -1,5 +1,9 @@
 package app.musique.ui.screens.library
 
+import app.musique.core.downloads.DownloadCollection
+import app.musique.core.downloads.DownloadKind
+import app.musique.ui.components.musique.DownloadButton
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -401,6 +405,10 @@ private fun PlaylistContent(
                     Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)) {
                         PlayShuffleRow(
                             onPlayClick = {
+                                if (spirc.usesOfflinePlayback) {
+                                    spirc.load(playlistUri)
+                                    return@PlayShuffleRow
+                                }
                                 val firstTrack = filteredRows.firstOrNull()?.let { row ->
                                     viewModel.getTrackState(row.trackUri)
                                 }
@@ -412,6 +420,12 @@ private fun PlaylistContent(
                                 }
                             },
                             onShuffleClick = { spirc.shuffleLoad(playlist.uri) },
+                            download = {
+                                DownloadButton(DownloadCollection(
+                                    playlist.uri, DownloadKind.PLAYLIST, playlist.attributes.name, creatorName,
+                                    artworkUrl, tracks.map { it.uri },
+                                ), enabled = tracks.isNotEmpty())
+                            },
                             onSaveClick = if (!isOwner) {
                                 { viewModel.toggleSave() }
                             } else null,
@@ -531,6 +545,7 @@ private fun PlaylistContent(
                                     containerColor = Color.White.copy(alpha = 0.07f),
                                 ) {
                                     CiderDetailTrackRow(
+                                        trackUri = resolved.uri,
                                         trackIndex = index,
                                         title = resolved.name,
                                         durationMs = resolved.duration,
