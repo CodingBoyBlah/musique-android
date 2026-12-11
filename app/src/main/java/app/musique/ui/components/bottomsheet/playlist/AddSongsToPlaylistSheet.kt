@@ -87,6 +87,7 @@ fun AddSongsToPlaylistSheet(
                 },
                 placeholder = stringResource(R.string.playlist_add_songs_search),
                 isLoading = searching,
+                autoFocus = true,
                 containerColor = MusiqueSheetDefaults.groupColor,
             )
             Spacer(Modifier.height(8.dp))

@@ -131,7 +131,8 @@ fun SharedTransitionScope.LibraryScreen(
         }
     }
 
-    if (state.error != null && state.items.isEmpty() && !state.isLoading) {
+    val visibleItems = state.visibleItems
+    if (state.error != null && visibleItems.isEmpty() && !state.isLoading) {
         Box(modifier.fillMaxSize().background(MusiqueColors.canvas)) {
             ErrorScreen(message = state.error!!, onRetry = { viewModel.retry() })
         }
@@ -216,9 +217,9 @@ fun SharedTransitionScope.LibraryScreen(
                     )
                 }
 
-                val visible = state.visibleItems
+                val visible = visibleItems
                 val waitingForLocal = state.localPass != null && visible.isEmpty() && state.hasMore
-                if ((state.isLoading && state.items.isEmpty()) || waitingForLocal) {
+                if ((state.isLoading && visible.isEmpty()) || waitingForLocal) {
                     item(key = "loading", span = full) {
                         Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(color = MaterialTheme.colorScheme.primary, strokeWidth = 2.dp)
@@ -294,7 +295,9 @@ fun SharedTransitionScope.LibraryScreen(
     if (showCreate) {
         LibraryCreateSheet(
             onPlaylist = { GlobalPopupController.show(PopupSpec.CreatePlaylist()) },
+            onCollaborativePlaylist = { GlobalPopupController.show(PopupSpec.CreatePlaylist(collaborative = true)) },
             onBlend = { backStack.add(Route.BlendScreen()) },
+            onJam = { GlobalPopupController.show(PopupSpec.Jam()) },
             onFolder = { creatingFolder = true },
             onDismiss = { showCreate = false },
         )

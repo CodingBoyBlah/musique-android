@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -185,13 +186,15 @@ class PlaylistDetailViewModel @Inject constructor(
             if (currentPlaylist?.uri != uri) _uiState.value = PlaylistUiState.Loading
 
             runCatching {
-                metadata.getPlaylistMetadata(uri, !cleanFetch)
+                val justCreated = !cleanFetch && uri in editor.newLibraryPlaylists.value
+                val cached = if (justCreated) metadata.observePlaylist(uri).first() else null
+                cached ?: metadata.getPlaylistMetadata(uri, !cleanFetch)
                     ?: throw IllegalStateException("Couldn't load this playlist")
             }.onSuccess { playlist ->
                 isRefreshing.value = false
                 if (pendingEdits == 0) _uiState.value = PlaylistUiState.Success(playlist)
                 checkIsSaved(uri)
-                loadPageState(playlist.id)
+                loadPageState(playlist)
             }.onFailure { e ->
                 isRefreshing.value = false
                 if (currentPlaylist == null) {
@@ -201,22 +204,27 @@ class PlaylistDetailViewModel @Inject constructor(
         }
     }
 
-    private fun loadPageState(id: String) {
+    private fun loadPageState(playlist: Playlist) {
         viewModelScope.launch {
-            runCatching { editor.pageState(id) }
+            val state = runCatching { editor.pageState(playlist.id) }
                 .onSuccess { state ->
                     _pageState.value = state
-                    _isSaved.value = state.inLibrary
-                    if ((state.isOwner || state.canEditItems) &&
-                        _recommendations.value.trackUris.isEmpty() && !_recommendations.value.loading
-                    ) {
-                        loadRecommendations(refresh = false)
-                    }
+                    _isSaved.value = state.inLibrary || playlist.uri in editor.newLibraryPlaylists.value
                 }
                 .onFailure { Log.w(TAG, "playlist state unavailable", it) }
+                .getOrNull()
+            val canEdit = if (state != null) {
+                state.isOwner || state.canEditItems
+            } else {
+                playlist.uri in editor.newLibraryPlaylists.value ||
+                    (_username.value.isNotBlank() && _username.value == playlist.ownerUsername)
+            }
+            if (canEdit && _recommendations.value.trackUris.isEmpty()) {
+                loadRecommendations(refresh = false)
+            }
         }
         viewModelScope.launch {
-            _followers.value = runCatching { editor.followers(id) }.getOrNull()
+            _followers.value = runCatching { editor.followers(playlist.id) }.getOrNull()
         }
     }
 

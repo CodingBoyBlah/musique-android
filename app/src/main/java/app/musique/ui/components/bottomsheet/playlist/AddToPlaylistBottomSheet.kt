@@ -123,7 +123,7 @@ fun AddToPlaylistBottomSheet(
                 text = stringResource(R.string.playlist_new),
                 onClick = {
                     GlobalPopupController.show(
-                        PopupSpec.CreatePlaylist(trackUris = tracks.map { it.uri }, openAfterCreate = false)
+                        PopupSpec.CreatePlaylist(trackUris = tracks.map { it.uri })
                     )
                     close()
                 },

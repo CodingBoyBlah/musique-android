@@ -1,5 +1,6 @@
 package app.musique.data.repository
 
+import android.util.Log
 import androidx.room.withTransaction
 import app.musique.core.PlaylistEditApi
 import app.musique.core.PlaylistPageState
@@ -13,8 +14,12 @@ import app.musique.data.database.playlist.PlaylistItemEntity
 import app.musique.data.database.playlist.PlaylistWithItems
 import app.musique.data.metadata.Metadata
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -57,10 +62,18 @@ class PlaylistEditor @Inject constructor(
 ) {
     private val mutex = Mutex()
     private val json = Json { ignoreUnknownKeys = true }
+    private val _newLibraryPlaylists = MutableStateFlow<Map<String, PlaylistEntity>>(emptyMap())
+    val newLibraryPlaylists = _newLibraryPlaylists.asStateFlow()
+
+    fun acknowledgeLibraryPlaylists(uris: Collection<String>) {
+        _newLibraryPlaylists.update { it - uris }
+    }
 
     private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
 
     suspend fun username(): String = io { spClient.username() }.orEmpty()
+
+    suspend fun ownedLibraryPlaylistNames(): List<String> = playlistDao.getOwnedLibraryPlaylistNames(username())
 
     suspend fun pageState(id: String): PlaylistPageState =
         json.decodeFromString(io { PlaylistEditApi.state(id) })
@@ -183,6 +196,11 @@ class PlaylistEditor @Inject constructor(
                 else "Couldn't save the playlist (status $status)"
             )
         }
+        val uri = "spotify:playlist:$playlistId"
+        _newLibraryPlaylists.update { pending ->
+            val entry = pending[uri] ?: return@update pending
+            pending + (uri to entry.copy(name = name))
+        }
     }
 
     suspend fun setPicture(playlistId: String, jpeg: ByteArray): String = mutex.withLock {
@@ -196,36 +214,48 @@ class PlaylistEditor @Inject constructor(
         updateEntity(playlistId) { it.copy(pictureId = "", revision = "") }
     }
 
-    /** Creates a playlist (optionally filled with [trackUris]) and puts it at the top of the library. */
+    /** Creates a playlist and puts it at the top of the library. */
     suspend fun create(
         name: String,
         description: String,
         isPublic: Boolean,
         collaborative: Boolean,
-        trackUris: List<String> = emptyList(),
+        existingId: String? = null,
     ): String {
-        val id = io { spClient.createPlaylist(name, description, isPublic, collaborative) }
-            ?: throw IllegalStateException("Spotify didn't create the playlist")
-        val uri = "spotify:playlist:$id"
         val account = username()
+        val id = if (existingId == null) {
+            io { spClient.createPlaylist(name, description, isPublic, collaborative) }
+                ?: throw IllegalStateException("Spotify didn't create the playlist")
+        } else {
+            io { PlaylistEditApi.setInLibrary(existingId, true) }
+            try {
+                val status = io { spClient.modifyPlaylist(existingId, name, description, isPublic, collaborative) }
+                if (status !in 200..299) Log.w("PlaylistEditor", "Couldn't update playlist $existingId: $status")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w("PlaylistEditor", "Couldn't update playlist $existingId", error)
+            }
+            existingId
+        }
+        val uri = "spotify:playlist:$id"
         val now = System.currentTimeMillis()
-        playlistDao.upsertPlaylist(
-            PlaylistEntity(
-                id = id,
-                uri = uri,
-                ownerUsername = account,
-                revision = "",
-                name = name,
-                description = description,
-                pictureId = "",
-                isCollaborative = collaborative,
-                isDeletedByOwner = false,
-                timestamp = now,
-            )
+        val playlist = PlaylistEntity(
+            id = id,
+            uri = uri,
+            ownerUsername = account,
+            revision = "",
+            name = name,
+            description = description,
+            pictureId = "",
+            isCollaborative = collaborative,
+            isDeletedByOwner = false,
+            timestamp = now,
         )
+        playlistDao.upsertPlaylist(playlist)
         metadata.addLikedPlaylist(uri)
+        _newLibraryPlaylists.update { it + (uri to playlist) }
         PlaylistLibraryChanges.emit(PlaylistLibraryChanges.Added(uri))
-        if (trackUris.isNotEmpty()) addTracks(id, trackUris)
         return id
     }
 
@@ -238,6 +268,7 @@ class PlaylistEditor @Inject constructor(
         )
         try {
             io { PlaylistEditApi.setInLibrary(playlistId, saved) }
+            if (!saved) acknowledgeLibraryPlaylists(listOf(uri))
         } catch (e: Exception) {
             if (saved) metadata.removeLikedPlaylist(uri) else metadata.addLikedPlaylist(uri)
             PlaylistLibraryChanges.emit(

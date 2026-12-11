@@ -17,6 +17,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -33,6 +35,9 @@ class Metadata @Inject constructor(
     private val likedItemsDao: LikedItemsDao,
     private val json: Json,
 ) {
+    private val playlistMembership = Mutex()
+    private var playlistMembershipVersion = 0L
+
     @OptIn(ExperimentalCoroutinesApi::class)
     fun observeTracks(uris: List<String>): Flow<List<Track>> {
         return trackMetadataHelper.observeTracks(uris)
@@ -255,16 +260,19 @@ class Metadata @Inject constructor(
     fun observeIsAlbumLiked(uri: String): Flow<Boolean> =
         likedItemsDao.observeContains(uri)
 
-    suspend fun syncLikedPlaylists(): List<String> {
+    suspend fun syncLikedPlaylists(pendingCreations: () -> Set<String>): List<String> {
         return try {
-            val uris = getPlaylistUris()
-
-            likedItemsDao.clearAll()
-            uris.forEach { uri ->
-                val uri = uri.substringAfterLast(":").let { "spotify:playlist:$it" }
-                likedItemsDao.insert(LikedItemsEntity(uri, TYPE_PLAYLIST))
+            val version = playlistMembership.withLock { playlistMembershipVersion }
+            val remote = getPlaylistUris().map { "spotify:playlist:${it.substringAfterLast(":")}" }
+            playlistMembership.withLock {
+                // This snapshot can predate a create, follow or deletion from this device.
+                if (playlistMembershipVersion != version) return@withLock likedItemsDao.getUrisByType(TYPE_PLAYLIST)
+                val uris = (remote + pendingCreations()).distinct()
+                likedItemsDao.replaceType(TYPE_PLAYLIST, uris.map { LikedItemsEntity(it, TYPE_PLAYLIST) })
+                uris
             }
-            uris
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             NativeErrorHandler.handleError(
                 NativeError.fromJson("unknown", e.message ?: "Failed to sync liked playlists"),
@@ -274,12 +282,14 @@ class Metadata @Inject constructor(
         }
     }
 
-    suspend fun addLikedPlaylist(uri: String) {
+    suspend fun addLikedPlaylist(uri: String) = playlistMembership.withLock {
         likedItemsDao.insert(LikedItemsEntity(uri, TYPE_PLAYLIST))
+        playlistMembershipVersion += 1
     }
 
-    suspend fun removeLikedPlaylist(uri: String) {
+    suspend fun removeLikedPlaylist(uri: String) = playlistMembership.withLock {
         likedItemsDao.delete(uri)
+        playlistMembershipVersion += 1
     }
 
     suspend fun addLikedAlbum(uri: String) {

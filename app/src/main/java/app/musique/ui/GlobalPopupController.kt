@@ -95,8 +95,7 @@ sealed class PopupSpec(
     data class CreatePlaylist(
         /** Songs to put in the new playlist ("New playlist" from the add-to-playlist sheet). */
         val trackUris: List<String> = emptyList(),
-        /** Open the new playlist once created, as Spotify does from Your Library. */
-        val openAfterCreate: Boolean = true,
+        val collaborative: Boolean = false,
         override val id: String = UUID.randomUUID().toString(),
     ) : PopupSpec(id)
 

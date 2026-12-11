@@ -14,6 +14,7 @@ import app.musique.data.metadata.Metadata
 import app.musique.data.repository.PlaylistEditor
 import app.musique.ui.notifications.InAppNotificationController
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
@@ -57,8 +58,9 @@ class AddToPlaylistViewModel @Inject constructor(
         playlistDao.getPlaylistsWithItemsFlow(),
         usernameFlow,
         metadata.observeLikedPlaylistUris(),
-    ) { playlists, username, libraryUris ->
-        val inLibrary = libraryUris.toSet()
+        editor.newLibraryPlaylists,
+    ) { playlists, username, libraryUris, newPlaylists ->
+        val inLibrary = libraryUris.toSet() + newPlaylists.keys
         playlists
             .filter { it.canModify(username) && !it.playlist.isDeletedByOwner }
             .filter { inLibrary.isEmpty() || it.playlist.uri in inLibrary }
@@ -116,16 +118,29 @@ class AddToPlaylistViewModel @Inject constructor(
      */
     fun applySelection(track: Track, add: List<Playlist>, remove: List<Playlist>) {
         if (add.isEmpty() && remove.isEmpty()) return
-        add.forEach { addToPlaylist(listOf(track), it, notify = false) }
-        remove.forEach { removeFromPlaylist(listOf(track), it, notify = false) }
-        val message = when {
-            remove.isEmpty() && add.size == 1 -> "Added to ${add.first().attributes.name}"
-            remove.isEmpty() -> "Added to ${add.size} playlists"
-            add.isEmpty() && remove.size == 1 -> "Removed from ${remove.first().attributes.name}"
-            add.isEmpty() -> "Removed from ${remove.size} playlists"
-            else -> "Saved changes to ${add.size + remove.size} playlists"
+        viewModelScope.launch {
+            val uris = listOf(track.uri)
+            var failure: Exception? = null
+            suspend fun applyChange(change: suspend () -> Unit) {
+                try {
+                    change()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    failure = error
+                }
+            }
+            add.forEach { applyChange { editor.addTracks(it.id, uris) } }
+            remove.forEach { applyChange { editor.removeTracks(it.id, uris) } }
+            val message = failure?.let { it.message ?: "Couldn't save playlist changes" } ?: when {
+                remove.isEmpty() && add.size == 1 -> "Added to ${add.first().attributes.name}"
+                remove.isEmpty() -> "Added to ${add.size} playlists"
+                add.isEmpty() && remove.size == 1 -> "Removed from ${remove.first().attributes.name}"
+                add.isEmpty() -> "Removed from ${remove.size} playlists"
+                else -> "Saved changes to ${add.size + remove.size} playlists"
+            }
+            toast(message)
         }
-        toast(message)
     }
 
     private fun toast(message: String) {

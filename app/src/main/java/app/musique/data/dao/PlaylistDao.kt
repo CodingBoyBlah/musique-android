@@ -14,6 +14,13 @@ import javax.inject.Singleton
 @Dao
 @Singleton
 interface PlaylistDao {
+    @Query("""
+        SELECT playlists.name FROM playlists
+        INNER JOIN liked_items ON liked_items.uri = playlists.uri
+        WHERE ownerUsername = :username AND isDeletedByOwner = 0
+    """)
+    suspend fun getOwnedLibraryPlaylistNames(username: String): List<String>
+
     @Transaction
     @Query("SELECT * FROM playlists WHERE id = :id")
     suspend fun getPlaylistWithItems(id: String): PlaylistWithItems?

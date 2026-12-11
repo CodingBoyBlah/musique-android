@@ -2,9 +2,11 @@
 <resources>
     <!-- Playlist creation and editing -->
     <string name="playlist_remove_from_this">Remove from this playlist</string>
-    <string name="playlist_default_name">My playlist</string>
+    <string name="playlist_give_name">Give your playlist a name</string>
+    <string name="playlist_default_name">My playlist #%1$d</string>
     <string name="playlist_created">Playlist created</string>
     <string name="playlist_created_with_songs">Playlist created with your songs</string>
+    <string name="playlist_created_songs_failed">Playlist created. Couldn\'t add your songs.</string>
     <string name="playlist_new">New playlist</string>
     <string name="playlist_find">Find playlist</string>
     <string name="playlist_none_yet">You don\'t have any playlists you can add to yet.</string>

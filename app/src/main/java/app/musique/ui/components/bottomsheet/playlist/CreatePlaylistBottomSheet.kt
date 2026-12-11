@@ -1,59 +1,40 @@
 package app.musique.ui.components.bottomsheet.playlist
 
-import app.musique.ui.components.bottomsheet.*
-import app.musique.ui.components.bottomsheet.MusiqueModalSheet
-import app.musique.R
-
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialShapes
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import app.musique.R
+import app.musique.ui.components.bottomsheet.MusiqueModalSheet
+import app.musique.ui.components.bottomsheet.SheetActionGroup
+import app.musique.ui.components.bottomsheet.SheetButtonRow
+import app.musique.ui.components.bottomsheet.SheetContent
+import app.musique.ui.components.bottomsheet.SheetDivider
+import app.musique.ui.components.bottomsheet.SheetSwitchRow
+import app.musique.ui.components.bottomsheet.SheetTextField
+import app.musique.ui.components.bottomsheet.SheetTitle
 import app.musique.ui.notifications.InAppNotificationController
 import app.musique.ui.viewmodel.bottomsheet.CreatePlaylistViewModel
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CreatePlaylistBottomSheet(
     viewModel: CreatePlaylistViewModel,
+    requestId: String,
     onDismiss: () -> Unit,
     onCreated: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -66,27 +47,34 @@ fun CreatePlaylistBottomSheet(
     trackUris: List<String> = emptyList(),
 ) {
     val context = LocalContext.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = playlistId == null)
     val coroutineScope = rememberCoroutineScope()
     val isEditMode = playlistId != null
 
-    var name by remember(playlistId) {
-        mutableStateOf(initialName.ifEmpty { if (playlistId == null) context.getString(R.string.playlist_default_name) else "" })
+    var name by rememberSaveable(playlistId) {
+        mutableStateOf(initialName.takeIf { isEditMode || it.isNotEmpty() })
     }
-    var description by remember(playlistId) { mutableStateOf(initialDescription) }
-    var isPublic by remember(playlistId) { mutableStateOf(initialPublic) }
-    var isCollaborative by remember(playlistId) { mutableStateOf(initialCollaborative) }
-    var isSaving by remember { mutableStateOf(false) }
+    var description by rememberSaveable(playlistId) { mutableStateOf(initialDescription) }
+    var isPublic by rememberSaveable(playlistId) { mutableStateOf(initialPublic) }
+    var isCollaborative by rememberSaveable(playlistId) { mutableStateOf(initialCollaborative) }
+    var isSaving by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(playlistId) {
+        if (name == null) {
+            name = viewModel.nextPlaylistName { context.getString(R.string.playlist_default_name, it) }
+        }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.result.collect { result ->
             isSaving = false
             result.fold(
-                onSuccess = { id ->
+                onSuccess = { playlist ->
                     InAppNotificationController.show(
                         context.getString(
                             when {
                                 isEditMode -> R.string.toast_playlist_updated
+                                !playlist.addedRequestedSongs -> R.string.playlist_created_songs_failed
                                 trackUris.isNotEmpty() -> R.string.playlist_created_with_songs
                                 else -> R.string.playlist_created
                             }
@@ -94,7 +82,7 @@ fun CreatePlaylistBottomSheet(
                         durationMillis = 2000L,
                     )
                     onDismiss()
-                    onCreated(id)
+                    onCreated(playlist.id)
                 },
                 onFailure = { error ->
                     val message = error.message ?: context.getString(R.string.error_unknown)
@@ -122,14 +110,15 @@ fun CreatePlaylistBottomSheet(
         ) {
             SheetTitle(
                 text = if (isEditMode) stringResource(R.string.createplaylist_edit_title)
-                else stringResource(R.string.createplaylist_create_title)
+                else stringResource(R.string.playlist_give_name)
             )
 
             SheetActionGroup {
                 SheetTextField(
-                    value = name,
+                    value = name.orEmpty(),
                     onValueChange = { name = it },
                     placeholder = stringResource(R.string.playlist_name),
+                    enabled = name != null && !isSaving,
                 )
                 SheetDivider()
                 SheetTextField(
@@ -171,20 +160,22 @@ fun CreatePlaylistBottomSheet(
                     isEditMode -> stringResource(R.string.common_save)
                     else -> stringResource(R.string.common_create)
                 },
-                primaryEnabled = name.isNotBlank() && !isSaving,
+                primaryEnabled = !name.isNullOrBlank() && !isSaving,
                 onPrimary = {
+                    if (isSaving) return@SheetButtonRow
                     isSaving = true
                     if (isEditMode) {
                         viewModel.modifyPlaylist(
                             playlistId = playlistId,
-                            name = name.trim(),
+                            name = name.orEmpty().trim(),
                             description = description.trim().ifEmpty { "" },
                             isPublic = isPublic,
                             isCollaborative = isCollaborative,
                         )
                     } else {
                         viewModel.createPlaylist(
-                            name = name.trim(),
+                            requestId = requestId,
+                            name = name.orEmpty().trim(),
                             description = description.trim().ifEmpty { "" },
                             isPublic = isPublic,
                             isCollaborative = isCollaborative,

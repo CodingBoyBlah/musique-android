@@ -41,6 +41,8 @@ import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.GroupAdd
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
 import androidx.compose.material.icons.rounded.Share
@@ -415,7 +417,9 @@ fun LibraryItemSheet(entry: LibraryEntry, actions: LibraryItemActions, onDismiss
 @Composable
 fun LibraryCreateSheet(
     onPlaylist: () -> Unit,
+    onCollaborativePlaylist: () -> Unit,
     onBlend: () -> Unit,
+    onJam: () -> Unit,
     onFolder: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -439,10 +443,23 @@ fun LibraryCreateSheet(
                 )
                 SheetDivider()
                 SheetActionRow(
+                    stringResource(R.string.ylib_create_collaborative_playlist),
+                    { close(onCollaborativePlaylist) },
+                    icon = Icons.Rounded.GroupAdd,
+                )
+                SheetDivider()
+                SheetActionRow(
                     stringResource(R.string.ylib_create_blend),
                     { close(onBlend) },
                     icon = Icons.Rounded.Groups,
                     supportingText = stringResource(R.string.ylib_create_blend_sub),
+                )
+                SheetDivider()
+                SheetActionRow(
+                    stringResource(R.string.jam_title),
+                    { close(onJam) },
+                    icon = Icons.Rounded.Headphones,
+                    supportingText = stringResource(R.string.jam_start_with_this_desc),
                 )
                 SheetDivider()
                 SheetActionRow(

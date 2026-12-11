@@ -74,12 +74,22 @@ data class LibraryUiState(
     val selectedLocalFilter: String? = null,
     /** Uris the selected local filter lets through, or null when none is selected. */
     val localPass: Set<String>? = null,
+    val newPlaylists: List<LibraryEntry> = emptyList(),
 ) {
     val hasMore: Boolean get() = items.size < total
 
-    /** What the list shows: Spotify's page, narrowed by the selected local filter. */
+    /** Newly created playlists can precede their appearance in Spotify's library pages. */
     val visibleItems: List<LibraryEntry>
-        get() = localPass?.let { pass -> items.filter { it.uri in pass } } ?: items
+        get() {
+            val visible = localPass?.let { pass -> items.filter { it.uri in pass } } ?: items
+            if (newPlaylists.isEmpty() || folderUri != null || query.isNotBlank() ||
+                selectedLocalFilter != null || selectedFilters.any { it != "Playlists" }
+            ) return visible
+            val existingUris = visible.mapTo(mutableSetOf()) { it.uri }
+            val additions = newPlaylists.filterNot { it.uri in existingUris }
+            val pinned = visible.takeWhile { it.pinned }
+            return pinned + additions + visible.drop(pinned.size)
+        }
 }
 
 data class LocalChip(val id: String, @param:androidx.annotation.StringRes val label: Int)
@@ -129,7 +139,20 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch {
             _username.value = withContext(Dispatchers.IO) { runCatching { spClient.username() }.getOrNull() }
         }
-        viewModelScope.launch { runCatching { metadata.syncLikedPlaylists() } }
+        viewModelScope.launch {
+            playlistEditor.newLibraryPlaylists.collect { playlists ->
+                val additions = playlists.values.sortedByDescending { it.timestamp }.map {
+                    LibraryEntry(
+                        uri = it.uri,
+                        kind = LibraryKind.Playlist,
+                        name = it.name,
+                        ownerUsername = it.ownerUsername,
+                        canEditItems = true,
+                    )
+                }
+                _state.update { it.copy(newPlaylists = additions) }
+            }
+        }
         // Created, followed and deleted playlists elsewhere show up here too.
         viewModelScope.launch {
             PlaylistLibraryChanges.changes.collect {
@@ -147,10 +170,15 @@ class LibraryViewModel @Inject constructor(
     fun start(folderUri: String? = null) {
         if (started) return
         started = true
+        _state.update { it.copy(folderUri = folderUri) }
+        if (folderUri == null) viewModelScope.launch {
+            val pending = playlistEditor.newLibraryPlaylists.value.keys
+            metadata.syncLikedPlaylists { pending + playlistEditor.newLibraryPlaylists.value.keys }
+        }
         viewModelScope.launch {
             val view = if (folderUri == null) prefs.load() else prefs.load().copy(filters = emptyList())
             _state.update {
-                it.copy(sort = view.sort, grid = view.grid, selectedFilters = view.filters, folderUri = folderUri)
+                it.copy(sort = view.sort, grid = view.grid, selectedFilters = view.filters)
             }
             library.cached(view.filters, view.sort, folderUri)?.let { cached ->
                 if (_state.value.items.isEmpty()) applyPage(cached, append = false, isLoading = true)
@@ -176,6 +204,7 @@ class LibraryViewModel @Inject constructor(
                 error = null,
             )
         }
+        if (!isLoading) playlistEditor.acknowledgeLibraryPlaylists(page.items.map { it.uri })
     }
 
     private fun reload(showSpinner: Boolean) {
@@ -374,6 +403,7 @@ class LibraryViewModel @Inject constructor(
         }
         viewModelScope.launch {
             runCatching { library.moveToFolder(entry.uri, folderUri) }
+                .onSuccess { if (folderUri != null) playlistEditor.acknowledgeLibraryPlaylists(listOf(entry.uri)) }
                 .onFailure { message(it.message ?: "Couldn't move it") }
             reload(showSpinner = false)
         }

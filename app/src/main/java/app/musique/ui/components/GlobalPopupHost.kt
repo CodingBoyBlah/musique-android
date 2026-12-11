@@ -248,19 +248,23 @@ fun GlobalPopupHost(
             is PopupSpec.CreatePlaylist -> {
                 CreatePlaylistBottomSheet(
                     viewModel = createPlaylistViewModel,
+                    requestId = popup.id,
                     onDismiss = {
                         GlobalPopupController.dismiss(popup.id)
                     },
                     onCreated = { id ->
-                        if (popup.openAfterCreate) backStack.add(Route.PlaylistScreen("spotify:playlist:$id"))
+                        backStack.add(Route.PlaylistScreen("spotify:playlist:$id"))
                     },
                     trackUris = popup.trackUris,
+                    initialCollaborative = popup.collaborative,
+                    initialPublic = !popup.collaborative,
                 )
             }
 
             is PopupSpec.ModifyPlaylist -> {
                 CreatePlaylistBottomSheet(
                     viewModel = createPlaylistViewModel,
+                    requestId = popup.id,
                     onDismiss = {
                         GlobalPopupController.dismiss(popup.id)
                     },
