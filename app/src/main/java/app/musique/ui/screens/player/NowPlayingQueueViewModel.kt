@@ -93,6 +93,8 @@ class NowPlayingQueueViewModel @Inject constructor(
     private val audioCache = LruCache<String, PlayableAudio>(180)
     private val smartSuggestions = mutableSetOf<String>()
     private var lastSmartRequest: Pair<String, String>? = null
+    /** After a failed smart shuffle fill, wait before asking Spotify again (the queue polls every 1.5 s). */
+    private var smartRetryAt = 0L
 
     init {
         viewModelScope.launch {
@@ -198,6 +200,7 @@ class NowPlayingQueueViewModel @Inject constructor(
     private suspend fun addSmartTracks(current: UpcomingQueueSnapshot): Boolean {
         val attempt = current.contextUri to current.currentUid.ifBlank { current.currentUri }
         if (_smartContext.value != null && lastSmartRequest == attempt) return false
+        if (android.os.SystemClock.elapsedRealtime() < smartRetryAt) return false
         lastSmartRequest = attempt
         val exclude = (current.tracks.map(UpcomingTrack::uri) + current.currentUri + smartSuggestions).toHashSet()
         val playlist = OutifyUri.fromUriString(current.contextUri) as? SpotifyUri.Playlist
@@ -212,16 +215,24 @@ class NowPlayingQueueViewModel @Inject constructor(
                 }
             }.orEmpty().filterNot(exclude::contains)
         }
-        if (suggestions.isEmpty()) return false
+        if (suggestions.isEmpty()) return smartFillFailed()
         val added = update(buildJsonObject {
             put("action", "add_smart")
             put("context_uri", current.contextUri)
             putJsonArray("tracks") { suggestions.forEach { add(it) } }
         }.toString())
-        if (added) readSnapshot(remote = false)?.tracks?.filter(UpcomingTrack::smart)?.forEach {
+        if (!added) return smartFillFailed()
+        readSnapshot(remote = false)?.tracks?.filter(UpcomingTrack::smart)?.forEach {
             smartSuggestions.add(it.uri)
         }
-        return added
+        return true
+    }
+
+    /** Lets the same track try again later instead of leaving smart shuffle silently empty. */
+    private fun smartFillFailed(): Boolean {
+        lastSmartRequest = null
+        smartRetryAt = android.os.SystemClock.elapsedRealtime() + 30_000L
+        return false
     }
 
     private suspend fun refresh() {
