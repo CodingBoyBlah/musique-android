@@ -231,6 +231,9 @@ struct PlayerInternal {
     fade_in: Option<Ramp>,
     adopting: Option<SpotifyUri>,
     prefetches: Prefetches,
+    // PATCHED (Musique): prefetches asked for while the current track is still loading wait
+    // here, so they don't take its audio key and CDN bandwidth (it made play start 3-5 s late).
+    deferred_prefetch: Option<Vec<SpotifyUri>>,
 }
 
 /// A track's metadata, resolved to the file that will be played.
@@ -719,6 +722,7 @@ impl Player {
                 fade_in: None,
                 adopting: None,
                 prefetches: Arc::default(),
+                deferred_prefetch: None,
             };
 
             // While PlayerInternal is written as a future, it still contains blocking code.
@@ -1729,6 +1733,9 @@ impl Future for PlayerInternal {
                                 error!("The state wasn't changed by start_playback()");
                                 exit(1);
                             }
+                            if let Some(deferred) = self.deferred_prefetch.take() {
+                                self.handle_command_prefetch(deferred);
+                            }
                         }
                         Poll::Ready(Err(e)) => {
                             error!(
@@ -2701,6 +2708,11 @@ impl PlayerInternal {
     }
 
     fn handle_command_prefetch(&mut self, track_ids: Vec<SpotifyUri>) {
+        if matches!(self.state, PlayerState::Loading { .. }) {
+            self.deferred_prefetch = Some(track_ids);
+            return;
+        }
+        self.deferred_prefetch = None;
         let wanted = tracks_to_prefetch(track_ids);
 
         let mut prefetches = self.prefetches.lock().expect(PREFETCHES_POISON_MSG);
