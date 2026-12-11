@@ -173,7 +173,8 @@
     <string name="count_devices">기기 %1$d</string>
     <string name="count_followers">팔로워 %1$d명</string>
     <string name="count_playlists">플레이리스트 %1$d개</string>
-    <string name="account_song_count">계정 • %1$d곡</string>
+    <string name="liked_songs_owner_count">%1$s • %2$d곡</string>
+    <string name="liked_songs_count">%1$d곡</string>
     <string name="account_playlist_count">계정 • %1$d곡</string>
     <string name="artist_liked_song_count">아티스트 • 좋아요 표시한 %1$d곡</string>
     <string name="liked_you_count">좋아요 표시한 곡이 %1$d곡 있습니다</string>

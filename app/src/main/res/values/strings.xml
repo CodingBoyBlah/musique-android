@@ -222,7 +222,8 @@
     <string name="count_devices">%1$d devices</string>
     <string name="count_followers">%1$d followers</string>
     <string name="count_playlists">%1$d playlists</string>
-    <string name="account_song_count">Account • %1$d songs</string>
+    <string name="liked_songs_owner_count">%1$s • %2$d songs</string>
+    <string name="liked_songs_count">%1$d songs</string>
     <string name="account_playlist_count">Account • %1$d playlists</string>
     <string name="artist_liked_song_count">Artist • %1$d liked songs</string>
     <string name="liked_you_count">You have %1$d liked songs</string>

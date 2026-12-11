@@ -9,7 +9,9 @@ import app.musique.core.model.Track
 import app.musique.core.model.getCover
 import app.musique.core.spirc.SpircWrapper
 import app.musique.data.database.toDomain
+import app.musique.data.repository.CollectionSessionState
 import app.musique.data.repository.LikedRepository
+import app.musique.data.repository.SettingsRepository
 import app.musique.playback.PlaybackStateHolder
 import app.musique.services.SyncNotificationManager
 import coil3.ImageLoader
@@ -26,6 +28,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
@@ -56,10 +59,17 @@ class LikedViewModel @Inject constructor(
     private val likedRepository: LikedRepository,
     private val playbackStateHolder: PlaybackStateHolder,
     private val syncNotificationManager: SyncNotificationManager,
+    sessions: CollectionSessionState,
+    settings: SettingsRepository,
 ) : ViewModel() {
     val isRefreshing = MutableStateFlow(false)
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val displayName = sessions.current.flatMapLatest { lease ->
+        lease?.session?.accountId?.let(settings::displayName) ?: flowOf(null)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     // Filter and sort states
     val filterExplicit = MutableStateFlow(ExplicitFilter.BOTH)

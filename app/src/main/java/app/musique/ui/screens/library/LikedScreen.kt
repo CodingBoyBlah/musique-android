@@ -157,6 +157,7 @@ fun SharedTransitionScope.LikedScreen(
     val isFetchingTracks by viewModel.isFetchingTracks.collectAsState(initial = false)
     val fetchedCount by viewModel.fetchedCount.collectAsState(initial = 0)
     val totalCount by viewModel.totalCount.collectAsState(initial = 0)
+    val displayName by viewModel.displayName.collectAsState()
 
     val searchQuery by viewModel.query.collectAsState()
     var transitioningTrackUri by remember { mutableStateOf<String?>(null) }
@@ -213,7 +214,8 @@ fun SharedTransitionScope.LikedScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text(
-                            text = stringResource(R.string.account_song_count, totalCount),
+                            text = displayName?.let { stringResource(R.string.liked_songs_owner_count, it, totalCount) }
+                                ?: stringResource(R.string.liked_songs_count, totalCount),
                             style = MusiqueType.rowSubtitle,
                             color = MusiqueColors.textSecondary,
                         )

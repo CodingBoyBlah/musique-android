@@ -322,6 +322,10 @@ class SettingsRepository @Inject constructor(
     val username = dataStore.data.map { it[Keys.USERNAME] }
     val userImageUrl = dataStore.data.map { it[Keys.USER_IMAGE_URL] }
 
+    fun displayName(accountId: String) = dataStore.data.map { prefs ->
+        prefs[Keys.USERNAME]?.takeIf { prefs[Keys.USER_ID] == accountId && it.isNotBlank() } ?: accountId
+    }
+
     suspend fun setShuffle(enabled: Boolean) {
         dataStore.edit { it[Keys.SHUFFLE] = enabled }
     }
