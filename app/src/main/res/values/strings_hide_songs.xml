@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="track_hide_song">Hide song</string>
+    <string name="track_unhide_song">Unhide</string>
+    <string name="track_hidden_badge">Hidden</string>
+    <string name="track_hidden_updated">Hidden in this playlist</string>
+    <string name="track_unhidden_updated">Unhidden in this playlist</string>
+    <string name="playlist_exclude_from_taste">Exclude from your taste profile</string>
+    <string name="playlist_include_in_taste">Include in your taste profile</string>
+    <string name="playlist_taste_excluded_toast">Excluded from your taste profile</string>
+    <string name="playlist_taste_included_toast">Included in your taste profile</string>
+    <string name="playlist_all_tracks_hidden">All tracks in this playlist are hidden</string>
+</resources>

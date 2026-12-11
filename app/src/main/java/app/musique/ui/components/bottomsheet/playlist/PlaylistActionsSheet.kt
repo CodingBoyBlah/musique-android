@@ -10,8 +10,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DoNotDisturbOn
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.GroupAdd
@@ -54,6 +56,8 @@ class PlaylistMenuActions(
     val onShare: () -> Unit,
     val onCopyLink: () -> Unit,
     val onOpenOwner: (() -> Unit)? = null,
+    val isExcludedFromTaste: Boolean = false,
+    val onToggleExcludeFromTaste: (() -> Unit)? = null,
 )
 
 /** Spotify's playlist context menu, in the Cider sheet style. */
@@ -153,6 +157,17 @@ fun PlaylistActionsSheet(
                             label = stringResource(R.string.playlist_invite_collaborators),
                             icon = Icons.Rounded.GroupAdd,
                             onClick = { run(invite) },
+                        )
+                    }
+                    actions.onToggleExcludeFromTaste?.let { toggleTaste ->
+                        SheetDivider()
+                        SheetActionRow(
+                            label = stringResource(
+                                if (actions.isExcludedFromTaste) R.string.playlist_include_in_taste
+                                else R.string.playlist_exclude_from_taste
+                            ),
+                            icon = if (actions.isExcludedFromTaste) Icons.Rounded.AutoAwesome else Icons.Rounded.DoNotDisturbOn,
+                            onClick = { run(toggleTaste) },
                         )
                     }
                 }

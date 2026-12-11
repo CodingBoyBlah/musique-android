@@ -11,6 +11,7 @@ mod oauth;
 mod playlist;
 mod queue_snapshot;
 mod social;
+mod collection_sets;
 pub mod playback;
 pub mod session;
 mod spclient;

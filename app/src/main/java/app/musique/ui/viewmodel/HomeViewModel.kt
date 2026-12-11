@@ -15,6 +15,7 @@ import app.musique.core.spirc.SpircController
 import app.musique.core.spirc.SpircWrapper
 import app.musique.data.repository.CollectionLease
 import app.musique.data.repository.CollectionSessionState
+import app.musique.data.repository.HiddenTracksRepository
 import app.musique.data.repository.HomeFeedCoordinator
 import app.musique.data.repository.HomeTrackMetadata
 import app.musique.data.dao.LikedDao
@@ -52,6 +53,7 @@ class HomeViewModel @Inject constructor(
     jamClient: JamClient,
     metadata: TrackMetadataHelper,
     likedDao: LikedDao,
+    private val hiddenTracksRepository: HiddenTracksRepository,
 ) : ViewModel() {
     private val coordinator = HomeFeedCoordinator(client, sessions, viewModelScope)
     val uiState = coordinator.state
@@ -76,11 +78,15 @@ class HomeViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     init {
+        hiddenTracksRepository.ensureInitialized()
         refreshPlaybackLoginState()
         viewModelScope.launch {
             AuthStateEventBus.events.collect { event ->
                 if (event is AuthStateEvent.PlaybackLoggedIn || event is AuthStateEvent.PlaybackLoggedOut) {
                     refreshPlaybackLoginState()
+                    if (event is AuthStateEvent.PlaybackLoggedIn) {
+                        hiddenTracksRepository.refresh(force = true)
+                    }
                 }
             }
         }

@@ -212,6 +212,8 @@ private fun PlaylistContent(
     val coverBusy by viewModel.coverBusy.collectAsState()
     val loadedTrackMetadata by viewModel.trackMetadata.collectAsState()
     val authorMap by viewModel.authors.collectAsState()
+    val hiddenTrackUris by viewModel.hiddenTrackUris.collectAsState()
+    val isExcludedFromTaste by viewModel.isExcludedFromTaste.collectAsState()
     val spirc = viewModel.spirc
 
     val isOwner = pageState?.isOwner
@@ -275,11 +277,20 @@ private fun PlaylistContent(
     }
 
     val playlistUri = playlist.toSpotifyUri()
-    // A sorted or searched playlist plays in the order on screen, like Spotify.
-    val reordered = sort != PlaylistSort.Custom || searchQuery.isNotBlank()
+    val unhiddenFilteredRows = remember(filteredRows, hiddenTrackUris) {
+        filteredRows.filterNot { it.trackUri in hiddenTrackUris }
+    }
+    // A sorted, searched, or hide-filtered playlist plays in the playable order on screen, like Spotify.
+    val reordered = sort != PlaylistSort.Custom || searchQuery.isNotBlank() || hiddenTrackUris.isNotEmpty()
     val playFrom: (String) -> Unit = { trackUri ->
-        if (reordered) spirc.loadInOrder(playlistUri, filteredRows.map { it.trackUri }, trackUri)
-        else spirc.load(playlistUri, app.musique.core.model.OutifyUri.fromUriString(trackUri))
+        val playableUris = unhiddenFilteredRows.map { it.trackUri }
+        if (playableUris.isEmpty()) {
+            InAppNotificationController.show(context.getString(R.string.playlist_all_tracks_hidden))
+        } else if (reordered) {
+            spirc.loadInOrder(playlistUri, playableUris, trackUri)
+        } else {
+            spirc.load(playlistUri, app.musique.core.model.OutifyUri.fromUriString(trackUri))
+        }
     }
     val primaryAuthor = authors.firstOrNull { it.uri.substringAfterLast(":") == playlist.ownerUsername }
         ?: authors.firstOrNull()
@@ -345,12 +356,17 @@ private fun PlaylistContent(
     }
 
     fun openTrackMenu(track: Track, row: Int, isLiked: Boolean) {
+        val isHidden = track.uri in hiddenTrackUris
         GlobalPopupController.show(
             PopupSpec.TrackInfo(
                 track = track,
                 isLiked = isLiked,
                 onRemoveFromPlaylist = if (canEditItems) {
                     { viewModel.removeRow(row) }
+                } else null,
+                isHidden = isHidden,
+                onToggleHide = if (!canEditItems || isHidden) {
+                    { viewModel.toggleHideTrack(track.uri) }
                 } else null,
             )
         )
@@ -405,21 +421,30 @@ private fun PlaylistContent(
                     Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)) {
                         PlayShuffleRow(
                             onPlayClick = {
+                                if (unhiddenFilteredRows.isEmpty()) {
+                                    InAppNotificationController.show(context.getString(R.string.playlist_all_tracks_hidden))
+                                    return@PlayShuffleRow
+                                }
                                 if (spirc.usesOfflinePlayback) {
                                     spirc.load(playlistUri)
                                     return@PlayShuffleRow
                                 }
-                                val firstTrack = filteredRows.firstOrNull()?.let { row ->
-                                    viewModel.getTrackState(row.trackUri)
-                                }
+                                val firstRow = unhiddenFilteredRows.first()
+                                val firstTrack = viewModel.getTrackState(firstRow.trackUri)
                                 if (firstTrack != null) {
                                     playFrom(firstTrack.uri)
                                     viewModel.setAudio(firstTrack.toPlayableAudio())
                                 } else {
-                                    spirc.load(playlistUri)
+                                    playFrom(firstRow.trackUri)
                                 }
                             },
-                            onShuffleClick = { spirc.shuffleLoad(playlist.uri) },
+                            onShuffleClick = {
+                                if (unhiddenFilteredRows.isEmpty()) {
+                                    InAppNotificationController.show(context.getString(R.string.playlist_all_tracks_hidden))
+                                } else {
+                                    spirc.shuffleLoad(playlist.uri)
+                                }
+                            },
                             download = {
                                 DownloadButton(DownloadCollection(
                                     playlist.uri, DownloadKind.PLAYLIST, playlist.attributes.name, creatorName,
@@ -525,7 +550,8 @@ private fun PlaylistContent(
                                 CiderDetailTrackSkeletonRow(showArtwork = true)
                             } else {
                                 val isLiked = resolved.id in likedIds
-                                val isCurrent = currentTrack?.uri == resolved.uri
+                                val isHidden = resolved.uri in hiddenTrackUris
+                                val isCurrent = currentTrack?.uri == resolved.uri && !isHidden
                                 val trackCoverUrl = (
                                     resolved.album?.getCover(CoverSize.SMALL)?.uri
                                         ?: resolved.album?.getCover(CoverSize.MEDIUM)?.uri
@@ -555,11 +581,16 @@ private fun PlaylistContent(
                                         isExplicit = resolved.explicit,
                                         isCurrent = isCurrent,
                                         isPlaying = isPlaybackPlaying,
+                                        isHidden = isHidden,
                                         accentColor = palette.accent,
                                         monochrome = LocalUiSettings.current.monochromeTracks,
                                         onClick = {
-                                            playFrom(resolved.uri)
-                                            viewModel.setAudio(resolved.toPlayableAudio())
+                                            if (isHidden) {
+                                                openTrackMenu(resolved, row.index, isLiked)
+                                            } else {
+                                                playFrom(resolved.uri)
+                                                viewModel.setAudio(resolved.toPlayableAudio())
+                                            }
                                         },
                                         onLongClick = {
                                             if (longPressAction != null) longPressAction()
@@ -717,6 +748,10 @@ private fun PlaylistContent(
                     InAppNotificationController.show(context.getString(R.string.toast_copied_to_clipboard))
                 },
                 onOpenOwner = primaryAuthor?.let { author -> { onAuthorClick(author) } },
+                isExcludedFromTaste = isExcludedFromTaste,
+                onToggleExcludeFromTaste = if (isOwner) {
+                    { viewModel.toggleExcludeFromTaste() }
+                } else null,
             ),
             onDismiss = { showMenu = false },
         )

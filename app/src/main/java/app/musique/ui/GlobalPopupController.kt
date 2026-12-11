@@ -45,6 +45,10 @@ sealed class PopupSpec(
         val isLiked: Boolean = false,
         /** Set when opened from a playlist you can edit: shows "Remove from this playlist". */
         val onRemoveFromPlaylist: (() -> Unit)? = null,
+        /** True when this track is currently hidden inside its playlist/mix context. */
+        val isHidden: Boolean = false,
+        /** Set in playlist/mix contexts where Spotify allows hiding or unhiding a track. */
+        val onToggleHide: (() -> Unit)? = null,
         /** Opened from now playing: adds the sleep timer, like Spotify's now playing menu. */
         val nowPlaying: Boolean = false,
         override val id: String = UUID.randomUUID().toString(),

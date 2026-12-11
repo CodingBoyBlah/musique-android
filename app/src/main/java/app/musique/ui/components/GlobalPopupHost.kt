@@ -126,6 +126,8 @@ fun GlobalPopupHost(
                         }
                     },
                     onRemoveFromPlaylist = popup.onRemoveFromPlaylist,
+                    isHidden = popup.isHidden,
+                    onToggleHide = popup.onToggleHide,
                     onSleepTimer = if (popup.nowPlaying) {
                         { GlobalPopupController.show(PopupSpec.SleepTimer()) }
                     } else null,

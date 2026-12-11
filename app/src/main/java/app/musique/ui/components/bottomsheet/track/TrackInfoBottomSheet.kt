@@ -101,6 +101,8 @@ fun TrackInfoBottomSheet(
     onScrollToLiked: (() -> Unit)? = null,
     onAddToWidget: (() -> Unit)? = null,
     onRemoveFromPlaylist: (() -> Unit)? = null,
+    isHidden: Boolean = false,
+    onToggleHide: (() -> Unit)? = null,
     onSleepTimer: (() -> Unit)? = null,
     onViewCredits: (() -> Unit)? = null,
 ) {
@@ -206,6 +208,19 @@ fun TrackInfoBottomSheet(
                         destructive = true,
                         onClick = {
                             onRemoveFromPlaylist()
+                            onDismiss()
+                        }
+                    )
+                }
+                if (onToggleHide != null) {
+                    SheetDivider()
+                    SheetActionRow(
+                        label = stringResource(
+                            if (isHidden) R.string.track_unhide_song else R.string.track_hide_song
+                        ),
+                        icon = if (isHidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                        onClick = {
+                            onToggleHide()
                             onDismiss()
                         }
                     )

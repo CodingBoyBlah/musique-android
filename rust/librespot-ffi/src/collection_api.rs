@@ -91,6 +91,29 @@ pub async fn saved_items(session: &Session, kind: CollectionType) -> Result<Vec<
 
 /// Episodes you marked as played, the `markedasfinished` set the official clients write.
 const FINISHED_SET: &str = "markedasfinished";
+const PLAY_CONTEXT_BANS_SET: &str = "playcontextbans";
+const IGNORE_IN_RECS_SET: &str = "ignoreinrecs";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ContextBanItem {
+    pub uri: String,
+    pub context_uri: String,
+    pub added_at: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RawItem {
+    uri: String,
+    added_at: Option<i64>,
+    context_uri: Option<String>,
+    removed: bool,
+}
+
+#[derive(Default)]
+struct RawPage {
+    items: Vec<RawItem>,
+    next: String,
+}
 
 pub async fn finished_episodes(session: &Session) -> Result<Vec<SavedItem>, Error> {
     saved_items_in(session, CollectionType::Episodes, FINISHED_SET).await
@@ -110,6 +133,114 @@ pub async fn set_finished(session: &Session, uris: &[String], finished: bool) ->
     write_sets(session, vec![(FINISHED_SET, items)], finished).await
 }
 
+/// Per-playlist / per-context hidden tracks from Spotify's `playcontextbans` collection set.
+pub async fn context_bans(session: &Session) -> Result<Vec<ContextBanItem>, Error> {
+    let username = session.username();
+    let expected = crate::collection_session::identity(session)?;
+    collect_context_bans(|token| {
+        let username = &username;
+        let expected = &expected;
+        async move {
+            let raw = fetch_paging(session, expected, username, PLAY_CONTEXT_BANS_SET, &token).await?;
+            read_raw_page(&raw)
+        }
+    })
+    .await
+}
+
+/// Hide or unhide a track/episode inside a specific playlist or context (`playcontextbans`).
+pub async fn set_context_ban(
+    session: &Session,
+    uri: &str,
+    context_uri: &str,
+    banned: bool,
+) -> Result<(), Error> {
+    let uri = uri.trim();
+    match SpotifyUri::from_uri(uri)? {
+        SpotifyUri::Track { .. } | SpotifyUri::Episode { .. } => {}
+        _ => return Err(Error::invalid_argument("only tracks or episodes can be hidden")),
+    }
+    let context = canonical_context_uri(context_uri)?;
+    write_entry_sets(
+        session,
+        vec![(PLAY_CONTEXT_BANS_SET, vec![(uri, Some(context.as_str()))])],
+        banned,
+    )
+    .await
+}
+
+/// Playlists excluded from Spotify's taste profile (`ignoreinrecs` collection set).
+pub async fn ignored_in_recs(session: &Session) -> Result<Vec<SavedItem>, Error> {
+    let username = session.username();
+    let expected = crate::collection_session::identity(session)?;
+    collect_ignored_in_recs(|token| {
+        let username = &username;
+        let expected = &expected;
+        async move {
+            let raw = fetch_paging(session, expected, username, IGNORE_IN_RECS_SET, &token).await?;
+            read_raw_page(&raw)
+        }
+    })
+    .await
+}
+
+/// Exclude or re-include a playlist in Spotify's taste profile (`ignoreinrecs`).
+pub async fn set_ignored_in_recs(
+    session: &Session,
+    playlist_uri: &str,
+    ignored: bool,
+) -> Result<(), Error> {
+    let canon = crate::playlist_api::playlist_uri(playlist_uri.trim())?;
+    write_entry_sets(
+        session,
+        vec![(IGNORE_IN_RECS_SET, vec![(canon.as_str(), None)])],
+        ignored,
+    )
+    .await
+}
+
+fn canonical_context_uri(uri: &str) -> Result<String, Error> {
+    let trimmed = uri.trim();
+    if trimmed.is_empty() {
+        return Err(Error::invalid_argument("context URI is empty"));
+    }
+    if let Ok(playlist) = crate::playlist_api::playlist_uri(trimmed) {
+        return Ok(playlist);
+    }
+    SpotifyUri::from_uri(trimmed)?;
+    Ok(trimmed.to_owned())
+}
+
+fn normalize_context_uri_lenient(uri: &str) -> String {
+    let trimmed = uri.trim();
+    crate::playlist_api::playlist_uri(trimmed).unwrap_or_else(|_| trimmed.to_owned())
+}
+
+async fn fetch_paging(
+    session: &Session,
+    expected: &crate::collection_session::CollectionSession,
+    username: &str,
+    set: &str,
+    token: &str,
+) -> Result<bytes::Bytes, Error> {
+    crate::collection_session::ensure_current(expected)?;
+    let body = page_request(username, set, token)?;
+    let raw = crate::sync_request::paced(|| {
+        let expected = expected;
+        let body = &body;
+        async move {
+            crate::collection_session::ensure_current(expected)?;
+            session
+                .spclient()
+                .request(&Method::POST, PAGING, Some(headers()), Some(body))
+                .await
+        }
+    })
+    .await?;
+    crate::collection_session::ensure_current(expected)?;
+    Ok(raw)
+}
+
 async fn saved_items_in(session: &Session, kind: CollectionType, set: &str) -> Result<Vec<SavedItem>, Error> {
     let username = session.username();
     let expected = crate::collection_session::identity(session)?;
@@ -117,42 +248,48 @@ async fn saved_items_in(session: &Session, kind: CollectionType, set: &str) -> R
         let username = &username;
         let expected = &expected;
         async move {
-            crate::collection_session::ensure_current(expected)?;
-            let body = page_request(username, set, &token)?;
-            let raw = crate::sync_request::paced(|| {
-                let expected = &expected;
-                let body = &body;
-                async move {
-                    crate::collection_session::ensure_current(expected)?;
-                    session
-                        .spclient()
-                        .request(&Method::POST, PAGING, Some(headers()), Some(body))
-                        .await
-                }
-            })
-            .await?;
-            crate::collection_session::ensure_current(expected)?;
+            let raw = fetch_paging(session, expected, username, set, &token).await?;
             read_page(&raw)
         }
     })
     .await
 }
 
-async fn collect_pages<F, R>(kind: CollectionType, mut fetch: F) -> Result<Vec<SavedItem>, Error>
+async fn paginate<P, F, R, N, H>(
+    mut fetch: F,
+    mut next_of: N,
+    mut on_page: H,
+) -> Result<usize, Error>
 where
     F: FnMut(String) -> R,
-    R: Future<Output = Result<Page, Error>>,
+    R: Future<Output = Result<P, Error>>,
+    N: FnMut(&P) -> String,
+    H: FnMut(P) -> Result<(), Error>,
 {
     let mut token = String::new();
     let mut seen = HashSet::new();
-    let mut order = Vec::new();
-    let mut ordered = HashSet::new();
-    let mut tracks = HashMap::new();
     loop {
         if !seen.insert(token.clone()) {
             return Err(Error::data_loss("collection pagination token repeated"));
         }
         let page = fetch(token).await?;
+        token = next_of(&page);
+        on_page(page)?;
+        if token.is_empty() {
+            return Ok(seen.len());
+        }
+    }
+}
+
+async fn collect_pages<F, R>(kind: CollectionType, fetch: F) -> Result<Vec<SavedItem>, Error>
+where
+    F: FnMut(String) -> R,
+    R: Future<Output = Result<Page, Error>>,
+{
+    let mut order = Vec::new();
+    let mut ordered = HashSet::new();
+    let mut tracks = HashMap::new();
+    let pages = paginate(fetch, |p| p.next.clone(), |page| {
         for (track, removed) in page.items {
             if !track.uri.starts_with(match kind {
                 CollectionType::Tracks => "spotify:track:",
@@ -175,11 +312,9 @@ where
                 tracks.insert(track.uri.clone(), track);
             }
         }
-        token = page.next;
-        if token.is_empty() {
-            break;
-        }
-    }
+        Ok(())
+    })
+    .await?;
     let mut result: Vec<_> = order
         .into_iter()
         .filter_map(|uri| tracks.remove(&uri))
@@ -190,8 +325,91 @@ where
     debug!(
         "collection: read {} saved {kind:?} across {} pages",
         result.len(),
-        seen.len()
+        pages
     );
+    Ok(result)
+}
+
+async fn collect_context_bans<F, R>(fetch: F) -> Result<Vec<ContextBanItem>, Error>
+where
+    F: FnMut(String) -> R,
+    R: Future<Output = Result<RawPage, Error>>,
+{
+    let mut order = Vec::new();
+    let mut ordered = HashSet::new();
+    let mut items = HashMap::new();
+    paginate(fetch, |p| p.next.clone(), |page| {
+        for raw in page.items {
+            let Some(ctx) = raw.context_uri.as_deref().map(normalize_context_uri_lenient) else {
+                continue;
+            };
+            if ctx.is_empty() {
+                continue;
+            }
+            let key = (raw.uri.clone(), ctx.clone());
+            if raw.removed {
+                items.remove(&key);
+            } else {
+                if ordered.insert(key.clone()) {
+                    order.push(key.clone());
+                }
+                items.insert(
+                    key,
+                    ContextBanItem {
+                        uri: raw.uri,
+                        context_uri: ctx,
+                        added_at: raw.added_at,
+                    },
+                );
+            }
+        }
+        Ok(())
+    })
+    .await?;
+    let mut result: Vec<_> = order
+        .into_iter()
+        .filter_map(|key| items.remove(&key))
+        .collect();
+    result.sort_by_key(|item| std::cmp::Reverse(item.added_at.unwrap_or(0)));
+    Ok(result)
+}
+
+async fn collect_ignored_in_recs<F, R>(fetch: F) -> Result<Vec<SavedItem>, Error>
+where
+    F: FnMut(String) -> R,
+    R: Future<Output = Result<RawPage, Error>>,
+{
+    let mut order = Vec::new();
+    let mut ordered = HashSet::new();
+    let mut items = HashMap::new();
+    paginate(fetch, |p| p.next.clone(), |page| {
+        for raw in page.items {
+            let Ok(uri) = crate::playlist_api::playlist_uri(raw.uri.trim()) else {
+                continue;
+            };
+            if raw.removed {
+                items.remove(&uri);
+            } else {
+                if ordered.insert(uri.clone()) {
+                    order.push(uri.clone());
+                }
+                items.insert(
+                    uri.clone(),
+                    SavedItem {
+                        uri,
+                        added_at: raw.added_at,
+                    },
+                );
+            }
+        }
+        Ok(())
+    })
+    .await?;
+    let mut result: Vec<_> = order
+        .into_iter()
+        .filter_map(|uri| items.remove(&uri))
+        .collect();
+    result.sort_by_key(|item| std::cmp::Reverse(item.added_at.unwrap_or(0)));
     Ok(result)
 }
 
@@ -221,6 +439,18 @@ pub async fn set_saved(session: &Session, uris: &[String], saved: bool) -> Resul
 }
 
 async fn write_sets(session: &Session, batches: Vec<(&str, Vec<&str>)>, saved: bool) -> Result<(), Error> {
+    let entry_batches = batches
+        .into_iter()
+        .map(|(set, uris)| (set, uris.into_iter().map(|uri| (uri, None)).collect()))
+        .collect();
+    write_entry_sets(session, entry_batches, saved).await
+}
+
+async fn write_entry_sets(
+    session: &Session,
+    batches: Vec<(&str, Vec<(&str, Option<&str>)>)>,
+    saved: bool,
+) -> Result<(), Error> {
     let expected = crate::collection_session::identity(session)?;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -238,7 +468,7 @@ async fn write_sets(session: &Session, batches: Vec<(&str, Vec<&str>)>, saved: b
                 now.as_nanos(),
                 UPDATE.fetch_add(1, Ordering::Relaxed),
             );
-            let body = write_request(
+            let body = write_entry_request(
                 &expected.account_id,
                 set,
                 items,
@@ -294,6 +524,7 @@ fn write_batches(uris: &[String]) -> Result<Vec<(&'static str, Vec<&str>)>, Erro
     .collect())
 }
 
+#[cfg(test)]
 fn write_request(
     username: &str,
     set: &str,
@@ -302,17 +533,32 @@ fn write_request(
     added_at: i32,
     update_id: &str,
 ) -> Result<Vec<u8>, Error> {
+    let entries: Vec<_> = uris.iter().map(|uri| (*uri, None)).collect();
+    write_entry_request(username, set, &entries, saved, added_at, update_id)
+}
+
+fn write_entry_request(
+    username: &str,
+    set: &str,
+    items: &[(&str, Option<&str>)],
+    saved: bool,
+    added_at: i32,
+    update_id: &str,
+) -> Result<Vec<u8>, Error> {
     let mut bytes = Vec::new();
     let mut out = CodedOutputStream::vec(&mut bytes);
     out.write_string(1, username)?;
     out.write_string(2, set)?;
-    for uri in uris {
+    for (uri, context_uri) in items {
         let mut item = Vec::new();
         {
             let mut out = CodedOutputStream::vec(&mut item);
             out.write_string(1, uri)?;
             out.write_int32(2, added_at)?;
             out.write_bool(3, !saved)?;
+            if let Some(context_uri) = context_uri {
+                out.write_string(4, context_uri)?;
+            }
             out.flush()?;
         }
         out.write_bytes(3, &item)?;
@@ -331,11 +577,31 @@ fn skip(input: &mut CodedInputStream<'_>, tag: u32) -> Result<(), Error> {
 }
 
 fn read_page(bytes: &[u8]) -> Result<Page, Error> {
+    let raw = read_raw_page(bytes)?;
+    Ok(Page {
+        items: raw
+            .items
+            .into_iter()
+            .map(|item| {
+                (
+                    SavedItem {
+                        uri: item.uri,
+                        added_at: item.added_at,
+                    },
+                    item.removed,
+                )
+            })
+            .collect(),
+        next: raw.next,
+    })
+}
+
+fn read_raw_page(bytes: &[u8]) -> Result<RawPage, Error> {
     let mut input = CodedInputStream::from_bytes(bytes);
-    let mut page = Page::default();
+    let mut page = RawPage::default();
     while let Some(tag) = input.read_raw_tag_or_eof()? {
         match tag {
-            10 => page.items.push(read_item(&input.read_bytes()?)?),
+            10 => page.items.push(read_raw_item(&input.read_bytes()?)?),
             18 => page.next = input.read_string()?,
             _ => skip(&mut input, tag)?,
         }
@@ -343,10 +609,23 @@ fn read_page(bytes: &[u8]) -> Result<Page, Error> {
     Ok(page)
 }
 
+#[cfg(test)]
 fn read_item(bytes: &[u8]) -> Result<(SavedItem, bool), Error> {
+    let raw = read_raw_item(bytes)?;
+    Ok((
+        SavedItem {
+            uri: raw.uri,
+            added_at: raw.added_at,
+        },
+        raw.removed,
+    ))
+}
+
+fn read_raw_item(bytes: &[u8]) -> Result<RawItem, Error> {
     let mut input = CodedInputStream::from_bytes(bytes);
     let mut uri = None;
     let mut added_at = None;
+    let mut context_uri = None;
     let mut removed = false;
     while let Some(tag) = input.read_raw_tag_or_eof()? {
         match tag {
@@ -354,13 +633,19 @@ fn read_item(bytes: &[u8]) -> Result<(SavedItem, bool), Error> {
             16 => added_at = Some(i64::from(input.read_int32()?)),
             21 => added_at = Some(i64::from(input.read_fixed32()? as i32)),
             24 => removed = input.read_bool()?,
+            34 => context_uri = Some(input.read_string()?),
             _ => skip(&mut input, tag)?,
         }
     }
     let uri = uri
         .filter(|uri| !uri.is_empty())
         .ok_or_else(|| Error::data_loss("collection item has no URI"))?;
-    Ok((SavedItem { uri, added_at }, removed))
+    Ok(RawItem {
+        uri,
+        added_at,
+        context_uri: context_uri.filter(|ctx| !ctx.is_empty()),
+        removed,
+    })
 }
 
 #[cfg(test)]
@@ -602,5 +887,130 @@ mod tests {
             librespot_core::error::ErrorKind::DataLoss
         );
         assert_eq!(calls, 2);
+    }
+
+    #[test]
+    fn write_entry_request_encodes_and_decodes_context_uri_field_4() {
+        let track_uri = "spotify:track:11dFghVXANMlKmJXsNCbNl";
+        let context = "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M";
+        let bytes = write_entry_request(
+            "listener",
+            PLAY_CONTEXT_BANS_SET,
+            &[(track_uri, Some(context))],
+            true,
+            1700000000,
+            "upd-1",
+        )
+        .unwrap();
+
+        let mut input = CodedInputStream::from_bytes(&bytes);
+        let mut item_bytes = Vec::new();
+        let mut set_name = String::new();
+        while let Some(tag) = input.read_raw_tag_or_eof().unwrap() {
+            match tag {
+                18 => set_name = input.read_string().unwrap(),
+                26 => item_bytes = input.read_bytes().unwrap(),
+                _ => skip(&mut input, tag).unwrap(),
+            }
+        }
+        assert_eq!(set_name, "playcontextbans");
+        let parsed = read_raw_item(&item_bytes).unwrap();
+        assert_eq!(parsed.uri, track_uri);
+        assert_eq!(parsed.added_at, Some(1700000000));
+        assert_eq!(parsed.context_uri.as_deref(), Some(context));
+        assert!(!parsed.removed);
+    }
+
+    #[tokio::test]
+    async fn context_bans_key_by_track_and_context_uri_and_normalize_legacy_playlist() {
+        let t1 = track(1, 100).uri;
+        let p1 = "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M".to_string();
+        let p1_legacy = "spotify:user:spotify:playlist:37i9dQZF1DXcBWIGoYBM5M".to_string();
+        let p2 = "spotify:playlist:37i9dQZF1DX0XUsuxWHRQd".to_string();
+        let mut pages = VecDeque::from([
+            RawPage {
+                items: vec![
+                    RawItem {
+                        uri: t1.clone(),
+                        added_at: Some(10),
+                        context_uri: Some(p1.clone()),
+                        removed: false,
+                    },
+                    RawItem {
+                        uri: t1.clone(),
+                        added_at: Some(20),
+                        context_uri: Some(p2.clone()),
+                        removed: false,
+                    },
+                ],
+                next: "p2".into(),
+            },
+            RawPage {
+                items: vec![RawItem {
+                    uri: t1.clone(),
+                    added_at: Some(0),
+                    context_uri: Some(p1_legacy),
+                    removed: true,
+                }],
+                next: String::new(),
+            },
+        ]);
+        let bans = collect_context_bans(|_| {
+            let page = pages.pop_front().unwrap();
+            async move { Ok(page) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            bans,
+            vec![ContextBanItem {
+                uri: t1,
+                context_uri: p2,
+                added_at: Some(20),
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn ignored_in_recs_keeps_canonical_playlists_and_honors_tombstones() {
+        let p1_legacy = "spotify:user:alice:playlist:37i9dQZF1DXcBWIGoYBM5M".to_string();
+        let p1_canon = "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M".to_string();
+        let p2 = "spotify:playlist:37i9dQZF1DX0XUsuxWHRQd".to_string();
+        let mut pages = VecDeque::from([RawPage {
+            items: vec![
+                RawItem {
+                    uri: p1_legacy,
+                    added_at: Some(50),
+                    context_uri: None,
+                    removed: false,
+                },
+                RawItem {
+                    uri: p2.clone(),
+                    added_at: Some(40),
+                    context_uri: None,
+                    removed: false,
+                },
+                RawItem {
+                    uri: p2,
+                    added_at: Some(0),
+                    context_uri: None,
+                    removed: true,
+                },
+            ],
+            next: String::new(),
+        }]);
+        let ignored = collect_ignored_in_recs(|_| {
+            let page = pages.pop_front().unwrap();
+            async move { Ok(page) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            ignored,
+            vec![SavedItem {
+                uri: p1_canon,
+                added_at: Some(50),
+            }]
+        );
     }
 }

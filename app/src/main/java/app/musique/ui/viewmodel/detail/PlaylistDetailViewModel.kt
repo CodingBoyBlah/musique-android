@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.musique.R
 import app.musique.core.PlaylistPageState
 import app.musique.core.SpClient
 import app.musique.core.UserProfile
@@ -23,6 +24,7 @@ import app.musique.core.spirc.SpircController
 import app.musique.core.spirc.SpircWrapper
 import app.musique.data.dao.LikedDao
 import app.musique.data.metadata.Metadata
+import app.musique.data.repository.HiddenTracksRepository
 import app.musique.data.repository.PlaylistEditor
 import app.musique.playback.PlaybackStateHolder
 import app.musique.ui.notifications.InAppNotificationController
@@ -30,6 +32,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import jakarta.inject.Inject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.async
@@ -44,6 +47,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -86,6 +91,7 @@ class PlaylistDetailViewModel @Inject constructor(
     val likedDao: LikedDao,
     val spClient: SpClient,
     private val editor: PlaylistEditor,
+    private val hiddenTracksRepository: HiddenTracksRepository,
     @ApplicationContext private val context: Context,
     private val savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
@@ -167,10 +173,35 @@ class PlaylistDetailViewModel @Inject constructor(
                 initialValue = emptySet()
             )
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val hiddenTrackUris: StateFlow<Set<String>> =
+        savedStateHandle.getStateFlow<String?>(PLAYLIST_URI_KEY, null)
+            .flatMapLatest { uri ->
+                if (uri == null) flowOf(emptySet()) else hiddenTracksRepository.hiddenTracksFor(uri)
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000),
+                initialValue = emptySet()
+            )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val isExcludedFromTaste: StateFlow<Boolean> =
+        savedStateHandle.getStateFlow<String?>(PLAYLIST_URI_KEY, null)
+            .flatMapLatest { uri ->
+                if (uri == null) flowOf(false) else hiddenTracksRepository.isExcludedFromTaste(uri)
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000),
+                initialValue = false
+            )
+
     private val currentPlaylist: Playlist?
         get() = (_uiState.value as? PlaylistUiState.Success)?.playlist
 
     init {
+        hiddenTracksRepository.ensureInitialized()
         savedStateHandle.get<String>(PLAYLIST_URI_KEY)?.let { uri ->
             loadPlaylist(uri, false)
         }
@@ -255,8 +286,43 @@ class PlaylistDetailViewModel @Inject constructor(
 
     fun refresh() {
         val uri = currentPlaylist?.uri ?: savedStateHandle.get<String>(PLAYLIST_URI_KEY)
+        viewModelScope.launch { hiddenTracksRepository.refresh(force = true) }
         if (uri != null) loadPlaylist(uri, true)
         else _uiState.value = PlaylistUiState.Error("No playlist loaded to refresh")
+    }
+
+    fun toggleHideTrack(trackUri: String) {
+        val uri = currentPlaylist?.uri ?: savedStateHandle.get<String>(PLAYLIST_URI_KEY) ?: return
+        val nextHidden = trackUri !in hiddenTrackUris.value
+        viewModelScope.launch {
+            hiddenTracksRepository.setTrackHidden(uri, trackUri, nextHidden)
+                .onSuccess {
+                    toast(
+                        context.getString(
+                            if (nextHidden) R.string.track_hidden_updated
+                            else R.string.track_unhidden_updated
+                        )
+                    )
+                }
+                .onFailure { toast(it.message ?: "Couldn't update hidden song") }
+        }
+    }
+
+    fun toggleExcludeFromTaste() {
+        val uri = currentPlaylist?.uri ?: savedStateHandle.get<String>(PLAYLIST_URI_KEY) ?: return
+        val nextExcluded = !isExcludedFromTaste.value
+        viewModelScope.launch {
+            hiddenTracksRepository.setPlaylistExcludedFromTaste(uri, nextExcluded)
+                .onSuccess {
+                    toast(
+                        context.getString(
+                            if (nextExcluded) R.string.playlist_taste_excluded_toast
+                            else R.string.playlist_taste_included_toast
+                        )
+                    )
+                }
+                .onFailure { toast(it.message ?: "Couldn't update taste profile") }
+        }
     }
 
     // ---- library -------------------------------------------------------------------------

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Explicit
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -32,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -290,6 +292,7 @@ fun CiderDetailTrackRow(
     isExplicit: Boolean = false,
     isCurrent: Boolean = false,
     isPlaying: Boolean = false,
+    isHidden: Boolean = false,
     accentColor: Color = MusiqueColors.textPrimary,
     monochrome: Boolean? = null,
     onLongClick: (() -> Unit)? = null,
@@ -315,10 +318,12 @@ fun CiderDetailTrackRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            modifier = Modifier.width(28.dp),
+            modifier = Modifier
+                .width(28.dp)
+                .alpha(if (isHidden) 0.42f else 1f),
             contentAlignment = Alignment.Center,
         ) {
-            if (isCurrent) {
+            if (isCurrent && !isHidden) {
                 AudioBarsIndicator(
                     isPlaying = isPlaying,
                     barCount = 3,
@@ -343,6 +348,7 @@ fun CiderDetailTrackRow(
             Box(
                 modifier = Modifier
                     .size(44.dp)
+                    .alpha(if (isHidden) 0.42f else 1f)
                     .clip(RoundedCornerShape(6.dp))
                     .background(MusiqueColors.fillOnArtwork)
                     .then(
@@ -363,6 +369,7 @@ fun CiderDetailTrackRow(
         Column(
             modifier = Modifier
                 .weight(1f)
+                .alpha(if (isHidden) 0.42f else 1f)
                 .padding(end = 8.dp),
             verticalArrangement = Arrangement.Center,
         ) {
@@ -370,13 +377,22 @@ fun CiderDetailTrackRow(
                 Text(
                     text = title,
                     style = MusiqueType.rowTitle.copy(
-                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                        fontWeight = if (isCurrent && !isHidden) FontWeight.SemiBold else FontWeight.Normal,
                     ),
                     color = MusiqueColors.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
+                if (isHidden) {
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.VisibilityOff,
+                        contentDescription = stringResource(app.musique.R.string.track_hidden_badge),
+                        tint = MusiqueColors.textTertiary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
                 if (isExplicit) {
                     Spacer(modifier = Modifier.width(5.dp))
                     Icon(
@@ -410,6 +426,7 @@ fun CiderDetailTrackRow(
                 text = formatTrackDuration(durationMs),
                 style = MusiqueType.rowDuration,
                 color = MusiqueColors.textTertiary,
+                modifier = Modifier.alpha(if (isHidden) 0.42f else 1f),
             )
         }
 
