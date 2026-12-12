@@ -81,6 +81,7 @@ import app.musique.ui.components.SkeletonBox
 import app.musique.ui.components.SmartImage
 import app.musique.ui.components.landingItemKeys
 import app.musique.ui.components.musique.BrowseFilterPill
+import app.musique.ui.components.musique.FeaturedMediaCard
 import app.musique.ui.components.musique.GroupedTrackList
 import app.musique.ui.components.musique.LargeTitleTopBar
 import app.musique.ui.components.musique.PortraitCard
@@ -602,6 +603,21 @@ private fun PortraitCarousel(
     onPlay: (HomeItem) -> Unit,
     onLongClick: (HomeItem) -> (() -> Unit)?,
 ) {
+    val single = items.singleOrNull()
+    if (single != null) {
+        FeaturedMediaCard(
+            title = single.title,
+            typeLabel = homeKind(single.kind),
+            detail = single.subtitle,
+            artworkUrl = resolveHomeArtwork(single, tracks),
+            isArtist = single.kind == "artist",
+            onOpen = { onTap(single) },
+            onPlay = playAction(single, onPlay),
+            onLongClick = onLongClick(single),
+        )
+        return
+    }
+
     LazyRow(
         contentPadding = PaddingValues(horizontal = MusiqueDimens.screenPadding),
         horizontalArrangement = Arrangement.spacedBy(14.dp),

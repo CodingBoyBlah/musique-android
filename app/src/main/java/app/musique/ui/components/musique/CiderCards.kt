@@ -64,6 +64,7 @@ import app.musique.ui.theme.MusiqueShapes
 import app.musique.ui.theme.MusiqueType
 import app.musique.ui.theme.musiqueTypography
 import app.musique.ui.theme.pressScale
+import app.musique.ui.theme.rememberArtworkPalette
 
 /** Shared facet control for Home, Library and Search. */
 @Composable
@@ -227,6 +228,102 @@ fun PortraitCard(
                         color = MusiqueColors.textSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** A single release or top search result fills the shelf, with a separate play action. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun FeaturedMediaCard(
+    title: String,
+    typeLabel: String,
+    detail: String?,
+    artworkUrl: String?,
+    isArtist: Boolean,
+    onOpen: () -> Unit,
+    onPlay: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val shape = MusiqueShapes.cardLarge
+    val palette = rememberArtworkPalette(artworkUrl)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = MusiqueDimens.screenPadding)
+            .pressScale(interaction, pressedScale = 0.98f)
+            .clip(shape)
+            .background(Brush.linearGradient(listOf(palette.surface, palette.backgroundTop)))
+            .border(MusiqueDimens.hairlineWidth, CiderCardOutline, shape)
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onOpen,
+                onLongClick = onLongClick,
+            )
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SmartImage(
+            url = artworkUrl,
+            modifier = Modifier.fillMaxWidth(0.4f).aspectRatio(1f),
+            shape = if (isArtist) CircleShape else MusiqueShapes.artworkMini,
+            contentDescription = null,
+        )
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = typeLabel.uppercase(),
+                style = MusiqueType.eyebrow,
+                color = palette.accent,
+                maxLines = 1,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = title,
+                style = MusiqueType.heroTitle.copy(fontSize = 19.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold),
+                color = MusiqueColors.textPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!detail.isNullOrBlank()) {
+                Text(
+                    text = detail,
+                    style = MusiqueType.rowSubtitle,
+                    color = MusiqueColors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (onPlay != null) {
+                Spacer(Modifier.height(10.dp))
+                val playInteraction = remember { MutableInteractionSource() }
+                Row(
+                    modifier = Modifier
+                        .height(32.dp)
+                        .pressScale(playInteraction, pressedScale = 0.95f)
+                        .clip(CircleShape)
+                        .background(palette.accent)
+                        .clickable(interactionSource = playInteraction, indication = null, onClick = onPlay)
+                        .padding(start = 10.dp, end = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = null,
+                        tint = palette.onAccent,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.common_play),
+                        style = MusiqueType.navLabel.copy(fontWeight = FontWeight.SemiBold),
+                        color = palette.onAccent,
                     )
                 }
             }

@@ -105,7 +105,7 @@ import app.musique.ui.screens.search.SearchMessage
 import app.musique.ui.screens.search.SearchPill
 import app.musique.ui.screens.search.SearchSectionHeader
 import app.musique.ui.screens.search.SearchSkeletonRow
-import app.musique.ui.screens.search.SearchTopResultCard
+import app.musique.ui.components.musique.FeaturedMediaCard
 import app.musique.ui.screens.search.browseCategoryGrid
 import app.musique.ui.screens.search.browseTileItem
 import app.musique.ui.screens.search.searchKindLabel
@@ -621,7 +621,7 @@ private fun LazyListScope.allResults(
         shown += top.uri
         item(key = "top_header") { SearchSectionHeader(text = stringResource(R.string.search_top_result)) }
         item(key = "top_${top.uri}") {
-            SearchTopResultCard(
+            FeaturedMediaCard(
                 title = top.title,
                 typeLabel = searchKindLabel(top),
                 detail = searchSubtitle(top, withKind = false).takeIf { top.kind !in setOf("artist", "user", "genre") },

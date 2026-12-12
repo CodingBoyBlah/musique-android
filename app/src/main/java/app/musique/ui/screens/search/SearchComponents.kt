@@ -1,10 +1,8 @@
 package app.musique.ui.screens.search
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,17 +19,13 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,12 +38,7 @@ import app.musique.ui.components.musique.CategoryTile
 import app.musique.ui.components.SmartImage
 import app.musique.ui.theme.MusiqueColors
 import app.musique.ui.theme.MusiqueDimens
-import app.musique.ui.theme.MusiqueShapes
 import app.musique.ui.theme.MusiqueType
-import app.musique.ui.theme.pressScale
-
-/** Subtle 1px outline Cider draws around tiles and cards. */
-private val TileOutline = Color.White.copy(alpha = 0.10f)
 
 /** Fallback tile colour when a category has neither artwork nor a colour. */
 private val TileFallback = Color(0xFF2C2C2E)
@@ -207,97 +196,6 @@ fun SearchSkeletonRow(modifier: Modifier = Modifier, round: Boolean = false) {
                 modifier = Modifier.fillMaxWidth(0.36f).height(12.dp),
                 shape = RoundedCornerShape(4.dp),
             )
-        }
-    }
-}
-
-/**
- * Apple Music Top Result: large artwork, type label, bold title, detail line and a white Play pill.
- * [onPlay] null hides the pill (artists and shows just open).
- */
-@Composable
-fun SearchTopResultCard(
-    title: String,
-    typeLabel: String,
-    detail: String?,
-    artworkUrl: String?,
-    isArtist: Boolean,
-    onOpen: () -> Unit,
-    onPlay: (() -> Unit)?,
-    modifier: Modifier = Modifier,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val shape: Shape = MusiqueShapes.card
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = MusiqueDimens.screenPadding)
-            .pressScale(interaction, pressedScale = 0.98f)
-            .clip(shape)
-            .background(MusiqueColors.card)
-            .border(MusiqueDimens.hairlineWidth, TileOutline, shape)
-            .clickable(interactionSource = interaction, indication = null, onClick = onOpen)
-            .padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        SmartImage(
-            url = artworkUrl,
-            imageSize = 96.dp,
-            shape = if (isArtist) CircleShape else MusiqueShapes.artworkSmall,
-            contentDescription = null,
-        )
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = typeLabel.uppercase(),
-                style = MusiqueType.eyebrow,
-                color = MusiqueColors.textTertiary,
-                maxLines = 1,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = title,
-                style = MusiqueType.heroTitle.copy(fontSize = 19.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold),
-                color = MusiqueColors.textPrimary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (!detail.isNullOrBlank()) {
-                Text(
-                    text = detail,
-                    style = MusiqueType.rowSubtitle,
-                    color = MusiqueColors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (onPlay != null) {
-                Spacer(Modifier.height(10.dp))
-                val playInteraction = remember { MutableInteractionSource() }
-                Row(
-                    modifier = Modifier
-                        .height(32.dp)
-                        .pressScale(playInteraction, pressedScale = 0.95f)
-                        .clip(CircleShape)
-                        .background(MusiqueColors.pillSelected)
-                        .clickable(interactionSource = playInteraction, indication = null, onClick = onPlay)
-                        .padding(start = 10.dp, end = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = MusiqueColors.onPillSelected,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = stringResource(R.string.common_play),
-                        style = MusiqueType.navLabel.copy(fontWeight = FontWeight.SemiBold),
-                        color = MusiqueColors.onPillSelected,
-                    )
-                }
-            }
         }
     }
 }
