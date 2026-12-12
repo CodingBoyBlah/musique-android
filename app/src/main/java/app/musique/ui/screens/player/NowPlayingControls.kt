@@ -57,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -434,7 +435,7 @@ internal fun NowPlayingTransport(
             add(
                 TransportButton("rewind", sideWeight, false, {
                     Haptics.textHandleMove(context, view)
-                    onRewind!!()
+                    onRewind()
                 }) {
                     Icon(
                         Icons.Rounded.FastRewind,
@@ -492,7 +493,7 @@ internal fun NowPlayingTransport(
             add(
                 TransportButton("forward", sideWeight, false, {
                     Haptics.textHandleMove(context, view)
-                    onForward!!()
+                    onForward()
                 }) {
                     Icon(
                         Icons.Rounded.FastForward,
@@ -602,36 +603,36 @@ internal fun NowPlayingDrawer(
             .padding(bottom = bottomInset)
             .heightIn(min = MusiqueDimens.playerDrawerHeight),
     ) {
-            contextSlot?.invoke(Modifier.weight(1f).padding(end = 6.dp))
+        contextSlot?.invoke(Modifier.weight(1f).padding(end = 6.dp))
+        PlayerIconButton(
+            icon = Icons.Rounded.Devices,
+            contentDescription = stringResource(R.string.cd_devices),
+            onClick = onDevicesClick,
+            iconSize = 22.dp,
+            tint = if (isRemotePlayback) palette.accent else MusiqueColors.textPrimary,
+        )
+        if (contextSlot == null) Spacer(Modifier.weight(1f))
+        if (showLyricsButton) {
             PlayerIconButton(
-                icon = Icons.Rounded.Devices,
-                contentDescription = stringResource(R.string.cd_devices),
-                onClick = onDevicesClick,
+                icon = Icons.Rounded.Lyrics,
+                contentDescription = stringResource(
+                    if (lyricsActive) R.string.player_lyrics_hide else R.string.player_lyrics_show
+                ),
+                onClick = onLyricsClick,
                 iconSize = 22.dp,
-                tint = if (isRemotePlayback) palette.accent else MusiqueColors.textPrimary,
+                tint = if (lyricsActive) MusiqueColors.onPillSelected else MusiqueColors.textPrimary,
+                background = if (lyricsActive) MusiqueColors.pillSelected else Color.Transparent,
             )
-            if (contextSlot == null) Spacer(Modifier.weight(1f))
-            if (showLyricsButton) {
-                PlayerIconButton(
-                    icon = Icons.Rounded.Lyrics,
-                    contentDescription = stringResource(
-                        if (lyricsActive) R.string.player_lyrics_hide else R.string.player_lyrics_show
-                    ),
-                    onClick = onLyricsClick,
-                    iconSize = 22.dp,
-                    tint = if (lyricsActive) MusiqueColors.onPillSelected else MusiqueColors.textPrimary,
-                    background = if (lyricsActive) MusiqueColors.pillSelected else Color.Transparent,
-                )
-            }
-            if (onShareClick != null) {
-                PlayerIconButton(Icons.Rounded.Share, stringResource(R.string.common_share), onShareClick, iconSize = 22.dp)
-            }
-            PlayerIconButton(
-                icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                contentDescription = stringResource(R.string.player_open_queue),
-                onClick = onQueueClick,
-                iconSize = 22.dp,
-            )
+        }
+        if (onShareClick != null) {
+            PlayerIconButton(Icons.Rounded.Share, stringResource(R.string.common_share), onShareClick, iconSize = 22.dp)
+        }
+        PlayerIconButton(
+            icon = Icons.AutoMirrored.Rounded.QueueMusic,
+            contentDescription = stringResource(R.string.player_open_queue),
+            onClick = onQueueClick,
+            iconSize = 22.dp,
+        )
     }
 }
 
@@ -641,7 +642,7 @@ internal fun SheetGrabber(modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .size(MusiqueDimens.grabberWidth, MusiqueDimens.grabberHeight)
-            .clip(RoundedCornerShape(50))
-            .background(MusiqueColors.grabber),
+            .shadow(2.dp, RoundedCornerShape(50))
+            .background(Color.White.copy(alpha = 0.64f)),
     )
 }

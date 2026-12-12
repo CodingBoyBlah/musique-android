@@ -2,9 +2,6 @@ package app.musique.ui.screens.player
 
 import app.musique.ui.components.jam.JamNowPlayingBanner
 import androidx.compose.ui.layout.layout
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.WindowInsets
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -62,6 +59,7 @@ import app.musique.core.model.Artist
 import app.musique.core.model.CoverSize
 import app.musique.core.model.Episode
 import app.musique.core.model.getCover
+import app.musique.data.setting.LocalUiSettings
 import app.musique.playback.model.RepeatMode
 import app.musique.ui.GlobalPopupController
 import app.musique.ui.PopupSpec
@@ -238,21 +236,19 @@ fun PlayerContent(
         },
     )
 
-    Box(modifier = modifier.fillMaxSize()) {
-        // The room runs on under the gesture bar: the sheet stops at the navigation inset, and
-        // whatever sat behind it showed through as a lighter strip.
-        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        NowPlayingBackdrop(
-            palette = palette,
-            isPlaying = isPlaying,
-            artworkUrl = artworkUrl,
-            modifier = Modifier.layout { measurable, constraints ->
-                val extra = navBottom.roundToPx()
-                val height = constraints.maxHeight + extra
-                val placeable = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
-                layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(0, 0) }
-            },
-        )
+    // The scaffold may have already reserved the navigation inset. Give that space back
+    // to the expanded player so the footer paints to the edge and pads its controls once.
+    val bottomExtension = if (LocalUiSettings.current.showSystemNavigationPadding) {
+        paddingValues.calculateBottomPadding()
+    } else 0.dp
+    Box(
+        modifier = modifier.fillMaxSize().layout { measurable, constraints ->
+            val height = constraints.maxHeight + bottomExtension.roundToPx()
+            val placeable = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+            layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(0, 0) }
+        },
+    ) {
+        NowPlayingBackdrop(palette = palette, isPlaying = isPlaying, artworkUrl = artworkUrl)
 
         if (isLandscape) {
             LandscapeNowPlaying(
