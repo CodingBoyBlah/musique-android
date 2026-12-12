@@ -149,7 +149,7 @@ internal fun DownloadedLibrary(
             }
         }
         LargeTitleTopBar(
-            title = selected?.name ?: stringResource(R.string.ylib_title),
+            title = selected?.name ?: stringResource(R.string.library_title),
             collapseFraction = 0f,
             onBack = if (selected != null) ({ selectedUri = null }) else null,
         )

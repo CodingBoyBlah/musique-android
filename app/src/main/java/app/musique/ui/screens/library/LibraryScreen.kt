@@ -5,7 +5,6 @@ import app.musique.ui.components.musique.rememberDownloadManager
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -17,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,7 +26,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -70,6 +70,7 @@ import app.musique.ui.GlobalPopupController
 import app.musique.ui.PopupSpec
 import app.musique.ui.components.ErrorScreen
 import app.musique.ui.components.musique.CapsuleSearchField
+import app.musique.ui.components.musique.rememberCollapseFraction
 import app.musique.ui.components.musique.LargeTitleTopBar
 import app.musique.ui.components.musique.TopBarIconButton
 import app.musique.ui.components.navigation.Route
@@ -159,12 +160,7 @@ fun SharedTransitionScope.LibraryScreen(
 
     val gridState = rememberLazyGridState()
     val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val collapseFraction by remember {
-        derivedStateOf {
-            if (gridState.firstVisibleItemIndex > 0) 1f
-            else (gridState.firstVisibleItemScrollOffset / 120f).coerceIn(0f, 1f)
-        }
-    }
+    val collapseFraction = rememberCollapseFraction(gridState)
     val nearEnd by remember {
         derivedStateOf {
             val last = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
@@ -175,7 +171,7 @@ fun SharedTransitionScope.LibraryScreen(
         if (nearEnd && state.hasMore) viewModel.loadMore()
     }
 
-    val columns = if (state.grid) 3 else 1
+    val columns = if (state.grid) GridCells.Adaptive(140.dp) else GridCells.Fixed(1)
     val full: (androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> GridItemSpan) = { GridItemSpan(maxLineSpan) }
 
     Box(modifier.fillMaxSize().background(MusiqueColors.canvas)) {
@@ -185,7 +181,7 @@ fun SharedTransitionScope.LibraryScreen(
             modifier = Modifier.fillMaxSize(),
         ) {
             LazyVerticalGrid(
-                columns = GridCells.Fixed(columns),
+                columns = columns,
                 state = gridState,
                 horizontalArrangement = Arrangement.spacedBy(if (state.grid) 12.dp else 0.dp),
                 contentPadding = PaddingValues(
@@ -242,7 +238,6 @@ fun SharedTransitionScope.LibraryScreen(
                         grid = state.grid,
                         onSort = { if (state.availableSorts.isNotEmpty()) showSort = true },
                         onToggleGrid = viewModel::toggleGrid,
-                        gridMode = state.grid,
                     )
                 }
 
@@ -273,11 +268,20 @@ fun SharedTransitionScope.LibraryScreen(
                     }
                 }
 
-                items(visible, key = { it.uri }, contentType = { if (state.grid) "tile" else "row" }) { entry ->
+                itemsIndexed(
+                    items = visible,
+                    key = { _, entry -> entry.uri },
+                    contentType = { _, _ -> if (state.grid) "tile" else "row" },
+                ) { index, entry ->
                     if (state.grid) {
                         LibraryGridTile(entry, onClick = { open(entry) }, onLongClick = { menuEntry = entry })
                     } else {
-                        LibraryListRow(entry, onClick = { open(entry) }, onLongClick = { menuEntry = entry })
+                        LibraryListRow(
+                            entry,
+                            onClick = { open(entry) },
+                            onLongClick = { menuEntry = entry },
+                            showDivider = index != visible.lastIndex,
+                        )
                     }
                 }
 
@@ -292,7 +296,7 @@ fun SharedTransitionScope.LibraryScreen(
         }
 
         LargeTitleTopBar(
-            title = folderName ?: state.folderName ?: stringResource(R.string.ylib_title),
+            title = folderName ?: state.folderName ?: stringResource(R.string.library_title),
             collapseFraction = collapseFraction,
             onBack = goBack.takeIf { folderUri != null },
             trailingContent = {
@@ -455,7 +459,7 @@ private fun FilterChips(
         state = rowState,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         contentPadding = PaddingValues(horizontal = if (gridMode) 0.dp else MusiqueDimens.screenPadding),
-        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
     ) {
         if (selected.isNotEmpty()) {
             item(key = "clear") {
@@ -488,30 +492,29 @@ private fun SortRow(
     grid: Boolean,
     onSort: () -> Unit,
     onToggleGrid: () -> Unit,
-    gridMode: Boolean,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = if (gridMode) 0.dp else MusiqueDimens.screenPadding)
-            .padding(top = 4.dp, bottom = 8.dp),
+            .padding(horizontal = if (grid) 0.dp else MusiqueDimens.screenPadding)
+            .padding(bottom = if (grid) 8.dp else 0.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .clip(CircleShape)
                 .clickable(onClick = onSort)
-                .padding(vertical = 6.dp, horizontal = 2.dp),
+                .heightIn(min = MusiqueDimens.minTouchTarget),
         ) {
             Icon(
                 Icons.AutoMirrored.Rounded.Sort,
                 contentDescription = stringResource(R.string.ylib_sort_title),
-                tint = MusiqueColors.textPrimary,
+                tint = MusiqueColors.textSecondary,
                 modifier = Modifier.size(18.dp),
             )
             Spacer(Modifier.width(6.dp))
-            Text(label, style = MusiqueType.navLabel, color = MusiqueColors.textPrimary)
+            Text(label, style = MusiqueType.navLabel, color = MusiqueColors.textSecondary)
         }
         Spacer(Modifier.weight(1f))
         Icon(
@@ -521,8 +524,8 @@ private fun SortRow(
             modifier = Modifier
                 .clip(CircleShape)
                 .clickable(onClick = onToggleGrid)
-                .padding(6.dp)
-                .size(20.dp),
+                .padding(10.dp)
+                .size(22.dp),
         )
     }
 }

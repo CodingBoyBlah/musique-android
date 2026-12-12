@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -28,6 +29,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Bookmark
@@ -49,6 +51,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -76,6 +79,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -92,6 +96,7 @@ import app.musique.ui.components.bottomsheet.SheetMediaHeader
 import app.musique.ui.components.bottomsheet.SheetTitle
 import app.musique.ui.theme.MusiqueColors
 import app.musique.ui.theme.MusiqueDimens
+import app.musique.ui.theme.MusiqueShapes
 import app.musique.ui.theme.MusiqueType
 import app.musique.ui.theme.pressScale
 import app.musique.ui.viewmodel.library.FolderChoice
@@ -160,17 +165,25 @@ fun libraryEntrySubtitle(entry: LibraryEntry): String {
 /** Artwork for a library entry: real covers, or Spotify's own tiles for Liked Songs, Your Episodes and folders. */
 @Composable
 fun LibraryArtwork(entry: LibraryEntry, size: Dp?, modifier: Modifier = Modifier) {
-    val shape: Shape = if (entry.kind == LibraryKind.Artist) CircleShape else RoundedCornerShape(if (size == null) 10.dp else 6.dp)
+    val shape: Shape = when {
+        entry.kind == LibraryKind.Artist -> CircleShape
+        size == null -> MusiqueShapes.tile
+        else -> MusiqueShapes.artworkSmall
+    }
     val sized = if (size != null) modifier.size(size) else modifier.fillMaxWidth().aspectRatio(1f)
     val tile: Pair<ImageVector, Brush>? = when (entry.kind) {
         LibraryKind.LikedSongs -> Icons.Rounded.Favorite to Brush.linearGradient(listOf(Color(0xFF450AF5), Color(0xFFC4EFD9)))
         LibraryKind.YourEpisodes -> Icons.Rounded.Bookmark to Brush.linearGradient(listOf(Color(0xFF006450), Color(0xFF1ED760)))
-        LibraryKind.Folder -> Icons.Rounded.Folder to Brush.linearGradient(listOf(MusiqueColors.cardRaised, MusiqueColors.cardRaised))
+        LibraryKind.Folder -> Icons.Rounded.Folder to Brush.linearGradient(
+            listOf(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f), MusiqueColors.cardRaised)
+        )
         LibraryKind.Event -> if (entry.imageUrl == null) Icons.Rounded.Event to Brush.linearGradient(listOf(MusiqueColors.cardRaised, MusiqueColors.cardRaised)) else null
         else -> if (entry.imageUrl == null) Icons.AutoMirrored.Rounded.QueueMusic to Brush.linearGradient(listOf(MusiqueColors.cardRaised, MusiqueColors.cardRaised)) else null
     }
     Box(
-        modifier = sized.clip(shape).background(MusiqueColors.cardRaised),
+        modifier = sized.clip(shape)
+            .background(MusiqueColors.cardRaised)
+            .border(MusiqueDimens.hairlineWidth, MusiqueColors.hairline, shape),
         contentAlignment = Alignment.Center,
     ) {
         if (tile != null && (entry.imageUrl == null || entry.kind == LibraryKind.Folder || entry.kind == LibraryKind.LikedSongs)) {
@@ -178,7 +191,7 @@ fun LibraryArtwork(entry: LibraryEntry, size: Dp?, modifier: Modifier = Modifier
                 Icon(
                     imageVector = tile.first,
                     contentDescription = null,
-                    tint = if (entry.kind == LibraryKind.Folder) MusiqueColors.textSecondary else Color.White,
+                    tint = if (entry.kind == LibraryKind.Folder) MaterialTheme.colorScheme.primary else Color.White,
                     modifier = Modifier.fillMaxSize(0.42f),
                 )
             }
@@ -195,45 +208,67 @@ fun LibraryListRow(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
+    showDivider: Boolean = true,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 72.dp)
-            .pressScale(interaction, pressedScale = 0.985f, pressedAlpha = 0.75f)
-            .combinedClickable(interactionSource = interaction, indication = null, onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = MusiqueDimens.screenPadding, vertical = 6.dp),
-    ) {
-        LibraryArtwork(entry, size = 60.dp)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = entry.name,
-                style = MusiqueType.rowTitle,
-                color = MusiqueColors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (entry.pinned) {
-                    Icon(
-                        Icons.Rounded.PushPin,
-                        contentDescription = stringResource(R.string.ylib_pinned),
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(14.dp).padding(end = 2.dp),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                }
+    val artworkSize = 56.dp
+    val gap = 12.dp
+    Box(modifier) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 72.dp)
+                .pressScale(interaction, pressedScale = 0.985f, pressedAlpha = 0.75f)
+                .combinedClickable(interactionSource = interaction, indication = null, onClick = onClick, onLongClick = onLongClick)
+                .padding(horizontal = MusiqueDimens.screenPadding, vertical = 8.dp),
+        ) {
+            LibraryArtwork(entry, size = artworkSize)
+            Spacer(Modifier.width(gap))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = libraryEntrySubtitle(entry),
-                    style = MusiqueType.rowSubtitle,
-                    color = MusiqueColors.textSecondary,
+                    text = entry.name,
+                    style = MusiqueType.rowTitle,
+                    fontWeight = FontWeight.Medium,
+                    color = MusiqueColors.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (entry.pinned) {
+                        Icon(
+                            Icons.Rounded.PushPin,
+                            contentDescription = stringResource(R.string.ylib_pinned),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp).padding(end = 2.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    Text(
+                        text = libraryEntrySubtitle(entry),
+                        style = MusiqueType.rowSubtitle,
+                        color = MusiqueColors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
+            if (entry.kind == LibraryKind.Folder) {
+                Icon(
+                    Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MusiqueColors.textTertiary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+        if (showDivider) {
+            HorizontalDivider(
+                modifier = Modifier.align(Alignment.BottomStart)
+                    .padding(start = MusiqueDimens.screenPadding + artworkSize + gap, end = MusiqueDimens.screenPadding),
+                thickness = MusiqueDimens.hairlineWidth,
+                color = MusiqueColors.hairline,
+            )
         }
     }
 }
@@ -251,10 +286,10 @@ fun LibraryGridTile(
         modifier = modifier
             .pressScale(interaction, pressedScale = 0.97f)
             .combinedClickable(interactionSource = interaction, indication = null, onClick = onClick, onLongClick = onLongClick)
-            .padding(bottom = 14.dp),
+            .padding(bottom = 18.dp),
     ) {
         LibraryArtwork(entry, size = null)
-        Spacer(Modifier.size(6.dp))
+        Spacer(Modifier.size(8.dp))
         Text(
             text = entry.name,
             style = MusiqueType.cardTitle,
