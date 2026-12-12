@@ -416,7 +416,7 @@ private fun MiniPlayerCard(
             ),
         shape = MusiqueShapes.miniPlayer,
         color = palette.surface,
-        border = BorderStroke(1.dp, MusiqueColors.hairline),
+        border = BorderStroke(MusiqueDimens.hairlineWidth, MusiqueColors.glassEdge),
         tonalElevation = 0.dp,
         shadowElevation = 12.dp,
     ) {
@@ -496,8 +496,8 @@ private fun MiniPlayerCard(
 
             Surface(
                 modifier = Modifier
-                    .size(44.dp)
-                    .pressScale(playInteractionSource)
+                    .size(width = 50.dp, height = 44.dp)
+                    .pressScale(playInteractionSource, pressedScale = 0.96f)
                     .clickable(
                         enabled = interactive,
                         interactionSource = playInteractionSource,
@@ -513,8 +513,8 @@ private fun MiniPlayerCard(
                     AnimatedContent(
                         targetState = isPlaying,
                         transitionSpec = {
-                            (scaleIn(animationSpec = MusiqueMotion.press()) + fadeIn()) togetherWith
-                                (scaleOut() + fadeOut())
+                            (scaleIn(MusiqueMotion.press(), initialScale = 0.92f) + fadeIn(tween(140))) togetherWith
+                                (scaleOut(tween(100), targetScale = 0.92f) + fadeOut(tween(100)))
                         },
                         label = "miniPlayPauseIcon",
                     ) { playing ->

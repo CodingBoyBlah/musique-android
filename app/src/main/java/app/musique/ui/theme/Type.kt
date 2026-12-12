@@ -47,15 +47,15 @@ private fun sans(
  */
 object MusiqueType {
     /** Tab page titles: Home, Library, Search. */
-    val largeTitle = sans(34, FontWeight.Bold, 40, -0.01)
+    val largeTitle = sans(34, FontWeight.Bold, 40, -0.025)
     /** Title shown in a collapsed top bar. */
-    val barTitle = sans(18, FontWeight.SemiBold, 22)
+    val barTitle = sans(18, FontWeight.SemiBold, 22, -0.012)
     /** Section headers such as "Recently Played". */
-    val sectionTitle = sans(22, FontWeight.SemiBold, 27, -0.005)
+    val sectionTitle = sans(22, FontWeight.SemiBold, 27, -0.018)
     /** Album, playlist and Now Playing titles. */
-    val heroTitle = sans(24, FontWeight.SemiBold, 30)
+    val heroTitle = sans(24, FontWeight.SemiBold, 30, -0.02)
     /** Artist page name over the portrait. */
-    val artistName = sans(34, FontWeight.Bold, 40, -0.01)
+    val artistName = sans(34, FontWeight.Bold, 40, -0.025)
     /** Now Playing artist and album subtitles. */
     val heroSubtitle = sans(18, FontWeight.Normal, 23)
     /** Titles on cards and grid tiles. */
@@ -63,11 +63,11 @@ object MusiqueType {
     val cardSubtitle = sans(13, FontWeight.Normal, 17)
     /** Small uppercase label above a card title. */
     val eyebrow = sans(12, FontWeight.Medium, 15, 0.01)
-    val rowTitle = sans(16, FontWeight.Normal, 21)
+    val rowTitle = sans(16, FontWeight.Medium, 21, -0.008)
     val rowSubtitle = sans(14, FontWeight.Normal, 18)
     val body = sans(15, FontWeight.Normal, 21)
     val button = sans(16, FontWeight.Medium, 20)
-    val navLabel = sans(14, FontWeight.Medium, 17)
+    val navLabel = sans(14, FontWeight.SemiBold, 17, -0.006)
     val caption = sans(12, FontWeight.Medium, 16, 0.01)
     /** Durations, scrubber times, counts. */
     val timestamp = sans(12, FontWeight.Medium, 16, 0.01, Tabular)
@@ -77,7 +77,7 @@ object MusiqueType {
     val lyricBackground = sans(21, FontWeight.Bold, 27)
     val lyricTranslation = sans(14, FontWeight.Medium, 19)
     /** Mini player text. */
-    val miniTitle = sans(15, FontWeight.Medium, 19)
+    val miniTitle = sans(15, FontWeight.SemiBold, 19, -0.012)
     val miniSubtitle = sans(13, FontWeight.Normal, 17)
 }
 

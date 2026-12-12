@@ -29,7 +29,6 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -101,9 +100,9 @@ fun rememberCollapseFraction(
 }
 
 /**
- * Cider / Apple Music top bar: 32sp [MusiqueType.largeTitle] left-aligned at rest that smoothly
+ * Cider / Apple Music top bar: 34sp [MusiqueType.largeTitle] left-aligned at rest that smoothly
  * collapses as [collapseFraction] advances into a 56dp translucent sticky bar with a hairline,
- * compact 18sp centered title, and pinned trailing actions.
+ * compact 18sp title, and pinned trailing actions.
  */
 @Composable
 fun LargeTitleTopBar(
@@ -134,62 +133,45 @@ fun LargeTitleTopBar(
                 .height(barHeight)
                 .padding(horizontal = MusiqueDimens.screenPadding)
         ) {
-            if (onBack != null) {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .size(MusiqueDimens.minTouchTarget),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = backContentDescription,
-                        tint = MusiqueColors.textPrimary,
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (onBack != null) {
+                    FloatingRoundButton(onBack, backContentDescription, size = 36.dp) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, Modifier.size(20.dp))
+                    }
+                }
+                Box(Modifier.weight(1f).padding(start = if (onBack == null) 0.dp else 8.dp, end = 6.dp)) {
+                    Text(
+                        text = title,
+                        style = MusiqueType.largeTitle,
+                        color = MusiqueColors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.graphicsLayer {
+                            alpha = largeAlpha
+                            translationY = -progress * 6.dp.toPx()
+                        },
+                    )
+                    Text(
+                        text = title,
+                        style = MusiqueType.barTitle,
+                        color = MusiqueColors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.align(Alignment.CenterStart).graphicsLayer {
+                            alpha = compactAlpha
+                            translationY = (1f - compactAlpha) * 5.dp.toPx()
+                        },
                     )
                 }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    content = trailingContent,
+                )
             }
-
-            // Large left-aligned title when unscrolled
-            Text(
-                text = title,
-                style = MusiqueType.largeTitle,
-                color = MusiqueColors.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(
-                        start = if (onBack != null) 44.dp else 4.dp,
-                        end = 104.dp,
-                    )
-                    .graphicsLayer {
-                        alpha = largeAlpha
-                        translationY = -progress * 12f
-                    },
-            )
-
-            // Compact centered title when scrolled
-            Text(
-                text = title,
-                style = MusiqueType.barTitle,
-                color = MusiqueColors.textPrimary,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 96.dp)
-                    .graphicsLayer {
-                        alpha = compactAlpha
-                    },
-            )
-
-            Row(
-                modifier = Modifier.align(Alignment.CenterEnd),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                content = trailingContent,
-            )
         }
 
         if (progress > 0.02f) {
@@ -217,41 +199,12 @@ fun TopBarAccountActions(
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (onRecentsClick != null) {
-            val recentsInteraction = remember { MutableInteractionSource() }
-            IconButton(
-                onClick = onRecentsClick,
-                interactionSource = recentsInteraction,
-                modifier = Modifier
-                    .size(MusiqueDimens.minTouchTarget)
-                    .pressScale(recentsInteraction, pressedScale = 0.90f),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.History,
-                    contentDescription = stringResource(R.string.cd_recents),
-                    tint = MusiqueColors.textPrimary,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
+            TopBarIconButton(Icons.Rounded.History, stringResource(R.string.cd_recents), onRecentsClick)
         }
-
-        val devicesInteraction = remember { MutableInteractionSource() }
-        IconButton(
-            onClick = onDevicesClick,
-            interactionSource = devicesInteraction,
-            modifier = Modifier
-                .size(MusiqueDimens.minTouchTarget)
-                .pressScale(devicesInteraction, pressedScale = 0.90f),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Devices,
-                contentDescription = stringResource(R.string.cd_devices),
-                tint = MusiqueColors.textPrimary,
-                modifier = Modifier.size(24.dp),
-            )
-        }
+        TopBarIconButton(Icons.Outlined.Devices, stringResource(R.string.cd_devices), onDevicesClick)
 
         val profileInteraction = remember { MutableInteractionSource() }
         Box(
@@ -312,7 +265,7 @@ fun FloatingRoundButton(
     Box(
         modifier = modifier
             .defaultMinSize(MusiqueDimens.minTouchTarget, MusiqueDimens.minTouchTarget)
-            .pressScale(interactionSource, pressedScale = 0.90f, pressedAlpha = 0.8f)
+            .pressScale(interactionSource, pressedScale = 0.96f, pressedAlpha = 0.8f)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,

@@ -287,7 +287,7 @@ class MainActivity : ComponentActivity() {
             assistContentRoute = currentRoute as? Route
         }
 
-        val selectedId = backStack.asReversed().firstNotNullOfOrNull { route ->
+        val selectedTabId = backStack.asReversed().firstNotNullOfOrNull { route ->
             routes.firstOrNull { it.route == route }?.id
         }
 
@@ -378,11 +378,15 @@ class MainActivity : ComponentActivity() {
             } else routes
         }
 
+        val selectedId = allRoutes.firstOrNull { it.route == currentRoute }?.id ?: selectedTabId
+
         val onboardingViewModel: OnboardingViewModel = hiltViewModel()
         val onboardingComplete by onboardingViewModel.isComplete.collectAsStateWithLifecycle()
 
         val nowPlayingPalette = rememberArtworkPalette(
-            currentAudio?.getCover(CoverSize.SMALL)?.let { ALBUM_COVER_URL + it.uri }
+            currentAudio?.getCover(CoverSize.SMALL)?.uri?.let {
+                if (it.startsWith("https://")) it else ALBUM_COVER_URL + it
+            }
         )
 
         MusiqueTheme(
@@ -409,7 +413,7 @@ class MainActivity : ComponentActivity() {
                                 LocalUiSettings provides interfaceSettings,
                                 LocalNowPlayingPalette provides nowPlayingPalette,
                             ) {
-                                Scaffold { innerPadding ->
+                                Scaffold(containerColor = Color.Black) { innerPadding ->
                                     val context = LocalContext.current
                                     val view = LocalView.current
                                     val isLandscapeLayout =

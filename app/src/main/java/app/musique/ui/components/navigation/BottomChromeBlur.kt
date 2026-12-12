@@ -142,7 +142,8 @@ fun BottomChromeBlur(
                     Brush.verticalGradient(
                         0f to Color.Transparent,
                         0.4f to Color.Black.copy(alpha = 0.18f),
-                        1f to Color.Black.copy(alpha = 0.42f),
+                        0.78f to Color.Black.copy(alpha = 0.54f),
+                        1f to Color.Black,
                     ),
                 ),
         )
@@ -160,7 +161,7 @@ private fun ScrimFallback(height: Dp, modifier: Modifier) {
                     0f to Color.Transparent,
                     0.30f to Color.Black.copy(alpha = 0.55f),
                     0.60f to Color.Black.copy(alpha = 0.85f),
-                    1f to Color.Black.copy(alpha = 0.94f),
+                    1f to Color.Black,
                 ),
             ),
     )

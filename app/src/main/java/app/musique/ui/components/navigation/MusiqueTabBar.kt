@@ -2,7 +2,7 @@ package app.musique.ui.components.navigation
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
@@ -83,17 +83,21 @@ fun MusiqueTabBar(
     // Cider: an opaque capsule a shade darker than the mini player, with the selected tab's pill
     // in the mini player's own tint. Both follow the playing artwork.
     val palette = LocalNowPlayingPalette.current
-    val activePillTint = palette.surface
+    val activePillTint = androidx.compose.ui.graphics.lerp(palette.surface, palette.accent, 0.12f)
+    // The capsule stays still when the label changes. Only the space within it moves.
+    val capsuleWidth = 12.dp + 58.dp * items.size + if (showSelectedLabel) 56.dp else 0.dp
     val barColor = androidx.compose.ui.graphics.lerp(palette.surface, Color.Black, 0.42f)
 
     Surface(
         modifier = modifier
             .windowInsetsPadding(WindowInsets.navigationBars)
             .padding(bottom = MusiqueDimens.navBarBottomGap)
+            .padding(horizontal = MusiqueDimens.screenPadding)
+            .width(capsuleWidth)
             .height(MusiqueDimens.navBarHeight),
         shape = MusiqueShapes.navCapsule,
         color = barColor,
-        border = BorderStroke(1.dp, MusiqueColors.hairline),
+        border = BorderStroke(MusiqueDimens.hairlineWidth, MusiqueColors.glassEdge),
         tonalElevation = 0.dp,
         shadowElevation = 12.dp,
     ) {
@@ -108,7 +112,13 @@ fun MusiqueTabBar(
             items.forEach { item ->
                 val isSelected = item.id == selectedId
                 key(item.id) {
+                    val weight by animateFloatAsState(
+                        if (isSelected && showSelectedLabel) 2.05f else 1f,
+                        MusiqueMotion.layout(),
+                        label = "tabWidth",
+                    )
                     TabPillItem(
+                        modifier = Modifier.weight(weight),
                         destination = item,
                         selected = isSelected,
                         activePillColor = activePillTint,
@@ -123,6 +133,7 @@ fun MusiqueTabBar(
 
 @Composable
 private fun TabPillItem(
+    modifier: Modifier,
     destination: NavDestination,
     selected: Boolean,
     activePillColor: Color,
@@ -147,7 +158,7 @@ private fun TabPillItem(
     val interactionSource = remember { MutableInteractionSource() }
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxHeight()
             .pressScale(interactionSource, pressedScale = 0.94f)
             .clip(MusiqueShapes.navActivePill)
@@ -158,8 +169,7 @@ private fun TabPillItem(
                 role = Role.Tab,
                 onClick = onClick,
             )
-            .animateContentSize(animationSpec = MusiqueMotion.layout())
-            .padding(horizontal = 14.dp)
+            .padding(horizontal = 4.dp)
             .semantics {
                 this.selected = selected
                 contentDescription = destination.label
@@ -177,7 +187,7 @@ private fun TabPillItem(
                 AnimatedVisibility(
                     visible = selected && showLabel,
                     enter = expandHorizontally(animationSpec = MusiqueMotion.layout()) +
-                        fadeIn(animationSpec = tween(durationMillis = 180, delayMillis = 50)),
+                        fadeIn(animationSpec = tween(durationMillis = 180, delayMillis = 25)),
                     exit = shrinkHorizontally(animationSpec = MusiqueMotion.layout()) +
                         fadeOut(animationSpec = tween(durationMillis = 90)),
                 ) {
