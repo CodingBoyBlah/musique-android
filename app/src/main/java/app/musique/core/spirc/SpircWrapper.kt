@@ -334,11 +334,12 @@ class SpircWrapper @Inject constructor(
     @OptIn(UnstableApi::class)
     private fun startForegroundPlaybackService() {
         val intent = Intent(context, PlaybackService::class.java)
-            .putExtra(PlaybackService.EXTRA_REQUIRE_FOREGROUND, true)
         try {
+            // Let Media3 keep the existing transport controls on a normal resume.
             context.startService(intent)
         } catch (e: IllegalStateException) {
             Log.d(TAG, "background service start not allowed, starting in foreground", e)
+            intent.putExtra(PlaybackService.EXTRA_REQUIRE_FOREGROUND, true)
             ContextCompat.startForegroundService(context, intent)
         }
     }

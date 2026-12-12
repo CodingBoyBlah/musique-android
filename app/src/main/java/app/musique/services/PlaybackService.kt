@@ -266,7 +266,12 @@ class PlaybackService : MediaLibraryService(),
         val sessionToken = SessionToken(this, ComponentName(this, PlaybackService::class.java))
         val browserFuture = MediaBrowser.Builder(this, sessionToken).buildAsync()
         selfBrowserFuture = browserFuture
-        browserFuture.addListener({ browserFuture.get() }, MoreExecutors.directExecutor())
+        browserFuture.addListener({
+            if (!browserFuture.isCancelled) {
+                runCatching { browserFuture.get() }
+                    .onFailure { Log.w(TAG, "Media browser connection failed", it) }
+            }
+        }, MoreExecutors.directExecutor())
 
         // Player acquires focus only for local output, never for a remote media session.
 
@@ -486,7 +491,8 @@ class PlaybackService : MediaLibraryService(),
 
         mediaLibrarySession?.run {
             if (playbackStateHolder.localPlaybackAllowed) player.stop()
-            player.release()
+            // Hilt shares the player with offline playback for the lifetime of the process.
+            // Releasing it here permanently cancels its collectors and JNI callbacks.
             release()
             mediaLibrarySession = null
         }
