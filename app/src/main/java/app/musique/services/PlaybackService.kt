@@ -345,6 +345,7 @@ class PlaybackService : MediaLibraryService(),
     }
 
     private fun toggleStartRadio() {
+        if (!playbackStateHolder.localPlaybackAllowed) return
         val item = player.currentMediaItem ?: return
         val id = item.mediaId
         Log.i(TAG, "Starting radio for $id")
@@ -356,30 +357,20 @@ class PlaybackService : MediaLibraryService(),
 
     private fun toggleRepeatMode() {
         if (!playbackStateHolder.localPlaybackAllowed) return
-        val state = playbackStateHolder.state.value
-        val repeatMode = state.repeatMode.next()
-
-        player.repeatMode = repeatMode.toMediaRepeatMode()
-
-        scope.launch {
-            settings.setRepeatMode(repeatMode.repeat, repeatMode.repeatTrack)
-            playbackStateHolder.setRepeatMode(repeatMode)
-            spirc.repeat(repeatMode.repeat, repeatMode.repeatTrack)
-        }
+        player.repeatMode = playbackStateHolder.state.value.repeatMode.next().toMediaRepeatMode()
     }
 
     private fun toggleShuffle() {
-        if (!playbackStateHolder.localPlaybackAllowed) {
-            spirc.shuffle(!playbackStateHolder.state.value.shuffleEnabled)
-            return
-        }
+        if (!playbackStateHolder.localPlaybackAllowed) return
         scope.launch {
             // Read after the preceding toggle was saved, so rapid taps alternate
             // instead of both applying the same stale notification snapshot.
             shuffleMutex.withLock {
                 val enabled = !settings.shuffleEnabled.first()
-                settings.setShuffle(enabled)
-                spirc.shuffle(enabled)
+                if (playbackStateHolder.localPlaybackAllowed) {
+                    settings.setShuffle(enabled)
+                    player.shuffleModeEnabled = enabled
+                }
             }
         }
     }

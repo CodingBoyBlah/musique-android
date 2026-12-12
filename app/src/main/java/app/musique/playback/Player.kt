@@ -454,16 +454,12 @@ class Player @Inject constructor(
         positionMs: Long,
         seekCommand: Int
     ): ListenableFuture<*> {
-//        spirc.seekTo(mediaItemIndex, positionMs)
+        if (!stateHolder.localPlaybackAllowed) return Futures.immediateVoidFuture()
         when (seekCommand) {
-            COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> spirc.playerPrevious()
-            COMMAND_SEEK_TO_PREVIOUS -> spirc.playerPrevious()
-
-            COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> spirc.playerNext()
-            COMMAND_SEEK_TO_NEXT -> spirc.playerNext()
-
-            COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM -> scope.launch {
-                spirc.seekTo(positionMs)
+            COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, COMMAND_SEEK_TO_PREVIOUS -> spirc.playerPrevious()
+            COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, COMMAND_SEEK_TO_NEXT -> spirc.playerNext()
+            COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM, COMMAND_SEEK_TO_MEDIA_ITEM -> scope.launch {
+                if (mediaItemIndex == 0) spirc.seekTo(if (positionMs == C.TIME_UNSET) 0L else positionMs)
             }
         }
         return Futures.immediateVoidFuture()
@@ -479,19 +475,19 @@ class Player @Inject constructor(
         return Futures.immediateVoidFuture()
     }
 
-    // TODO: Handle repeat mode
     override fun handleSetRepeatMode(repeatMode: Int): ListenableFuture<*> {
-//        spirc.setRepeatMode(when (repeatMode) {
-//            Player.REPEAT_MODE_ONE -> RepeatMode.ONE
-//            Player.REPEAT_MODE_ALL -> RepeatMode.ALL
-//            else -> RepeatMode.NONE
-//        })
+        if (!stateHolder.localPlaybackAllowed) return Futures.immediateVoidFuture()
+        val mode = RepeatMode.entries.firstOrNull { it.toMediaRepeatMode() == repeatMode }
+            ?: return Futures.immediateVoidFuture()
+        if (spirc.repeat(mode.repeat, mode.repeatTrack)) {
+            scope.launch { stateHolder.setRepeatMode(mode) }
+        }
         return Futures.immediateVoidFuture()
     }
 
     override fun handleSetShuffleModeEnabled(shuffleModeEnabled: Boolean): ListenableFuture<*> {
-        scope.launch(Dispatchers.IO) {
-            spirc.shuffle(shuffleModeEnabled)
+        if (stateHolder.localPlaybackAllowed && spirc.shuffle(shuffleModeEnabled)) {
+            stateHolder.setShuffleEnabled(shuffleModeEnabled)
         }
         return Futures.immediateVoidFuture()
     }
@@ -510,9 +506,8 @@ class Player @Inject constructor(
     }
 
     override fun handlePrepare(): ListenableFuture<*> {
-        // Nothing to do: spirc commands are gated on the runtime state, so a
-        // prepare arriving during a rebuild is simply dropped.
-        return super.handlePrepare()
+        // The Connect runtime prepares its own decoder when it receives a load.
+        return Futures.immediateVoidFuture()
     }
 
     public override fun handleRelease(): ListenableFuture<*> {
@@ -527,22 +522,19 @@ class Player @Inject constructor(
 
     private fun determineCommands(): Player.Commands {
         if (!stateHolder.localPlaybackAllowed) {
-            val allowed = spirc.connectPlayback.snapshot.value?.allowed.orEmpty()
             return Player.Commands.Builder()
                 .add(COMMAND_GET_CURRENT_MEDIA_ITEM).add(COMMAND_GET_METADATA)
                 .apply {
-                    if ("resume" in allowed || "pause" in allowed || spirc.rebuildingPlayback.value != null) {
+                    if (spirc.rebuildingPlayback.value != null && stateHolder.state.value.owner != PlaybackOwner.REMOTE) {
                         add(COMMAND_PLAY_PAUSE)
                     }
-                    if ("seek_to" in allowed) add(COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
-                    if ("skip_next" in allowed) { add(COMMAND_SEEK_TO_NEXT); add(COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) }
-                    if ("skip_prev" in allowed) { add(COMMAND_SEEK_TO_PREVIOUS); add(COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM) }
                 }.build()
         }
         val builder = Player.Commands.Builder()
             .add(COMMAND_PLAY_PAUSE)
             .add(COMMAND_PREPARE)
             .add(COMMAND_GET_CURRENT_MEDIA_ITEM)
+            .add(COMMAND_GET_TIMELINE)
             .add(COMMAND_GET_METADATA)
             .add(COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
             .add(COMMAND_SEEK_TO_NEXT)
