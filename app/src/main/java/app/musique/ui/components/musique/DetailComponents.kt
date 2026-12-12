@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,11 +26,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Explicit
-import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -80,7 +80,7 @@ fun DetailPaletteGradientBackdrop(
     // The cover's mesh as a still room behind the page (like Now Playing, without the motion),
     // sinking into a deep tint of the main colour so rows and text stay readable all the way down.
     val titleShade = androidx.compose.runtime.remember(palette.mesh) {
-        app.musique.ui.theme.shadeForWhiteText(palette.mesh, targetLuminance = 0.16f)
+        app.musique.ui.theme.shadeForWhiteText(palette.mesh, targetLuminance = 0.11f)
     }
     Box(modifier = modifier.fillMaxSize().background(palette.backgroundBottom)) {
         app.musique.ui.theme.MeshBackdrop(mesh = palette.mesh, moving = false)
@@ -92,8 +92,8 @@ fun DetailPaletteGradientBackdrop(
                         colorStops = arrayOf(
                             // the big white title sits up here: keep it at large-text contrast
                             0.0f to Color.Black.copy(alpha = titleShade),
-                            0.40f to palette.backgroundBottom.copy(alpha = 0.55f),
-                            0.75f to palette.backgroundBottom.copy(alpha = 0.88f),
+                            0.38f to palette.backgroundTop.copy(alpha = 0.68f),
+                            0.72f to palette.backgroundBottom.copy(alpha = 0.90f),
                             1.0f to palette.backgroundBottom,
                         )
                     )
@@ -133,13 +133,16 @@ fun DetailHeroHeader(
     ) {
         Box(
             modifier = artworkModifier
-                .size(MusiqueDimens.detailArtworkSize)
+                .widthIn(max = MusiqueDimens.detailArtworkSize / 0.8f)
+                .fillMaxWidth(0.8f)
+                .aspectRatio(1f)
                 .shadow(
                     elevation = 20.dp,
                     shape = MusiqueShapes.artworkHero,
                     ambientColor = Color.Black,
                     spotColor = Color.Black,
                 )
+                .border(MusiqueDimens.hairlineWidth, Color.White.copy(alpha = 0.18f), MusiqueShapes.artworkHero)
                 .clip(MusiqueShapes.artworkHero)
                 .background(MusiqueColors.cardRaised),
             contentAlignment = Alignment.Center,
@@ -162,11 +165,11 @@ fun DetailHeroHeader(
             }
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(18.dp))
 
         Text(
             text = title,
-            style = MusiqueType.heroTitle.copy(fontWeight = FontWeight.Bold, fontSize = 23.sp, lineHeight = 28.sp),
+            style = MusiqueType.heroTitle.copy(fontWeight = FontWeight.Bold),
             color = MusiqueColors.textPrimary,
             textAlign = TextAlign.Center,
             maxLines = 2,
@@ -353,6 +356,7 @@ fun CiderDetailTrackRow(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp)
+            .background(if (isCurrent && !isHidden) accentColor.copy(alpha = 0.085f) else Color.Transparent)
             .combinedClickable(
                 onClick = {
                     Haptics.confirm(context, view)
@@ -360,7 +364,7 @@ fun CiderDetailTrackRow(
                 },
                 onLongClick = onLongClick,
             )
-            .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            .padding(start = 8.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -423,9 +427,9 @@ fun CiderDetailTrackRow(
                 Text(
                     text = title,
                     style = MusiqueType.rowTitle.copy(
-                        fontWeight = if (isCurrent && !isHidden) FontWeight.SemiBold else FontWeight.Normal,
+                        fontWeight = if (isCurrent && !isHidden) FontWeight.SemiBold else FontWeight.Medium,
                     ),
-                    color = MusiqueColors.textPrimary,
+                    color = if (isCurrent && !isHidden) accentColor else MusiqueColors.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
@@ -454,7 +458,7 @@ fun CiderDetailTrackRow(
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = subtitle,
-                    style = MusiqueType.rowSubtitle,
+                    style = MusiqueType.cardSubtitle,
                     color = MusiqueColors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -471,22 +475,12 @@ fun CiderDetailTrackRow(
             Text(
                 text = formatTrackDuration(durationMs),
                 style = MusiqueType.rowDuration,
-                color = MusiqueColors.textTertiary,
+                color = MusiqueColors.textSecondary,
                 modifier = Modifier.alpha(if (isHidden) 0.42f else 1f),
             )
         }
 
-        IconButton(
-            onClick = onMoreClick,
-            modifier = Modifier.size(36.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.MoreHoriz,
-                contentDescription = stringResource(R.string.cd_more_options),
-                tint = MusiqueColors.textSecondary,
-                modifier = Modifier.size(20.dp),
-            )
-        }
+        RowMoreButton(onClick = onMoreClick, contentDescription = stringResource(R.string.cd_more_options))
     }
 }
 

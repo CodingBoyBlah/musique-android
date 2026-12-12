@@ -220,9 +220,12 @@ fun RowMoreButton(
     contentDescription: String = stringResource(R.string.detail_more),
     tint: Color = MusiqueColors.textSecondary,
 ) {
+    val interaction = remember { MutableInteractionSource() }
     IconButton(
         onClick = onClick,
-        modifier = modifier.size(MusiqueDimens.minTouchTarget),
+        interactionSource = interaction,
+        modifier = modifier.size(MusiqueDimens.minTouchTarget)
+            .pressScale(interaction, pressedScale = 0.96f, pressedAlpha = 0.72f),
     ) {
         Icon(
             imageVector = Icons.Rounded.MoreHoriz,
@@ -248,7 +251,7 @@ fun TopBarIconButton(
         interactionSource = interaction,
         modifier = modifier
             .size(MusiqueDimens.minTouchTarget)
-            .pressScale(interaction, pressedScale = 0.9f),
+            .pressScale(interaction, pressedScale = 0.96f),
     ) {
         Box(
             modifier = Modifier

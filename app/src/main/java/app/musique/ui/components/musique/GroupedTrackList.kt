@@ -71,8 +71,8 @@ fun GroupedListDivider(
 fun groupedItemShape(
     index: Int,
     count: Int,
-    cornerRadius: Dp = 14.dp,
-    innerRadius: Dp = 6.dp,
+    cornerRadius: Dp = 18.dp,
+    innerRadius: Dp = 4.dp,
 ): Shape = when {
     count <= 1 -> RoundedCornerShape(cornerRadius)
     index == 0 -> RoundedCornerShape(
@@ -85,7 +85,7 @@ fun groupedItemShape(
 }
 
 /** Gap between two tiles of a group, as in Cider's song lists. */
-val GroupedTileGap = 4.dp
+val GroupedTileGap = 2.dp
 
 /**
  * One row of a Cider style song list in a LazyColumn: each row is its own tile, separated by a
@@ -99,7 +99,7 @@ fun GroupedTrackItemContainer(
     containerColor: Color = MusiqueColors.chrome,
     @Suppress("UNUSED_PARAMETER") dividerStartInset: Dp = 48.dp,
     horizontalMargin: Dp = MusiqueDimens.screenPadding,
-    cornerRadius: Dp = 14.dp,
+    cornerRadius: Dp = 18.dp,
     content: @Composable () -> Unit,
 ) {
     Surface(

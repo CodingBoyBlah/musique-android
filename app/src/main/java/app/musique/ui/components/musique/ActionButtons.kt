@@ -110,6 +110,7 @@ fun PlayShuffleRow(
                 enabled = enabled,
                 shape = SegmentMiddle,
                 modifier = Modifier
+                    .weight(1f, fill = false)
                     .width(124.dp)
                     .height(MusiqueDimens.actionButtonHeight),
             ) {
@@ -250,7 +251,7 @@ fun ActionSquircleButton(
         shape = shape,
         color = containerColor,
         contentColor = contentColor,
-        modifier = modifier.pressScale(interactionSource, pressedScale = 0.94f, pressedAlpha = 0.85f),
+        modifier = modifier.pressScale(interactionSource, pressedScale = 0.97f, pressedAlpha = 0.82f),
     ) {
         Box(
             modifier = Modifier.fillMaxSize(),

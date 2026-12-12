@@ -662,7 +662,9 @@ private fun ArtistHero(
                         colorStops = arrayOf(
                             0f to Color.Black.copy(alpha = 0.35f),
                             0.22f to Color.Transparent,
-                            0.5f to Color.Transparent,
+                            0.40f to Color.Transparent,
+                            0.62f to Color.Black.copy(alpha = 0.48f),
+                            0.84f to fadeColor.copy(alpha = 0.90f),
                             1f to fadeColor,
                         )
                     )
@@ -712,8 +714,8 @@ private fun ArtistHero(
                     icon = Icons.Rounded.MoreHoriz,
                     contentDescription = stringResource(R.string.common_more_information),
                     onClick = onMore,
-                    size = 36.dp,
-                    containerColor = Color.Transparent,
+                    size = 44.dp,
+                    containerColor = MusiqueColors.fillOnArtwork,
                 )
                 Spacer(Modifier.weight(1f))
                 HeroCircleButton(
@@ -745,9 +747,10 @@ private fun FollowPill(isFollowing: Boolean, onClick: () -> Unit) {
         modifier = Modifier
             .pressScale(interaction, pressedScale = 0.94f)
             .clip(CircleShape)
-            .border(1.dp, Color.White.copy(alpha = if (isFollowing) 0.9f else 0.5f), CircleShape)
+            .background(if (isFollowing) MusiqueColors.fillOnArtwork else Color.Transparent)
+            .border(1.dp, Color.White.copy(alpha = if (isFollowing) 0.20f else 0.5f), CircleShape)
             .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 7.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
     )
 }
 
