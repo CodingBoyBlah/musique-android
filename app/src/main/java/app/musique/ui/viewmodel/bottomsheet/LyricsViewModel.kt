@@ -32,8 +32,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
-import kotlin.time.DurationUnit
-import kotlin.time.toDuration
 
 @HiltViewModel
 class LyricsViewModel @Inject constructor(
@@ -246,7 +244,6 @@ class LyricsViewModel @Inject constructor(
     fun seekTo(timestampMs: Long) {
         viewModelScope.launch {
             spirc.seekTo(timestampMs)
-            playbackStateHolder.seekTo(timestampMs.toDuration(DurationUnit.MILLISECONDS))
         }
     }
 

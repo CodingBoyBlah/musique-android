@@ -388,6 +388,10 @@ class SettingsRepository @Inject constructor(
         dataStore.edit { it[Keys.Gesture.FLIP_QUEUE] = enabled }
     }
 
+    suspend fun savePlaybackPosition(positionMs: Long) {
+        dataStore.edit { it[Keys.Playback.LAST_POSITION_MS] = positionMs.toString() }
+    }
+
     suspend fun saveLastPlayback(trackUri: String?, contextUri: String?, positionMs: Long?) {
         dataStore.edit { prefs ->
             if (trackUri != null) prefs[Keys.Playback.LAST_TRACK_URI] = trackUri

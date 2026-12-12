@@ -262,6 +262,7 @@ class AudioEngine(
      */
     fun discardPending() {
         discardRequested = true
+        anchorValid = false
     }
 
     private fun wantsOutput(): Boolean =
@@ -558,7 +559,7 @@ class AudioEngine(
     fun anchorPosition(decoderPositionMs: Long): Long {
         val track = audioTrack
         val rate = currentSampleRate
-        if (track == null || rate <= 0) {
+        if (discardRequested || track == null || rate <= 0) {
             anchorValid = false
             return decoderPositionMs
         }

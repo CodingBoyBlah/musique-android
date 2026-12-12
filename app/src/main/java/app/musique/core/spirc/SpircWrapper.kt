@@ -603,23 +603,24 @@ class SpircWrapper @Inject constructor(
         }
         offlinePlayback.get().route("seek_to", positionMs)?.let { return it }
 
-        // Checked before the optimistic UI update below, so a seek that cannot be
-        // delivered does not leave the progress bar lying about the position.
         if (!requireReady("seekTo")) return false
         routeRemote("seek_to", positionMs)?.let { return it }
 
-        // Assuming it went successfully - pre-updating the position
-        playbackStateHolder.seekTo(positionMs.toDuration(DurationUnit.MILLISECONDS))
-        playbackStateHolder.updatePosition(positionMs)
-
-        settingsRepository.saveLastPlayback(
-            trackUri = null,
-            contextUri = null,
-            positionMs = positionMs
-        )
-
+        val audio = playbackStateHolder.state.value.currentAudio
+        val duration = audio?.duration?.takeIf { it > 0 } ?: Long.MAX_VALUE
+        val target = positionMs.coerceAtMost(duration)
+        // Submit in gesture order. A slow DataStore edit must never delay a seek or
+        // let it land on the next song, and a rejected seek must leave output intact.
+        if (!Spirc.seekTo(target)) return false
         playbackStateHolder.discardPendingOutput()
-        return Spirc.seekTo(positionMs)
+        playbackStateHolder.seekTo(target.toDuration(DurationUnit.MILLISECONDS))
+        playbackStateHolder.updatePosition(target)
+        scope.launch {
+            if (playbackStateHolder.localPlaybackAllowed && playbackStateHolder.state.value.currentAudio?.uri == audio?.uri) {
+                settingsRepository.savePlaybackPosition(target)
+            }
+        }
+        return true
     }
 
     /**
@@ -673,8 +674,7 @@ class SpircWrapper @Inject constructor(
         if (!requireReady("playerNext")) return false
         playbackStateHolder.restorePlayer()
         routeRemote("skip_next")?.let { return it }
-        playbackStateHolder.discardPendingOutput()
-        return Spirc.playerNext()
+        return Spirc.playerNext().also { if (it) playbackStateHolder.discardPendingOutput() }
     }
 
     /**
@@ -685,8 +685,7 @@ class SpircWrapper @Inject constructor(
         if (!requireReady("playerPrevious")) return false
         playbackStateHolder.restorePlayer()
         routeRemote("skip_prev")?.let { return it }
-        playbackStateHolder.discardPendingOutput()
-        return Spirc.playerPrevious()
+        return Spirc.playerPrevious().also { if (it) playbackStateHolder.discardPendingOutput() }
     }
 
     /**

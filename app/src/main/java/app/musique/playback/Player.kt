@@ -420,7 +420,8 @@ class Player @Inject constructor(
             } else PLAYBACK_SUPPRESSION_REASON_NONE)
             .setPlaybackParameters(PlaybackParameters(ps.playbackSpeed))
             .setCurrentMediaItemIndex(if (playlist.isNotEmpty()) 0 else C.INDEX_UNSET)
-            .setContentPositionMs(ps.position.active.inWholeMilliseconds)
+            .setContentPositionMs(if (ps === actual) stateHolder.estimatePosition().inWholeMilliseconds
+                else ps.position.active.inWholeMilliseconds)
             .setIsLoading(buffering)
             .setPlaylist(playlist)
             .build()
