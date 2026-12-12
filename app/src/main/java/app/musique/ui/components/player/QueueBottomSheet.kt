@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -187,11 +187,11 @@ fun QueueBottomSheet(
             Column(Modifier.fillMaxSize().navigationBarsPadding()) {
                 SheetGrabber(Modifier.align(Alignment.CenterHorizontally).padding(top = 10.dp, bottom = 4.dp))
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text(stringResource(R.string.common_queue), style = MusiqueType.sectionTitle)
+                        Text(stringResource(R.string.common_queue), style = MusiqueType.heroTitle)
                         source?.let {
                             Text(stringResource(R.string.queue_playing_context, it), style = MusiqueType.rowSubtitle,
                                 color = MusiqueColors.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -234,7 +234,8 @@ fun QueueBottomSheet(
                                     if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                     stringResource(if (playing) R.string.common_pause else R.string.common_play),
                                     { viewModel.spirc.playerPlayPause() },
-                                    tint = palette.accent,
+                                    tint = palette.onAccent,
+                                    background = palette.accent,
                                 )
                             }
                         }
@@ -367,7 +368,9 @@ fun QueueBottomSheet(
                     )
                 }
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                    Modifier.fillMaxWidth()
+                        .background(MusiqueColors.hairline, MusiqueShapes.sheetTop)
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -410,7 +413,7 @@ private fun SectionHeading(title: String, action: @Composable RowScope.() -> Uni
         Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, color = MusiqueColors.textPrimary, style = MusiqueType.cardTitle,
+        Text(title, color = MusiqueColors.textPrimary, style = MusiqueType.barTitle,
             modifier = Modifier.weight(1f).padding(vertical = 6.dp))
         action()
     }
@@ -429,7 +432,13 @@ private fun QueueTrackRow(
 ) {
     val palette = LocalNowPlayingPalette.current
     Row(
-        modifier.fillMaxWidth().height(62.dp).padding(start = 20.dp, end = 8.dp),
+        modifier.fillMaxWidth().then(
+            if (isCurrent) Modifier
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+                .background(palette.accent.copy(alpha = 0.12f), MusiqueShapes.cardLarge)
+                .padding(start = 8.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)
+            else Modifier.heightIn(min = MusiqueDimens.queueRowHeight).padding(start = 20.dp, end = 8.dp)
+        ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         leading()
@@ -437,14 +446,15 @@ private fun QueueTrackRow(
         SmartImage(
             url = cover?.let { if (it.startsWith("https://")) it else ALBUM_COVER_URL + it },
             shape = MusiqueShapes.artworkSmall,
-            modifier = Modifier.size(44.dp).clip(MusiqueShapes.artworkSmall)
+            modifier = Modifier.size(if (isCurrent) 52.dp else 44.dp).clip(MusiqueShapes.artworkSmall)
                 .then(if (onArtworkClick != null) Modifier.clickable(onClick = onArtworkClick) else Modifier),
         )
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 audio?.name ?: stringResource(R.string.queue_track_details_unavailable),
-                style = MusiqueType.rowTitle, color = if (isCurrent) palette.accent else MusiqueColors.textPrimary,
+                style = if (isCurrent) MusiqueType.button else MusiqueType.rowTitle,
+                color = MusiqueColors.textPrimary,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
