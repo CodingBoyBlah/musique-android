@@ -10,6 +10,20 @@ import kotlin.time.Duration.Companion.seconds
 
 class PlaybackIntentTest {
     @Test
+    fun `a rapid second tap cancels a buffering play and the next tap resumes`() {
+        val holder = PlaybackStateHolder()
+        holder.setActiveDevice(true)
+        holder.setAudio(PlayableAudio("a", "spotify:track:a", "A", emptyList()))
+        holder.setBuffering(true)
+        repeat(100) {
+            holder.playbackIntent.playByUser()
+            assertTrue(holder.shouldPauseOnToggle())
+            holder.playbackIntent.pauseByUser()
+            assertFalse(holder.shouldPauseOnToggle())
+        }
+    }
+
+    @Test
     fun `pause freezes the audible position and a late play cannot restart it`() = runBlocking {
         val holder = PlaybackStateHolder()
         holder.setActiveDevice(true)

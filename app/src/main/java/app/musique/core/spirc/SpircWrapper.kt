@@ -150,12 +150,11 @@ class SpircWrapper @Inject constructor(
         return dispatchPlaybackLoad(connectPlayback.snapshot.value, play, connectPlayback::submit, loadLocal)
     }
 
-    /** Logs who asked for a play or pause, so a stray pause can be traced to its source. */
+    /** Keep transport logging cheap on the media session thread. */
     private fun tracePlayback(what: String) {
-        val callers = Throwable().stackTrace.drop(2).take(4)
-            .joinToString(" < ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }
+        val intent = playbackStateHolder.playbackIntent.state.value
         val st = playbackStateHolder.state.value
-        Log.i("PlaybackTrace", "$what (owner=${st.owner} playing=${st.isPlaying} local=${playbackStateHolder.localPlaybackAllowed}) from $callers")
+        Log.i("PlaybackTrace", "$what owner=${st.owner} playing=${st.isPlaying} generation=${intent.generation}")
     }
 
     /** null selects the local branch; false rejects unknown/restricted ownership. */
@@ -629,14 +628,27 @@ class SpircWrapper @Inject constructor(
     @Synchronized
     override fun playerPlay(): Boolean {
         tracePlayback("play")
-        offlinePlayback.get().route("resume")?.let { return it }
+        offlinePlayback.get().route("resume")?.let { accepted ->
+            if (accepted) scope.launch { playbackStateHolder.setPlaying(true) }
+            return accepted
+        }
         if (!requireReady("playerPlay")) return false
-        routeRemote("resume")?.let { return it }
+        // A brief roster gap after activation or a network change must not lose the
+        // matching Play for a local Pause. Never activate or transfer on this path.
+        val current = playbackStateHolder.state.value
+        val retainedLocal = current.owner == PlaybackOwner.LOCAL && current.currentAudio != null &&
+            connectPlayback.snapshot.value == null
+        if (!retainedLocal) routeRemote("resume")?.let { return it }
 
         playByUser()
         startForegroundPlaybackService()
         val accepted = Spirc.playerPlay()
-        if (accepted) scope.launch { playbackStateHolder.setPlaying(true) }
+        if (accepted) {
+            scope.launch { playbackStateHolder.setPlaying(true) }
+        } else {
+            playbackStateHolder.playbackIntent.pauseByUser()
+            Spirc.setPlaybackPaused(true)
+        }
         return accepted
     }
 
@@ -663,7 +675,7 @@ class SpircWrapper @Inject constructor(
      */
     @Synchronized
     override fun playerPlayPause(): Boolean {
-        return if (playbackStateHolder.state.value.isPlaying) playerPause() else playerPlay()
+        return if (playbackStateHolder.shouldPauseOnToggle()) playerPause() else playerPlay()
     }
 
     /**

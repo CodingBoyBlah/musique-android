@@ -67,6 +67,15 @@ class PlaybackStateHolder @Inject constructor() {
     private var lastBufferEventAtMs = 0L
 
     val localPlaybackAllowed: Boolean get() = state.value.owner == PlaybackOwner.LOCAL
+
+    /** While a local load is buffering the next tap cancels playback, as in Media3. */
+    fun shouldPauseOnToggle(): Boolean {
+        val playback = state.value
+        if (playback.owner != PlaybackOwner.LOCAL) return playback.isPlaying
+        return playbackIntent.canPlay &&
+            (playback.isPlaying || (playback.currentAudio != null && playback.isBuffering))
+    }
+
     fun captureLocalEvent(): Long? = state.value.takeIf { it.owner == PlaybackOwner.LOCAL }?.localGeneration
     fun acceptsLocalEvent(generation: Long?): Boolean = generation != null && captureLocalEvent() == generation
 
