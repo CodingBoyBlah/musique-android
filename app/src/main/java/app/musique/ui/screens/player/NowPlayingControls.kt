@@ -34,6 +34,9 @@ import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.unit.em
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlayDisabled
@@ -178,6 +181,7 @@ internal fun NowPlayingTitleRow(
     onArtistClick: (Artist) -> Unit,
     onShowClick: (Episode?) -> Unit,
     onToggleFavorite: (() -> Unit)?,
+    onMore: (() -> Unit)?,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
 ) {
@@ -186,8 +190,9 @@ internal fun NowPlayingTitleRow(
     } else {
         // Cider: big bold title, regular artist line a step down in soft white.
         MusiqueType.heroTitle.copy(
-            fontSize = 26.sp,
-            lineHeight = 32.sp,
+            fontSize = 24.sp,
+            lineHeight = 29.sp,
+            letterSpacing = (-0.02).em,
             fontWeight = FontWeight.Bold,
             color = Color.White,
         )
@@ -196,17 +201,17 @@ internal fun NowPlayingTitleRow(
         MusiqueType.rowSubtitle.copy(fontWeight = FontWeight.Medium, color = MusiqueColors.textSecondary)
     } else {
         MusiqueType.heroSubtitle.copy(
-            fontSize = 20.sp,
-            lineHeight = 25.sp,
+            fontSize = 18.sp,
+            lineHeight = 23.sp,
             fontWeight = FontWeight.Normal,
-            color = Color.White.copy(alpha = 0.62f),
+            color = Color.White.copy(alpha = 0.74f),
         )
     }
     val buttonSize = if (compact) 40.dp else MusiqueDimens.minTouchTarget
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -266,6 +271,9 @@ internal fun NowPlayingTitleRow(
 
         if (onToggleFavorite != null) {
             FavoriteButton(isLiked = isLiked, onToggle = onToggleFavorite, size = buttonSize)
+        }
+        if (onMore != null && !compact) {
+            PlayerIconButton(Icons.Rounded.MoreHoriz, stringResource(R.string.player_more_options), onMore)
         }
     }
 }
@@ -445,8 +453,8 @@ internal fun NowPlayingTransport(
                 AnimatedContent(
                     targetState = iconState,
                     transitionSpec = {
-                        (scaleIn(MusiqueMotion.press(), initialScale = 0.6f) + fadeIn()) togetherWith
-                            (scaleOut(targetScale = 0.6f) + fadeOut())
+                        (scaleIn(MusiqueMotion.press(), initialScale = 0.92f) + fadeIn(tween(140))) togetherWith
+                            (scaleOut(tween(110), targetScale = 0.92f) + fadeOut(tween(100)))
                     },
                     label = "playPauseIcon",
                 ) { state ->
@@ -566,12 +574,10 @@ internal fun NowPlayingTransport(
     }
 }
 
-/**
- * Rounded-top drawer pinned to the bottom of Now Playing: "Playing from <context>" plus Lyrics,
- * Devices and Queue. Dragging it up opens the queue.
- */
+/** The source stays accessible alongside the player actions, without covering the art. */
 @Composable
 internal fun NowPlayingDrawer(
+    contextSlot: (@Composable (Modifier) -> Unit)?,
     showLyricsButton: Boolean,
     lyricsActive: Boolean,
     isRemotePlayback: Boolean,
@@ -587,10 +593,16 @@ internal fun NowPlayingDrawer(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
+            .then(
+                if (contextSlot == null) Modifier else Modifier
+                    .clip(MusiqueShapes.sheetTop)
+                    .background(Color.White.copy(alpha = 0.085f))
+                    .padding(start = 20.dp, end = 10.dp)
+            )
             .padding(bottom = bottomInset)
-            .height(MusiqueDimens.playerDrawerHeight)
-            .padding(horizontal = 16.dp),
+            .heightIn(min = MusiqueDimens.playerDrawerHeight),
     ) {
+            contextSlot?.invoke(Modifier.weight(1f).padding(end = 6.dp))
             PlayerIconButton(
                 icon = Icons.Rounded.Devices,
                 contentDescription = stringResource(R.string.cd_devices),
@@ -598,7 +610,7 @@ internal fun NowPlayingDrawer(
                 iconSize = 22.dp,
                 tint = if (isRemotePlayback) palette.accent else MusiqueColors.textPrimary,
             )
-            Spacer(Modifier.weight(1f))
+            if (contextSlot == null) Spacer(Modifier.weight(1f))
             if (showLyricsButton) {
                 PlayerIconButton(
                     icon = Icons.Rounded.Lyrics,

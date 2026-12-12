@@ -7,8 +7,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.anchoredDraggable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -69,7 +68,7 @@ fun PlayerSheet(
         }
 
         // Only these two flips recompose; per-frame values are read inside graphicsLayer blocks.
-        val showFull by remember(sheetState) { derivedStateOf { sheetState.progress > 0.01f } }
+        val showFull by remember(sheetState) { derivedStateOf { sheetState.isExpanded || sheetState.progress > 0.01f } }
         // The mini player stays composed (invisible past MiniFadeEnd) until the sheet is fully
         // open, so a swipe up that started on it keeps tracking the finger to the end.
         val showMini by remember(sheetState) { derivedStateOf { sheetState.progress < 0.99f } }
@@ -85,11 +84,7 @@ fun PlayerSheet(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .draggable(
-                            orientation = Orientation.Vertical,
-                            state = rememberDraggableState { sheetState.draggableState.dispatchRawDelta(it) },
-                            onDragStopped = { velocity -> sheetState.settle(velocity) },
-                        )
+                        .anchoredDraggable(sheetState.draggableState, Orientation.Vertical)
                         .graphicsLayer {
                             val progress = sheetState.progress
                             alpha = progress.slice(FullFadeStart, 1f)

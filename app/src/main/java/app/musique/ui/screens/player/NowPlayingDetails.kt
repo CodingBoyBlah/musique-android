@@ -3,23 +3,17 @@ package app.musique.ui.screens.player
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.remember
+import app.musique.ui.theme.pressScale
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import app.musique.R
 import app.musique.core.model.OutifyUri
 import app.musique.core.model.PlayableAudio
@@ -59,53 +53,38 @@ private fun albumOrShowSource(audio: PlayableAudio?): NowPlayingSource? =
     } ?: audio?.sourceEpisode?.let { NowPlayingSource(R.string.now_playing_context_show, null) }
 
 @Composable
-internal fun NowPlayingHeader(
+internal fun NowPlayingContext(
     source: NowPlayingSource?,
     contextName: String?,
     onOpenContext: (() -> Unit)?,
-    onCollapse: (() -> Unit)?,
-    onMore: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    val interaction = remember { MutableInteractionSource() }
+    Column(
+        modifier = modifier
+            .heightIn(min = MusiqueDimens.minTouchTarget)
+            .then(
+                if (onOpenContext == null) Modifier else Modifier
+                    .pressScale(interaction, pressedScale = 0.97f, pressedAlpha = 0.7f)
+                    .clickable(interaction, indication = null, onClick = onOpenContext)
+            ),
+        verticalArrangement = Arrangement.Center,
     ) {
-        if (onCollapse != null) {
-            PlayerIconButton(
-                Icons.Rounded.KeyboardArrowDown,
-                stringResource(R.string.now_playing_collapse),
-                onCollapse,
+        val label = source?.let { stringResource(it.label) }
+        if (label != null && label != contextName) {
+            Text(
+                stringResource(R.string.now_playing_from_type, label),
+                style = MusiqueType.caption,
+                color = MusiqueColors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-        } else {
-            Spacer(Modifier.size(MusiqueDimens.minTouchTarget))
         }
-        Column(
-            modifier = Modifier.weight(1f)
-                .then(if (onOpenContext != null) Modifier.clickable(onClick = onOpenContext) else Modifier)
-                .padding(vertical = 4.dp, horizontal = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            source?.let {
-                Text(
-                    stringResource(R.string.now_playing_from_type, stringResource(it.label)),
-                    style = MusiqueType.caption,
-                    color = MusiqueColors.textSecondary,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                )
-            }
-            contextName?.let {
-                Text(
-                    it, style = MusiqueType.rowTitle, color = MusiqueColors.textPrimary,
-                    textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis, maxLines = 1,
-                )
-            }
-        }
-        if (onMore != null) {
-            PlayerIconButton(Icons.Rounded.MoreHoriz, stringResource(R.string.player_more_options), onMore)
-        } else {
-            Spacer(Modifier.size(MusiqueDimens.minTouchTarget))
+        contextName?.let {
+            Text(
+                it, style = MusiqueType.cardTitle, color = MusiqueColors.textPrimary,
+                overflow = TextOverflow.Ellipsis, maxLines = 1,
+            )
         }
     }
 }

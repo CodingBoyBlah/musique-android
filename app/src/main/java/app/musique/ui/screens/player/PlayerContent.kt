@@ -73,6 +73,7 @@ import app.musique.ui.theme.LocalNowPlayingPalette
 import app.musique.ui.theme.MusiqueDimens
 import app.musique.ui.theme.MusiqueMotion
 import app.musique.ui.theme.MusiqueShapes
+import app.musique.ui.theme.pressScale
 import app.musique.ui.viewmodel.player.PlaybackContextLabel
 import app.musique.ui.viewmodel.player.PlayerViewModel
 import kotlinx.coroutines.delay
@@ -80,7 +81,7 @@ import kotlinx.coroutines.delay
 /** How long the lyrics mode controls stay up after the last interaction while playing. */
 private const val ControlsIdleMs = 3_000L
 /** Height of the lyrics mode header row (thumbnail, title, buttons). */
-private val LyricsHeaderHeight = 72.dp
+private val LyricsHeaderHeight = 82.dp
 
 @Composable
 fun PlayerContent(
@@ -149,13 +150,11 @@ fun PlayerContent(
 
     val chrome = PlayerChrome(
         header = { headerModifier ->
-            NowPlayingHeader(
+            NowPlayingContext(
                 source = source,
                 contextName = contextName,
                 onOpenContext = source?.route?.let { route -> { onOpenRoute(route) } }
                     ?: if (isEpisode) ({ onShowClick(audio?.sourceEpisode) }) else null,
-                onCollapse = onCollapse,
-                onMore = onMoreClick,
                 modifier = headerModifier,
             )
         },
@@ -170,6 +169,7 @@ fun PlayerContent(
                     onArtistClick = onArtistClick,
                     onShowClick = onShowClick,
                     onToggleFavorite = onToggleFavorite,
+                    onMore = onMoreClick,
                     compact = compact,
                     modifier = Modifier,
                 )
@@ -222,8 +222,9 @@ fun PlayerContent(
                 }) else null,
             )
         },
-        drawer = { bottomInset ->
+        drawer = { bottomInset, contextSlot ->
             NowPlayingDrawer(
+                contextSlot = contextSlot,
                 showLyricsButton = canShowLyrics,
                 lyricsActive = lyricsMode,
                 isRemotePlayback = isRemote,
@@ -264,6 +265,7 @@ fun PlayerContent(
             )
         } else {
             PortraitNowPlaying(
+                onCollapse = onCollapse,
                 chrome = chrome,
                 artworkUrl = artworkUrl,
                 canvasUrl = canvasUrl,
@@ -284,7 +286,7 @@ private class PlayerChrome(
     val speedControl: @Composable () -> Unit,
     val scrubber: @Composable () -> Unit,
     val transport: @Composable (height: Dp) -> Unit,
-    val drawer: @Composable (bottomInset: Dp) -> Unit,
+    val drawer: @Composable (bottomInset: Dp, context: (@Composable (Modifier) -> Unit)?) -> Unit,
 )
 
 /**
@@ -319,6 +321,7 @@ private fun rememberControlsAutoHide(lyricsMode: Boolean, isPlaying: Boolean): C
 
 @Composable
 private fun PortraitNowPlaying(
+    onCollapse: (() -> Unit)?,
     chrome: PlayerChrome,
     artworkUrl: String?,
     canvasUrl: String? = null,
@@ -352,17 +355,12 @@ private fun PortraitNowPlaying(
     )
 
     val thumbX = 20.dp
-    val thumbY = statusTop + 12.dp + (LyricsHeaderHeight - 12.dp - MusiqueDimens.lyricsCompactArtSize) / 2
+    val thumbY = statusTop + 22.dp + (LyricsHeaderHeight - 22.dp - MusiqueDimens.lyricsCompactArtSize) / 2
 
-    // Height of the title, scrubber, transport and drawer in artwork mode, for sizing the cover.
-    var artworkChromeHeight by remember { mutableStateOf(0.dp) }
-    if (!lyricsMode && autoHide.visible && bottomChromeHeight > 0.dp) artworkChromeHeight = bottomChromeHeight
-
+    var artworkControlsHeight by remember { mutableStateOf(0.dp) }
     BoxWithConstraints(modifier = modifier) {
-        // The cover fills the space down to the title (cropping its sides a little on tall screens,
-        // as Cider does) instead of leaving an empty band between them.
-        val artworkSize = if (artworkChromeHeight == 0.dp) maxWidth
-        else (maxHeight - artworkChromeHeight + 28.dp).coerceIn(maxWidth, maxWidth * 1.22f)
+        // Keep the crop stable while lyrics, Jam and playback controls change height.
+        val artworkSize = minOf(maxWidth * 1.19f, maxHeight * 0.58f).coerceAtLeast(maxWidth)
 
         if (lyricsMode || lyricsFraction.value > 0.01f) {
             SyncedLyricsView(
@@ -388,33 +386,40 @@ private fun PortraitNowPlaying(
             playing = isPlaying,
             fullSize = artworkSize,
             containerWidth = maxWidth,
-            topInset = statusTop + 54.dp,
-            pausedTopInset = statusTop + 56.dp,
+            statusTop = statusTop,
+            titleTop = maxHeight - artworkControlsHeight,
             thumbX = thumbX,
             thumbY = thumbY,
             pausedFraction = { pausedFraction.value },
             lyricsFraction = { lyricsFraction.value },
         )
 
-        Box(
-            contentAlignment = Alignment.TopCenter,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth(0.6f)
-                .height(statusTop + 30.dp),
-        ) {
-            SheetGrabber(Modifier.padding(top = statusTop + 6.dp))
+        if (onCollapse != null) {
+            val interaction = remember { MutableInteractionSource() }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = (statusTop - 8.dp).coerceAtLeast(0.dp))
+                    .size(width = 112.dp, height = MusiqueDimens.minTouchTarget)
+                    .pressScale(interaction, pressedScale = 0.95f, pressedAlpha = 0.65f)
+                    .clickable(
+                        interactionSource = interaction,
+                        indication = null,
+                        onClickLabel = stringResource(R.string.now_playing_collapse),
+                        onClick = onCollapse,
+                    ),
+            ) { SheetGrabber() }
         }
-        if (!lyricsMode) chrome.header(Modifier.padding(top = statusTop + 8.dp))
 
         AnimatedVisibility(
             visible = lyricsMode,
             enter = fadeIn(tween(220, delayMillis = 80)),
             exit = fadeOut(tween(120)),
             modifier = Modifier
-                .padding(top = statusTop + 12.dp)
+                .padding(top = statusTop + 22.dp)
                 .fillMaxWidth()
-                .height(LyricsHeaderHeight - 12.dp),
+                .height(LyricsHeaderHeight - 22.dp),
         ) {
             Box(Modifier.fillMaxSize()) {
                 // Tapping the thumbnail goes back to the artwork.
@@ -443,7 +448,9 @@ private fun PortraitNowPlaying(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .onSizeChanged {
-                    if (autoHide.visible) bottomChromeHeight = with(density) { it.height.toDp() }
+                    val height = with(density) { it.height.toDp() }
+                    if (autoHide.visible) bottomChromeHeight = height
+                    if (!lyricsMode && autoHide.visible) artworkControlsHeight = height
                 },
         ) {
             AnimatedVisibility(
@@ -453,7 +460,7 @@ private fun PortraitNowPlaying(
             ) {
                 Column(modifier = Modifier.padding(horizontal = side)) {
                     chrome.titleRow(false, Modifier)
-                    Box(Modifier.padding(top = 8.dp)) { chrome.speedControl() }
+                    chrome.speedControl()
                 }
             }
 
@@ -466,20 +473,18 @@ private fun PortraitNowPlaying(
                 Column(
                     modifier = Modifier
                         .padding(horizontal = side)
-                        .padding(top = 12.dp, bottom = 20.dp),
+                        .padding(top = 10.dp, bottom = 22.dp),
                 ) {
                     chrome.scrubber()
-                    Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(14.dp))
                     chrome.transport(MusiqueDimens.transportHeight)
                 }
             }
 
             Box(Modifier.onSizeChanged { drawerHeight = with(density) { it.height.toDp() } }) {
-                chrome.drawer(bottomInset)
+                chrome.drawer(bottomInset, chrome.header)
             }
         }
-
-
     }
 }
 
@@ -570,6 +575,6 @@ private fun LandscapeNowPlaying(
             }
         }
 
-        chrome.drawer(0.dp)
+        chrome.drawer(0.dp, null)
     }
 }
