@@ -56,17 +56,18 @@ import app.musique.ui.theme.MusiqueColors
 import app.musique.ui.theme.MusiqueShapes
 import app.musique.ui.theme.MusiqueDimens
 import app.musique.ui.theme.MusiqueType
+import app.musique.ui.theme.MusiqueMotion
 import app.musique.ui.theme.pressScale
 
 /** Measurements of the Apple style grouped inset lists used across settings. */
 object SettingsDefaults {
-    val rowMinHeight = 52.dp
+    val rowMinHeight = 54.dp
     val rowHorizontalPadding = 16.dp
     val iconSize = 30.dp
     val iconGlyphSize = 18.dp
     val iconShape = RoundedCornerShape(8.dp)
     val iconGap = 14.dp
-    val groupShape = MusiqueShapes.tile
+    val groupShape = MusiqueShapes.cardLarge
     val compactBarHeight = 56.dp
 
     /** Hairline dividers start past the leading icon, like iOS inset grouped lists. */
@@ -138,7 +139,6 @@ fun SettingsScaffold(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 4.dp, end = 4.dp)
                         .graphicsLayer { alpha = 1f - collapse * 0.9f }
                 )
             }
@@ -184,7 +184,7 @@ private fun SettingsCompactBar(
             onClick = onNavigateBack,
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .padding(start = 12.dp)
+                .padding(start = MusiqueDimens.screenPadding)
         )
 
         Text(
@@ -209,7 +209,7 @@ private fun SettingsCompactBar(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .padding(end = 12.dp),
+                    .padding(end = MusiqueDimens.screenPadding),
                 content = actions
             )
         }
@@ -224,7 +224,7 @@ fun SettingsBackButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(MusiqueDimens.roundButton)
-            .pressScale(interaction, pressedScale = 0.9f)
+            .pressScale(interaction, pressedScale = 0.96f)
             .clip(CircleShape)
             .background(MusiqueColors.chromeTranslucent)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
@@ -261,6 +261,7 @@ fun SettingsSection(
     icon: ImageVector? = null,
     footer: String? = null,
     iconTint: Color? = null,
+    dividerInset: Dp = SettingsDefaults.dividerInset,
     content: SettingsSectionScope.() -> Unit,
 ) {
     val entries = SettingsSectionScope().apply(content).entries
@@ -276,10 +277,10 @@ fun SettingsSection(
                     .fillMaxWidth()
                     .clip(SettingsDefaults.groupShape)
                     .background(MusiqueColors.card)
-                    .animateContentSize()
+                    .animateContentSize(animationSpec = MusiqueMotion.layout())
             ) {
                 entries.forEachIndexed { index, entry ->
-                    if (index > 0) SettingsDivider()
+                    if (index > 0) SettingsDivider(dividerInset)
                     entry()
                 }
             }
@@ -295,9 +296,9 @@ fun SettingsSection(
 fun SettingsSectionHeader(title: String, modifier: Modifier = Modifier) {
     Text(
         text = title,
-        style = MusiqueType.cardSubtitle.copy(fontWeight = FontWeight.Medium),
-        color = MusiqueColors.textTertiary,
-        modifier = modifier.padding(start = SettingsDefaults.rowHorizontalPadding, bottom = 7.dp)
+        style = MusiqueType.cardTitle.copy(fontWeight = FontWeight.SemiBold),
+        color = MusiqueColors.textSecondary,
+        modifier = modifier.padding(start = 4.dp, bottom = 8.dp)
     )
 }
 
@@ -355,7 +356,7 @@ fun SettingsRoundIconButton(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(MusiqueDimens.roundButton)
-            .pressScale(interaction, pressedScale = 0.9f)
+            .pressScale(interaction, pressedScale = 0.96f)
             .clip(CircleShape)
             .background(MusiqueColors.chromeTranslucent)
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)

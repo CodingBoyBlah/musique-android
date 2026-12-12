@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -41,6 +42,7 @@ import app.musique.ui.components.SettingsSection
 import app.musique.ui.components.bottomsheet.account.AccountDetailBottomSheet
 import app.musique.ui.components.user.AccountAvatar
 import app.musique.ui.components.user.StatusPill
+import app.musique.ui.theme.LocalNowPlayingPalette
 import app.musique.ui.theme.MusiqueColors
 import app.musique.ui.theme.MusiqueType
 import app.musique.ui.viewmodel.settings.SettingsViewModel
@@ -173,6 +175,7 @@ private fun AccountEntry(
     profilePicture: String?,
     onClick: () -> Unit,
 ) {
+    val accent = LocalNowPlayingPalette.current.accent
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     Row(
@@ -180,9 +183,10 @@ private fun AccountEntry(
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier
             .fillMaxWidth()
+            .background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.13f), Color.Transparent)))
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .background(if (pressed) Color.White.copy(alpha = 0.07f) else Color.Transparent)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(16.dp)
     ) {
         AccountAvatar(
             isLoggedIn = isLoggedIn,

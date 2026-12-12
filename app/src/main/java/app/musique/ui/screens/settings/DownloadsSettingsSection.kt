@@ -18,6 +18,7 @@ import app.musique.ui.components.DropdownOption
 import app.musique.ui.components.DropdownPreferenceEntry
 import app.musique.ui.components.PreferenceEntry
 import app.musique.ui.components.SettingsActionRow
+import app.musique.ui.components.SettingsDefaults
 import app.musique.ui.components.SettingsSection
 import app.musique.ui.components.SettingsValueText
 import app.musique.ui.components.SwitchPreferenceEntry
@@ -41,7 +42,10 @@ internal fun DownloadsSettingsSection() {
     val failed = pending.values.count { it is ItemDownloadState.Failed }
     var confirmRemoval by remember { mutableStateOf(false) }
 
-    SettingsSection(title = stringResource(R.string.downloads_settings_title)) {
+    SettingsSection(
+        title = stringResource(R.string.downloads_settings_title),
+        dividerInset = SettingsDefaults.rowHorizontalPadding,
+    ) {
         entry {
             DropdownPreferenceEntry(
                 title = { Text(stringResource(R.string.downloads_section_audio)) },

@@ -358,9 +358,9 @@
     <string name="media_recently_played">Recently Played</string>
     <string name="media_liked_songs">Liked Songs</string>
     <string name="media_channel_name">Media Playback</string>
-    <string name="settings_interface_desc">Gestures, Appearance, ..</string>
-    <string name="settings_playback_desc">Bitrate, Spotify Connect, Gapless, ..</string>
-    <string name="settings_misc_desc">Sync, Backup &amp; restore</string>
+    <string name="settings_interface_desc">Appearance and gestures</string>
+    <string name="settings_playback_desc">Audio quality and Spotify Connect</string>
+    <string name="settings_misc_desc">Sync, backup and restore</string>
     <string name="settings_about_desc">Build number</string>
     <string name="settings_accounts_desc">Playback &amp; Account login</string>
     <string name="settings_gestures_desc">Personalize gestures</string>

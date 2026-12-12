@@ -146,8 +146,8 @@ fun PreferenceEntry(
                 Text(
                     text = description,
                     style = MusiqueType.cardSubtitle,
-                    color = MusiqueColors.textTertiary,
-                    modifier = Modifier.padding(top = 2.dp)
+                    color = MusiqueColors.textSecondary,
+                    modifier = Modifier.padding(top = 3.dp)
                 )
             }
 
@@ -180,7 +180,7 @@ fun SettingsValueText(text: String, modifier: Modifier = Modifier) {
     Text(
         text = text,
         style = MusiqueType.body,
-        color = MusiqueColors.textTertiary,
+        color = MusiqueColors.textSecondary,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         textAlign = TextAlign.End,
