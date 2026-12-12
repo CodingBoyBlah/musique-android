@@ -124,21 +124,22 @@ fun PlayerSheet(
  * rounds its corners and dims as the sheet opens. Reads the progress in the draw phase only.
  */
 fun Modifier.behindPlayerSheet(sheetState: PlayerSheetState, enabled: Boolean = true): Modifier =
-    if (!enabled) this else graphicsLayer {
-        val progress = sheetState.progress
+    // Keep one stable layer inside the recorded backdrop. Inserting a layer when playback
+    // starts can make Android traverse the same render node recursively during the swap.
+    graphicsLayer {
+        val progress = if (enabled) sheetState.progress else 0f
+        clip = true
         if (progress > 0.001f) {
             val scale = 1f - (1f - BehindSheetScale) * progress
             scaleX = scale
             scaleY = scale
             alpha = 1f - BehindSheetDim * progress
             shape = RoundedCornerShape(BehindSheetCornerRadius * progress)
-            clip = true
         } else {
             scaleX = 1f
             scaleY = 1f
             alpha = 1f
             shape = RectangleShape
-            clip = false
         }
     }
 

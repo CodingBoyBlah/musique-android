@@ -110,7 +110,6 @@ import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.background
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.fillMaxWidth
 import app.musique.ui.components.navigation.BottomChromeBlur
@@ -446,7 +445,6 @@ class MainActivity : ComponentActivity() {
                                                 entryViewModelStoreProvider = entryViewModelStoreProvider,
                                                 modifier = Modifier
                                                     .matchParentSize()
-                                                    .clipToBounds()
                                                     .pageBackdropSource(pageBackdrop)
                                                     .behindPlayerSheet(
                                                         playerSheetState,
