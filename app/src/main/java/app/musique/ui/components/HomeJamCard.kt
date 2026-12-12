@@ -136,54 +136,30 @@ internal fun HomeJamCard(
             }
         } else {
             Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                modifier = Modifier.padding(start = 16.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Box(
+                Icon(
+                    imageVector = Icons.Rounded.Group,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(24.dp),
+                )
+                Text(
+                    text = stringResource(R.string.jam_start_headline),
+                    style = MusiqueType.cardTitle,
+                    color = MusiqueColors.textPrimary,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = stringResource(R.string.jam_start),
+                    style = MusiqueType.cardSubtitle.copy(fontWeight = FontWeight.SemiBold),
+                    color = accent,
                     modifier = Modifier
-                        .size(44.dp)
-                        .clip(MusiqueShapes.tile)
-                        .background(MusiqueColors.fillOnArtwork),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Group,
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.jam_start_headline),
-                        style = MusiqueType.cardTitle,
-                        color = MusiqueColors.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = stringResource(R.string.home_jam_description),
-                        style = MusiqueType.cardSubtitle,
-                        color = MusiqueColors.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                Surface(
-                    shape = CircleShape,
-                    color = MusiqueColors.fillOnArtwork,
-                    contentColor = MusiqueColors.textPrimary,
-                ) {
-                    Text(
-                        text = stringResource(R.string.jam_start),
-                        style = MusiqueType.caption.copy(fontWeight = FontWeight.SemiBold),
-                        color = MusiqueColors.textPrimary,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                    )
-                }
+                        .background(accent.copy(alpha = 0.13f), CircleShape)
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                )
             }
         }
     }

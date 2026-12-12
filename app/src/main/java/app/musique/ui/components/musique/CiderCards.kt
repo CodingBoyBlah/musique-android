@@ -6,7 +6,6 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -44,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -100,7 +100,7 @@ internal fun BrowseFilterPill(
 
 /**
  * 3:4 portrait overlay card matching Cider Android's "Top Picks for You" shelf:
- * 18dp corner radius, full-bleed cover, bottom scrim, eyebrow, bold title, and subtitle.
+ * rounded corners, full-bleed cover, bottom scrim, eyebrow, bold title, and subtitle.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -136,37 +136,37 @@ fun PortraitCard(
         border = BorderStroke(1.dp, CiderCardOutline),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            CardArtwork(
-                imageUrl = imageUrl,
-                shape = CiderCardShape,
-                monochrome = monochrome,
-                fallbackContent = fallbackContent,
-            )
-            // Apple Music Top Picks: the cover melts into a blurred copy of itself under the text.
-            if (imageUrl != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                Box(
+            // Keep square covers intact and extend their colours through the caption.
+            if (!imageUrl.isNullOrBlank()) {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                    CardArtwork(
+                        imageUrl = imageUrl,
+                        shape = RectangleShape,
+                        monochrome = monochrome,
+                        modifier = Modifier.blur(24.dp, BlurredEdgeTreatment.Rectangle),
+                    )
+                }
+                SmartImage(
+                    url = imageUrl,
+                    monochrome = monochrome,
+                    shape = RectangleShape,
                     modifier = Modifier
-                        .fillMaxSize()
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
                         .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                         .drawWithContent {
                             drawContent()
                             drawRect(
                                 brush = Brush.verticalGradient(
-                                    0.50f to Color.Transparent,
-                                    0.72f to Color.Black,
-                                    1f to Color.Black,
+                                    0.68f to Color.Black,
+                                    1f to Color.Transparent,
                                 ),
                                 blendMode = BlendMode.DstIn,
                             )
                         },
-                ) {
-                    CardArtwork(
-                        imageUrl = imageUrl,
-                        shape = CiderCardShape,
-                        monochrome = monochrome,
-                        modifier = Modifier.blur(28.dp, BlurredEdgeTreatment.Rectangle),
-                    )
-                }
+                )
+            } else {
+                CardArtwork(null, CiderCardShape, monochrome, fallbackContent)
             }
 
             Box(
@@ -176,8 +176,8 @@ fun PortraitCard(
                         Brush.verticalGradient(
                             colorStops = arrayOf(
                                 0.45f to Color.Transparent,
-                                0.75f to Color.Black.copy(alpha = 0.30f),
-                                1.0f to Color.Black.copy(alpha = 0.55f),
+                                0.75f to Color.Black.copy(alpha = 0.48f),
+                                1.0f to Color.Black.copy(alpha = 0.80f),
                             )
                         )
                     )
@@ -213,7 +213,7 @@ fun PortraitCard(
                     style = MusiqueType.cardTitle.copy(
                         fontSize = 20.sp,
                         lineHeight = 24.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                     ),
                     color = MusiqueColors.textPrimary,
                     maxLines = 2,
@@ -269,7 +269,8 @@ fun SquareCard(
                 .fillMaxWidth()
                 .aspectRatio(1f)
                 .clip(shape)
-                .background(MusiqueColors.cardRaised),
+                .background(MusiqueColors.cardRaised)
+                .border(MusiqueDimens.hairlineWidth, CiderCardOutline, shape),
         ) {
             CardArtwork(
                 imageUrl = imageUrl,
@@ -432,8 +433,8 @@ fun HeroCard(
     }
 }
 
-/** Cider cards: 12dp corners and a faint 1px outline that separates them from the black canvas. */
-private val CiderCardShape = RoundedCornerShape(12.dp)
+/** Cider cards: rounded corners and a faint outline that separates them from the black canvas. */
+private val CiderCardShape = MusiqueShapes.card
 private val CiderCardOutline = Color.White.copy(alpha = 0.12f)
 
 /**
@@ -562,10 +563,10 @@ private fun CardPlayBadge(
         interactionSource = interactionSource,
         modifier = modifier
             .size(34.dp)
-            .pressScale(interactionSource, pressedScale = 0.88f)
+            .pressScale(interactionSource, pressedScale = 0.95f)
             .border(MusiqueDimens.hairlineWidth, MusiqueColors.glassEdge, CircleShape),
         shape = CircleShape,
-        color = MusiqueColors.chromeTranslucent,
+        color = Color.Black.copy(alpha = 0.56f),
         contentColor = MusiqueColors.textPrimary,
     ) {
         Box(contentAlignment = Alignment.Center) {

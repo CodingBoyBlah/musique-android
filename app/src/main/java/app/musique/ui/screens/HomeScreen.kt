@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -27,7 +29,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Close
@@ -94,6 +95,7 @@ import app.musique.ui.theme.MusiqueColors
 import app.musique.ui.theme.MusiqueDimens
 import app.musique.ui.theme.MusiqueShapes
 import app.musique.ui.theme.MusiqueType
+import app.musique.ui.theme.pressScale
 import app.musique.ui.viewmodel.HomeViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -142,10 +144,11 @@ fun SharedTransitionScope.HomeScreen(
             if (showWarning) add("warning")
             if (showShortcuts) add("shortcuts")
             else if (showShortcutsLoading) add("shortcuts_loading")
-            if (showIdleJam) add("jam_idle")
-            for (key in sectionKeys) {
+            if (showIdleJam && sectionKeys.isEmpty()) add("jam_idle")
+            sectionKeys.forEachIndexed { index, key ->
                 add("section_header_$key")
                 add("section_body_$key")
+                if (showIdleJam && index == 0) add("jam_idle")
             }
             if (showSectionsLoading) {
                 add("sections_loading_header")
@@ -209,7 +212,7 @@ fun SharedTransitionScope.HomeScreen(
             LazyColumn(
                 state = listState,
                 contentPadding = PaddingValues(
-                    top = statusBarTop + MusiqueDimens.topBarHeight - 14.dp,
+                    top = statusBarTop + MusiqueDimens.topBarHeight,
                     bottom = ScreenBottomPadding + 24.dp,
                 ),
                 verticalArrangement = Arrangement.Top,
@@ -313,7 +316,7 @@ fun SharedTransitionScope.HomeScreen(
                             item(key = "shortcuts_loading") { ShortcutsGridSkeleton() }
                         }
 
-                        if (showIdleJam) {
+                        fun idleJam() {
                             item(key = "jam_idle") {
                                 HomeJamCard(
                                     jam = null,
@@ -322,6 +325,8 @@ fun SharedTransitionScope.HomeScreen(
                                 )
                             }
                         }
+
+                        if (showIdleJam && state.sections.isEmpty()) idleJam()
 
                         // Every shelf Spotify's home returns, in its order, with its own titles.
                         state.sections.forEachIndexed { index, section ->
@@ -364,6 +369,7 @@ fun SharedTransitionScope.HomeScreen(
                                     )
                                 }
                             }
+                            if (showIdleJam && index == 0) idleJam()
                         }
 
                         if (showSectionsLoading) {
@@ -431,7 +437,7 @@ private fun HomeChipsRow(
 ) {
     val parent = chips.firstOrNull { it.id == selected || it.subChips.any { sub -> sub.id == selected } }
     LazyRow(
-        contentPadding = PaddingValues(horizontal = MusiqueDimens.screenPadding, vertical = 8.dp),
+        contentPadding = PaddingValues(horizontal = MusiqueDimens.screenPadding, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -513,21 +519,29 @@ private fun ShortcutTile(
     onLongClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
+    val interaction = remember { MutableInteractionSource() }
     Row(
         modifier = modifier
-            .height(56.dp)
-            .clip(MusiqueShapes.artworkSmall)
-            .background(MusiqueColors.cardRaised)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+            .heightIn(min = 52.dp)
+            .pressScale(interaction, pressedScale = 0.97f, pressedAlpha = 0.84f)
+            .clip(MusiqueShapes.tile)
+            .background(MusiqueColors.card)
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
+            .padding(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val artShape = RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp)
+        val artShape = MusiqueShapes.artworkSmall
         when {
             item.kind == "collection" && imageUrl == null -> CollectionArt(Icons.Rounded.Favorite, LikedSongsGradient, artShape)
             item.kind == "your-episodes" && imageUrl == null -> CollectionArt(Icons.Rounded.Bookmark, YourEpisodesGradient, artShape)
             else -> SmartImage(
                 url = imageUrl,
-                modifier = Modifier.size(56.dp),
+                modifier = Modifier.size(44.dp),
                 shape = if (item.kind == "artist") CircleShape else artShape,
             )
         }
@@ -538,7 +552,7 @@ private fun ShortcutTile(
             color = MusiqueColors.textPrimary,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 10.dp).weight(1f),
+            modifier = Modifier.padding(start = 9.dp, end = 5.dp).weight(1f),
         )
     }
 }
@@ -547,7 +561,7 @@ private fun ShortcutTile(
 private fun CollectionArt(icon: ImageVector, colors: List<Color>, shape: Shape) {
     Box(
         modifier = Modifier
-            .size(56.dp)
+            .size(44.dp)
             .background(Brush.linearGradient(colors), shape),
         contentAlignment = Alignment.Center,
     ) {
@@ -571,8 +585,8 @@ private fun ShortcutsGridSkeleton() {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 repeat(2) {
                     SkeletonBox(
-                        modifier = Modifier.weight(1f).height(56.dp),
-                        shape = MusiqueShapes.artworkSmall,
+                        modifier = Modifier.weight(1f).height(52.dp),
+                        shape = MusiqueShapes.tile,
                     )
                 }
             }
@@ -674,7 +688,7 @@ private fun resolveHomeArtwork(item: HomeItem, tracks: Map<String, Track>): Stri
 }
 
 private fun splitSectionTitle(rawTitle: String): Pair<String?, String> {
-    val prefixes = listOf("More like ", "Similar to ", "Because you listened to ")
+    val prefixes = listOf("More like ", "Similar to ", "Because you listened to ", "New release from ", "New releases from ")
     for (prefix in prefixes) {
         if (rawTitle.startsWith(prefix, ignoreCase = true) && rawTitle.length > prefix.length) {
             return rawTitle.take(prefix.length).trim() to rawTitle.drop(prefix.length).trim()
@@ -773,5 +787,4 @@ private fun HomeMessage(
     }
 }
 
-/** Cider's rhythm: about 30dp above a section header and 14dp between it and its shelf. */
-private val HomeHeaderSpacing = Modifier.padding(top = 30.dp, bottom = 14.dp)
+private val HomeHeaderSpacing = Modifier.padding(top = MusiqueDimens.sectionSpacing, bottom = 12.dp)
