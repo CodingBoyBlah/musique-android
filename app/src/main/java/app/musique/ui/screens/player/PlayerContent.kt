@@ -353,9 +353,15 @@ private fun PortraitNowPlaying(
     val thumbX = 20.dp
     val thumbY = statusTop + 22.dp + (LyricsHeaderHeight - 22.dp - MusiqueDimens.lyricsCompactArtSize) / 2
 
-    // Estimate the title position until the first layout measures the controls.
-    var artworkControlsHeight by remember(bottomInset) { mutableStateOf(290.dp + bottomInset) }
     BoxWithConstraints(modifier = modifier) {
+        // Share spare height between the controls instead of leaving it above the paused cover.
+        // Keep the buttons stationary when playback toggles.
+        val baseControls = 290.dp + bottomInset
+        val spareHeight = maxHeight - statusTop - MusiqueDimens.minTouchTarget - maxWidth - baseControls
+        val extraGap = (spareHeight / 3).coerceIn(0.dp, 14.dp)
+        var artworkControlsHeight by remember(baseControls, extraGap) {
+            mutableStateOf(baseControls + extraGap * 3)
+        }
         // Keep the crop stable while lyrics, Jam and playback controls change height.
         val artworkSize = minOf(maxWidth * 1.24f, maxHeight * 0.60f).coerceAtLeast(maxWidth)
 
@@ -470,10 +476,10 @@ private fun PortraitNowPlaying(
                 Column(
                     modifier = Modifier
                         .padding(horizontal = side)
-                        .padding(top = 10.dp, bottom = 22.dp),
+                        .padding(top = 10.dp + extraGap, bottom = 22.dp + extraGap),
                 ) {
                     chrome.scrubber()
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(14.dp + extraGap))
                     chrome.transport(MusiqueDimens.transportHeight)
                 }
             }

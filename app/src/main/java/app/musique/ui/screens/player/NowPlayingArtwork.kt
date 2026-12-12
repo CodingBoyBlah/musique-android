@@ -54,9 +54,9 @@ internal fun NowPlayingArtwork(
     val filter = if (LocalUiSettings.current.monochromePlayer) remember {
         ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
     } else null
-    val pausedBottom = titleTop - 22.dp
+    val pausedBottom = titleTop - 26.dp
     val pausedSize = minOf(
-        containerWidth - MusiqueDimens.playerHorizontalPadding * 2,
+        containerWidth - MusiqueDimens.screenPadding * 2,
         pausedBottom - statusTop - 40.dp,
     ).coerceAtLeast(1.dp)
     val feather = {
