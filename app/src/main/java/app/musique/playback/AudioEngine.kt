@@ -68,7 +68,7 @@ class AudioEngine(
 
     /** Audio decoded while paused, written ahead of new frames on resume. */
     private var holdover = ByteArray(0)
-    private var holdoverLen = 0
+    @Volatile private var holdoverLen = 0
 
     /** Set by seek/skip/load so stale audio still buffered for the old position is thrown away. */
     @Volatile
@@ -117,7 +117,10 @@ class AudioEngine(
             if (existing != null && sameFormat
                 && existing.state == AudioTrack.STATE_INITIALIZED
             ) {
-                if (existing.playState != AudioTrack.PLAYSTATE_PLAYING) existing.play()
+                if (!outputPaused && existing.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                    existing.play()
+                    if (outputPaused) existing.pause()
+                }
                 return true
             }
 
@@ -180,9 +183,11 @@ class AudioEngine(
                 }
 
                 newTrack.setVolume(outputVolume)
-                newTrack.play()
-
                 audioTrack = newTrack
+                if (!outputPaused) {
+                    newTrack.play()
+                    if (outputPaused) newTrack.pause()
+                }
                 anchorValid = false
                 framesWritten = 0L
                 frameBytes = frameSize
@@ -196,6 +201,7 @@ class AudioEngine(
                 )
                 return true
             } catch (t: Throwable) {
+                releaseOutputTrackLocked()
                 Log.e(TAG, "Exception while creating AudioTrack", t)
                 return false
             }
@@ -236,6 +242,7 @@ class AudioEngine(
      */
     fun releaseNative() {
         released = true
+        wakeWriter()
         unregisterPcmCallback()
         unregisterPlayerEventListener()
     }
@@ -253,7 +260,20 @@ class AudioEngine(
 
     fun resume() {
         // Start the track on the next PCM frame, never from a stale status alone.
-        if (wantsOutput()) outputPaused = false
+        if (wantsOutput() && outputPaused) {
+            outputPaused = false
+            wakeWriter()
+        }
+    }
+
+    /** Never make the main thread wait behind a blocking AudioTrack write. */
+    private fun wakeWriter() {
+        if (!writeLock.tryLock()) return
+        try {
+            outputResumed.signalAll()
+        } finally {
+            writeLock.unlock()
+        }
     }
 
     /**
@@ -263,6 +283,7 @@ class AudioEngine(
     fun discardPending() {
         discardRequested = true
         anchorValid = false
+        wakeWriter()
     }
 
     private fun wantsOutput(): Boolean =
@@ -286,10 +307,8 @@ class AudioEngine(
         resetSonic()
         audioTrack?.let {
             try {
-                val wasPlaying = it.playState == AudioTrack.PLAYSTATE_PLAYING
                 it.pause()
                 it.flush()
-                if (wasPlaying && !outputPaused) it.play()
             } catch (e: IllegalStateException) {
                 Log.w(TAG, "discard failed", e)
             }
@@ -300,7 +319,16 @@ class AudioEngine(
 
     /** Keeps [size] bytes from [src]; waits (never drops) while the holdover is full and paused. */
     private fun holdLocked(src: ByteBuffer, size: Int, sampleRate: Int, channels: Int) {
-        val maxBytes = sampleRate / 1000 * channels * 2 * HOLDOVER_MS
+        val bytesPerSecond = sampleRate.toLong() * channels * 2
+        if (bytesPerSecond <= 0) return
+        val maxBytes = (bytesPerSecond * HOLDOVER_MS / 1000).toInt()
+        // A paused AudioTrack no longer paces the decoder. Give each packet its normal
+        // playout time, then return to the decoder so it can process its Pause command.
+        // Otherwise it can decode seconds of music in the time Connect takes to reply.
+        var remainingNs = size * 1_000_000_000L / bytesPerSecond
+        while (remainingNs > 0 && outputPaused && !discardRequested && !released) {
+            remainingNs = outputResumed.awaitNanos(remainingNs)
+        }
         while (outputPaused && !discardRequested && !released && holdoverLen + size > maxBytes) {
             outputResumed.await(100, java.util.concurrent.TimeUnit.MILLISECONDS)
             healPausedOutput()
@@ -313,13 +341,14 @@ class AudioEngine(
         holdoverLen += size
     }
 
-    /** Writes the holdover before any newer PCM. Returns false if part of it remains. */
-    private fun drainHoldoverLocked(): Boolean {
+    /** Writes the holdover before any newer PCM. Interrupted tails stay at the front. */
+    private fun drainHoldoverLocked() {
         var offset = 0
         while (offset < holdoverLen) {
-            if (outputPaused) break
+            if (outputPaused || discardRequested || released) break
             val written = writeWithTrackRecovery { track ->
-                track.write(holdover, offset, holdoverLen - offset, AudioTrack.WRITE_BLOCKING)
+                val chunk = minOf(holdoverLen - offset, currentSampleRate / 50 * frameBytes)
+                track.write(holdover, offset, chunk, AudioTrack.WRITE_BLOCKING)
             }
             if (written < 0 && !outputPaused) {
                 // The output stayed broken after a rebuild: drop the stale holdover rather than
@@ -335,7 +364,6 @@ class AudioEngine(
             System.arraycopy(holdover, offset, holdover, 0, holdoverLen - offset)
             holdoverLen -= offset
         }
-        return holdoverLen == 0
     }
 
     private fun resetSonic() {
@@ -400,20 +428,13 @@ class AudioEngine(
             pcmBuffer.limit(size)
 
             try {
-                if (outputPaused) {
-                    holdLocked(pcmBuffer, size, sampleRate, channels)
-                    return
-                }
-
                 if (!ensureAudioTrack(sampleRate, channels, PcmFormat.S16)) {
                     Log.w(TAG, "ensureAudioTrack failed - dropping frame")
                     return
                 }
 
-                if (!drainHoldoverLocked()) {
-                    if (outputPaused) holdLocked(pcmBuffer, size, sampleRate, channels)
-                    return
-                }
+                if (holdoverLen > 0) drainHoldoverLocked()
+                if (discardRequested || released) return
 
                 val speed = stateHolder.state.value.playbackSpeed.coerceAtLeast(0.1f)
                 if (speed == 1f) {
@@ -506,14 +527,21 @@ class AudioEngine(
     }
 
     private fun writeToTrack(buffer: ByteBuffer, size: Int) {
-        val written = writeWithTrackRecovery { track -> track.write(buffer, size, AudioTrack.WRITE_BLOCKING) }
-        if (written >= 0 && written < size) {
-            // A pause interrupted the write: keep the rest instead of skipping it.
-            if (outputPaused && currentSampleRate > 0) {
-                holdLocked(buffer, size - written, currentSampleRate, max(1, currentChannels))
-            } else {
-                Log.w(TAG, "AudioTrack wrote $written / $size bytes (partial write)")
+        var remaining = size
+        while (remaining > 0 && !discardRequested && !released) {
+            // A rapid pause/resume may interrupt a write and clear outputPaused before
+            // it returns. Never put a newer frame ahead of the interrupted tail.
+            if (outputPaused || holdoverLen > 0 || audioTrack?.playState == AudioTrack.PLAYSTATE_PAUSED) {
+                holdLocked(buffer, remaining, currentSampleRate, currentChannels)
+                return
             }
+            val written = writeWithTrackRecovery { track -> track.write(buffer, remaining, AudioTrack.WRITE_BLOCKING) }
+            if (written < 0) return
+            if (written == 0) {
+                holdLocked(buffer, remaining, currentSampleRate, currentChannels)
+                return
+            }
+            remaining -= written
         }
     }
 
