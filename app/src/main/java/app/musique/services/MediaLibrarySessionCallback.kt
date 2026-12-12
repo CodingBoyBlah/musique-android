@@ -63,27 +63,18 @@ class MediaLibrarySessionCallback @Inject constructor(
         )
     }
 
-    /**
-     * MIUI lets one media session play at a time. Whenever the official Spotify app wakes in the
-     * background it puts up a session mirroring what Musique plays, and system UI then pauses the
-     * older one - Musique, the only app actually making sound - at random moments. Nobody can tap
-     * the lock screen controls while the screen is off, so a system UI pause then is that
-     * automatic one. Headset and Bluetooth buttons come from other senders and still pause.
-     */
+    // MIUI may send an automatic pause via the notification controller when Spotify wakes.
     override fun onPlayerCommandRequest(
         session: MediaSession,
         controller: MediaSession.ControllerInfo,
         playerCommand: Int,
     ): Int {
-        val pausing = (playerCommand == androidx.media3.common.Player.COMMAND_PLAY_PAUSE ||
-            playerCommand == androidx.media3.common.Player.COMMAND_STOP) && session.player.playWhenReady
-        if (pausing) {
-            // Media3 reports system UI's transport controls as its own notification controller,
-            // so the sender can't tell MIUI's automatic pause from a lock screen tap; when it
-            // happens does (see SpotifyAppGuard)
-            val reason = app.musique.core.connect.SpotifyAppGuard.automaticPauseReason(context)
-            android.util.Log.i("PlaybackTrace", "session pause request from ${controller.packageName}: ${reason?.let { "ignored, $it" } ?: "accepted"}")
-            if (reason != null) return SessionResult.RESULT_ERROR_PERMISSION_DENIED
+        if (playerCommand == androidx.media3.common.Player.COMMAND_PLAY_PAUSE &&
+            session.player.playWhenReady && session.isMediaNotificationController(controller) &&
+            app.musique.core.connect.SpotifyAppGuard.isPeerPause(context)
+        ) {
+            android.util.Log.i("PlaybackTrace", "screen-off pause during local Spotify activity")
+            return SessionResult.RESULT_ERROR_PERMISSION_DENIED
         }
         return super.onPlayerCommandRequest(session, controller, playerCommand)
     }

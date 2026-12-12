@@ -78,7 +78,6 @@ class Player @Inject constructor(
             application.applicationContext,
             object : PlayerEventCallback {
                 override fun onTrackChange(spotify_uri: String, json_str: String) {
-                    app.musique.core.connect.SpotifyAppGuard.onLocalStart()
                     val generation = stateHolder.captureLocalEvent()
                     scope.launch {
                         if (!stateHolder.acceptsLocalEvent(generation)) return@launch
@@ -144,7 +143,6 @@ class Player @Inject constructor(
                 }
 
                 override fun onPlayingStatus(playing: Boolean) {
-                    if (playing && stateHolder.localPlaybackAllowed) app.musique.core.connect.SpotifyAppGuard.onLocalStart()
                     Log.i("PlaybackTrace", "librespot playing=$playing (intent canPlay=${stateHolder.playbackIntent.canPlay} local=${stateHolder.localPlaybackAllowed})")
                     val generation = stateHolder.captureLocalEvent()
                     if (!stateHolder.localPlaybackAllowed) { engine.pause(); return }
@@ -204,17 +202,7 @@ class Player @Inject constructor(
      * A pause the user did not ask for (their intent still says play), arriving within a few
      * seconds of their Play: another Connect device reacting to losing audio focus to us.
      */
-    private fun isForeignPauseAfterPlay(): Boolean = withinPlayWindow()
-
-    /**
-     * MIUI lets one media session play at a time. When Musique starts, the official
-     * Spotify app's session flips to "playing" too (it mirrors the active Connect
-     * device), and systemui pauses whichever started first, which is us. A user does
-     * not pause from the lock screen in the instant after pressing Play.
-     */
-    private fun isSystemPauseAfterPlay(): Boolean = withinPlayWindow()
-
-    private fun withinPlayWindow(): Boolean {
+    private fun isForeignPauseAfterPlay(): Boolean {
         val intent = stateHolder.playbackIntent
         if (!intent.canPlay) return false
         val playAt = intent.lastPlayByUserAt
@@ -445,10 +433,6 @@ class Player @Inject constructor(
         if (!stateHolder.localPlaybackAllowed && (playWhenReady || spirc.rebuildingPlayback.value == null ||
                 stateHolder.state.value.owner == PlaybackOwner.REMOTE)
         ) {
-            return Futures.immediateVoidFuture()
-        }
-        if (!playWhenReady && isSystemPauseAfterPlay()) {
-            Log.i("Player", "ignoring a system pause right after Play")
             return Futures.immediateVoidFuture()
         }
         if (!playWhenReady) {

@@ -17,43 +17,32 @@ import app.musique.core.spirc.Spirc
  * `LOCAL_PEER`); this decides about the media session half.
  */
 object SpotifyAppGuard {
-    /** Right after playback starts or the song changes, both sessions are trading places. */
-    private const val START_WINDOW_MS = 4_000L
     /** After the Spotify app on this phone stirs in Connect, its session flips soon after. */
     private const val PEER_WINDOW_MS = 8_000L
     /** A headset or Bluetooth button press, which always means it. */
     private const val MEDIA_BUTTON_WINDOW_MS = 1_500L
 
-    @Volatile private var lastLocalStartAt = 0L
-    /** MIUI keeps flipping the two sessions while the Spotify app is up: each ignored pause extends the cover. */
-    @Volatile private var lastIgnoredAt = 0L
     @Volatile private var lastMediaButtonAt = 0L
     @Volatile private var peerId: String? = null
-
-    fun onLocalStart() {
-        lastLocalStartAt = SystemClock.elapsedRealtime()
-    }
 
     fun onMediaButton() {
         lastMediaButtonAt = SystemClock.elapsedRealtime()
     }
 
-    /** Why a pause through the media session is automatic, or null when a person asked for it. */
-    fun automaticPauseReason(context: Context): String? {
-        val now = SystemClock.elapsedRealtime()
-        if (now - lastMediaButtonAt < MEDIA_BUTTON_WINDOW_MS) return null
-        val reason = when {
-            now - lastLocalStartAt < START_WINDOW_MS -> "playback just started"
-            now - lastIgnoredAt < PEER_WINDOW_MS -> "still trading places with the Spotify app"
-            runCatching { Spirc.localPeerActivityAt() }.getOrDefault(0L).let {
-                it > 0 && System.currentTimeMillis() - it < PEER_WINDOW_MS
-            } -> "the Spotify app on this phone just woke"
-            context.getSystemService(PowerManager::class.java)?.isInteractive == false -> "the screen is off"
-            else -> null
-        }
-        if (reason != null) lastIgnoredAt = now
-        return reason
+    /** Interactive controls always win, even during a track change or rapid play/pause. */
+    fun isPeerPause(context: Context): Boolean {
+        if (context.getSystemService(PowerManager::class.java)?.isInteractive != false) return false
+        val buttonAt = lastMediaButtonAt
+        val peerAt = runCatching { Spirc.localPeerActivityAt() }.getOrDefault(0L)
+        return isPeerPause(
+            buttonAgeMs = buttonAt.takeIf { it > 0 }?.let { SystemClock.elapsedRealtime() - it },
+            peerAgeMs = peerAt.takeIf { it > 0 }?.let { System.currentTimeMillis() - it },
+        )
     }
+
+    internal fun isPeerPause(buttonAgeMs: Long?, peerAgeMs: Long?): Boolean =
+        (buttonAgeMs == null || buttonAgeMs >= MEDIA_BUTTON_WINDOW_MS) &&
+            peerAgeMs != null && peerAgeMs in 0 until PEER_WINDOW_MS
 
     /** Lets the native player recognise the Spotify app on this phone by name as soon as it appears. */
     fun announcePhoneName(context: Context) {
