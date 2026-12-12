@@ -218,6 +218,7 @@ pub fn set_transfer_preferences(auto: bool, smart: bool) {
 
 pub struct SpircRuntime {
     spirc: Arc<Spirc>,
+    event_task: JoinHandle<()>,
     /// Generation of this build, used by the watchdog and the pending-command
     /// tracker to tell this runtime apart from a superseded one.
     generation: u64,
@@ -296,8 +297,8 @@ impl SpircRuntime {
         }
         let spirc_task = tokio::spawn(spirc_future);
 
-        // Handling received Player Events
-        tokio::spawn(async move {
+        // The event receiver belongs to this runtime, including during rebuilds.
+        let event_task = tokio::spawn(async move {
             let mut rx = event_rx;
             while let Some(ev) = rx.recv().await {
                 handle_event(ev);
@@ -323,7 +324,7 @@ impl SpircRuntime {
             bitrate as u32, gapless, normalisation
         );
 
-        Ok(Self { spirc, generation })
+        Ok(Self { spirc, event_task, generation })
     }
 
     pub fn play(&self) -> Result<(), librespot_core::Error> {
@@ -452,6 +453,8 @@ impl SpircRuntime {
     }
 
     pub fn shutdown(&self) {
+        self.event_task.abort();
+        crate::jni_utils::playback::clear_track();
         let _ = self.spirc.shutdown();
     }
 

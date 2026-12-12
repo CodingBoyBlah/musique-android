@@ -46,8 +46,6 @@ import kotlinx.serialization.json.Json
 import java.io.ByteArrayOutputStream
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.time.DurationUnit
-import kotlin.time.toDuration
 
 @Singleton
 @UnstableApi
@@ -78,27 +76,10 @@ class Player @Inject constructor(
             application.applicationContext,
             object : PlayerEventCallback {
                 override fun onTrackChange(spotify_uri: String, json_str: String) {
-                    val generation = stateHolder.captureLocalEvent()
+                    val generation = stateHolder.captureLocalEvent() ?: return
+                    val audio = decodeAudio(spotify_uri, json_str) ?: return
                     scope.launch {
-                        if (!stateHolder.acceptsLocalEvent(generation)) return@launch
-                        val audio = if (spotify_uri.startsWith("spotify:episode:")) {
-                            val episode: Episode = try {
-                                json.decodeFromString(json_str)
-                            } catch (e: Exception) {
-                                Log.w("Player", "Failed to decode episode JSON", e)
-                                return@launch
-                            }
-                            episode.toPlayableAudio()
-                        } else {
-                            val track: Track = try {
-                                json.decodeFromString(json_str)
-                            } catch (e: Exception) {
-                                Log.w("Player", "Failed to decode track JSON", e)
-                                return@launch
-                            }
-                            track.toPlayableAudio()
-                        }
-                        stateHolder.setAudio(audio)
+                        if (stateHolder.acceptsLocalEvent(generation)) stateHolder.setAudio(audio)
                     }
                 }
 
@@ -107,38 +88,17 @@ class Player @Inject constructor(
                     position_ms: Long,
                     json_raw: String
                 ) {
-                    val generation = stateHolder.captureLocalEvent()
-                    // Report what is coming out of the speaker, not what the decoder just produced,
-                    // stamped now rather than when the main thread gets to it.
+                    val generation = stateHolder.captureLocalEvent() ?: return
                     val heardMs = engine.anchorPosition(position_ms)
                     val sampledAt = System.currentTimeMillis()
+                    // The native dispatcher is ordered. Decode off the UI thread and only
+                    // when needed, without holding up the clock for a metadata fetch.
+                    val audio = if (json_raw.isNotEmpty() && stateHolder.needsLocalMetadata(spotify_uri)) {
+                        decodeAudio(spotify_uri, json_raw)
+                    } else null
                     scope.launch {
                         if (!stateHolder.acceptsLocalEvent(generation)) return@launch
-                        stateHolder.seekTo(heardMs.toDuration(DurationUnit.MILLISECONDS), sampledAt)
-
-                        if (spotify_uri.startsWith("spotify:episode:") && stateHolder.needsLocalMetadata(spotify_uri)) {
-                            val episode: Episode? = try {
-                                json.decodeFromString(json_raw)
-                            } catch (e: Exception) {
-                                Log.w(
-                                    "Player",
-                                    "Failed to decode episode JSON in position update",
-                                    e
-                                )
-                                null
-                            }
-                            episode?.let { stateHolder.setAudio(it.toPlayableAudio()) }
-                        } else if (spotify_uri.startsWith("spotify:track:") && stateHolder.needsLocalMetadata(spotify_uri)) {
-                            val track: Track? = try {
-                                json.decodeFromString(json_raw)
-                            } catch (e: Exception) {
-                                Log.w("Player", "Failed to decode track JSON in position update", e)
-                                null
-                            }
-                            track?.let { stateHolder.setAudio(it.toPlayableAudio()) }
-                        }
-
-                        invalidateState()
+                        stateHolder.setLocalPosition(spotify_uri, heardMs, sampledAt, audio)
                     }
                 }
 
@@ -198,10 +158,17 @@ class Player @Inject constructor(
         )
 
 
-    /**
-     * A pause the user did not ask for (their intent still says play), arriving within a few
-     * seconds of their Play: another Connect device reacting to losing audio focus to us.
-     */
+    private fun decodeAudio(uri: String, raw: String): PlayableAudio? = try {
+        when {
+            uri.startsWith("spotify:episode:") -> json.decodeFromString<Episode>(raw).toPlayableAudio()
+            uri.startsWith("spotify:track:") -> json.decodeFromString<Track>(raw).toPlayableAudio()
+            else -> null
+        }
+    } catch (error: Exception) {
+        Log.w("Player", "Could not decode playback metadata", error)
+        null
+    }
+
     private fun isForeignPauseAfterPlay(): Boolean {
         val intent = stateHolder.playbackIntent
         if (!intent.canPlay) return false

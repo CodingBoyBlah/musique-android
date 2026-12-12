@@ -2,7 +2,7 @@ use std::sync::Mutex;
 
 use librespot_core::SpotifyUri;
 use librespot_metadata::Metadata;
-use once_cell::sync::OnceCell;
+use once_cell::sync::Lazy;
 
 use crate::session::with_session;
 
@@ -12,20 +12,45 @@ use crate::jni_impl::playback::{
     METHOD_TRACK_CHANGE, player_cb,
 };
 
-static TRACK_JSON_CACHE: OnceCell<Mutex<Option<(String, String)>>> = OnceCell::new();
-
-fn cache_track_json(uri: &str, json: &str) {
-    let m = TRACK_JSON_CACHE.get_or_init(|| Mutex::new(None));
-    *m.lock().unwrap() = Some((uri.to_string(), json.to_string()));
+// The decoder can change tracks (even A -> B -> A) before a lookup completes.
+// Serialize selection and dispatch, but never hold this lock across a network call.
+#[derive(Default)]
+struct TrackMetadata {
+    uri: String,
+    revision: u64,
+    loading: bool,
+    json: Option<String>,
 }
 
-fn cached_track_json(uri: &str) -> Option<String> {
-    let m = TRACK_JSON_CACHE.get()?;
-    let guard = m.lock().ok()?;
-    guard
-        .as_ref()
-        .filter(|(cached_uri, _)| cached_uri == uri)
-        .map(|(_, json)| json.clone())
+impl TrackMetadata {
+    fn select(&mut self, uri: &str) -> Option<u64> {
+        if self.uri != uri {
+            self.uri = uri.to_owned();
+            self.revision = self.revision.wrapping_add(1);
+            self.loading = false;
+            self.json = None;
+        }
+        if self.loading || self.json.is_some() || uri.is_empty() {
+            return None;
+        }
+        self.loading = true;
+        Some(self.revision)
+    }
+
+    fn complete(&mut self, revision: u64, json: Option<String>) -> Option<&str> {
+        if revision != self.revision || !self.loading {
+            return None;
+        }
+        self.loading = false;
+        self.json = json;
+        self.json.as_deref()
+    }
+}
+
+static TRACK: Lazy<Mutex<TrackMetadata>> = Lazy::new(Default::default);
+
+pub fn clear_track() {
+    TRACK.lock().unwrap().select("");
 }
 
 async fn render_track_json(session: &librespot_core::Session, audio_id: &SpotifyUri) -> Option<String> {
@@ -44,97 +69,90 @@ async fn render_track_json(session: &librespot_core::Session, audio_id: &Spotify
     }
 }
 
-// Updates the Outify track
 pub fn on_player_track_update(track_id: SpotifyUri) {
-    let cb = match player_cb() {
-        Some(c) => c,
-        None => {
-            error!("listener not set for on_player_track_update");
+    publish(track_id, None);
+}
+
+pub fn on_player_position_update(position_ms: u32, track_id: SpotifyUri) {
+    publish(track_id, Some(position_ms));
+}
+
+fn publish(track_id: SpotifyUri, position_ms: Option<u32>) {
+    let Some(cb) = player_cb() else { return };
+    let uri = track_id.to_uri();
+    let revision = {
+        let mut track = TRACK.lock().unwrap();
+        if crate::offline_player::is_active() {
             return;
         }
+        let revision = track.select(&uri);
+        // The audio clock must never wait on Spotify. Kotlin can fill the metadata
+        // from a later track callback, or from a cache hit after a local handoff.
+        if let Some(ms) = position_ms {
+            dispatch(
+                cb.clone(),
+                METHOD_POSITION_UPDATE,
+                vec![
+                    BridgeArg::Str(uri.clone()),
+                    BridgeArg::Long(ms as i64),
+                    BridgeArg::Str(track.json.clone().unwrap_or_default()),
+                ],
+            );
+        } else if let Some(json) = &track.json {
+            dispatch(
+                cb.clone(),
+                METHOD_TRACK_CHANGE,
+                vec![BridgeArg::Str(uri.clone()), BridgeArg::Str(json.clone())],
+            );
+        }
+        revision
     };
+    let Some(revision) = revision else { return };
 
-    let track_uri = track_id.to_uri();
     tokio::spawn(async move {
-        let session = match with_session(|s| s.clone()) {
-            Ok(s) => s,
-            Err(e) => {
-                error!("with_session failed for on_player_track_update: {e}");
-                return;
-            }
+        let json = match with_session(|s| s.clone()) {
+            Ok(session) => render_track_json(&session, &track_id).await,
+            Err(_) => None,
         };
-
-        let json = match render_track_json(&session, &track_id).await {
-            Some(j) => j,
-            None => {
-                error!("metadata render failed for on_player_track_update: {track_id}");
-                return;
-            }
-        };
-
-        cache_track_json(&track_uri, &json);
-        dispatch(
-            cb,
-            METHOD_TRACK_CHANGE,
-            vec![BridgeArg::Str(track_uri), BridgeArg::Str(json)],
-        );
+        let mut track = TRACK.lock().unwrap();
+        if let Some(json) = track.complete(revision, json) {
+            dispatch(
+                cb,
+                METHOD_TRACK_CHANGE,
+                vec![BridgeArg::Str(uri), BridgeArg::Str(json.to_owned())],
+            );
+        }
     });
 }
 
-// Updates the Outify player position
-pub fn on_player_position_update(position_ms: u32, audio_id: SpotifyUri) {
-    let cb = match player_cb() {
-        Some(c) => c,
-        None => {
-            error!("listener not set for on_player_position_update");
-            return;
-        }
-    };
+#[cfg(test)]
+mod tests {
+    use super::TrackMetadata;
 
-    let track_uri = audio_id.to_uri();
-
-    // Fast path: metadata already rendered for this track, no network involved
-    if let Some(json) = cached_track_json(&track_uri) {
-        dispatch(
-            cb,
-            METHOD_POSITION_UPDATE,
-            vec![
-                BridgeArg::Str(track_uri),
-                BridgeArg::Long(position_ms as i64),
-                BridgeArg::Str(json),
-            ],
-        );
-        return;
+    #[test]
+    fn playback_coalesces_position_and_track_requests_and_retries_failures() {
+        let mut track = TrackMetadata::default();
+        let first = track.select("a").unwrap();
+        assert_eq!(track.select("a"), None);
+        assert_eq!(track.complete(first, None), None);
+        let retry = track.select("a").unwrap();
+        assert_eq!(track.complete(retry, Some("current".into())), Some("current"));
+        assert_eq!(track.select("a"), None);
     }
 
-    tokio::spawn(async move {
-        let session = match with_session(|s| s.clone()) {
-            Ok(s) => s,
-            Err(e) => {
-                error!("with_session failed for on_player_position_update: {e}");
-                return;
-            }
-        };
-
-        let json = match render_track_json(&session, &audio_id).await {
-            Some(j) => j,
-            None => {
-                error!("metadata render failed for on_player_position_update: {audio_id}");
-                return;
-            }
-        };
-
-        cache_track_json(&track_uri, &json);
-        dispatch(
-            cb,
-            METHOD_POSITION_UPDATE,
-            vec![
-                BridgeArg::Str(track_uri),
-                BridgeArg::Long(position_ms as i64),
-                BridgeArg::Str(json),
-            ],
-        );
-    });
+    #[test]
+    fn playback_discards_late_metadata_after_skips_and_handoffs() {
+        let mut track = TrackMetadata::default();
+        let old = track.select("a").unwrap();
+        let skipped = track.select("b").unwrap();
+        let newest = track.select("a").unwrap();
+        assert_eq!(track.complete(old, Some("old".into())), None);
+        assert_eq!(track.complete(skipped, Some("skipped".into())), None);
+        assert_eq!(track.complete(newest, Some("new".into())), Some("new"));
+        let pending = track.select("c").unwrap();
+        track.select("");
+        assert_eq!(track.complete(pending, Some("late".into())), None);
+    }
 }
 
 // Updates the Outify playing status

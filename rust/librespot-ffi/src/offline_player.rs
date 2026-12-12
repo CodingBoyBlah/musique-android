@@ -83,6 +83,7 @@ fn build() -> Result<OfflinePlayer, librespot_core::Error> {
 
 pub fn begin() {
     AndroidSink::set_offline_output(true);
+    crate::jni_utils::playback::clear_track();
 }
 
 pub fn is_active() -> bool {

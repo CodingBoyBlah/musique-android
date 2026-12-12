@@ -225,7 +225,31 @@ class PlaybackStateHolder @Inject constructor() {
     fun setAudio(audio: PlayableAudio?) {
         updateLocal { current ->
             if (current.currentAudio == audio) current
-            else current.copy(currentAudio = audio)
+            else current.copy(
+                currentAudio = audio,
+                position = current.position.copy(
+                    active = if (current.currentAudio?.uri == audio?.uri) current.position.active else Duration.ZERO,
+                    duration = (audio?.duration ?: 0L).toDuration(DurationUnit.MILLISECONDS),
+                    lastSync = if (current.currentAudio?.uri == audio?.uri) current.position.lastSync else System.currentTimeMillis(),
+                ),
+            )
+        }
+    }
+
+    /** Publish the clock and item together, even if the metadata request is still in flight. */
+    fun setLocalPosition(uri: String, positionMs: Long, sampledAtMs: Long, metadata: PlayableAudio?) {
+        updateLocal { current ->
+            val audio = metadata?.takeIf { it.uri == uri }
+                ?: current.currentAudio?.takeIf { it.uri == uri }
+                ?: PlayableAudio(id = uri.substringAfterLast(':'), uri = uri, name = uri, covers = emptyList())
+            current.copy(
+                currentAudio = audio,
+                position = PositionInfo(
+                    positionMs.coerceAtLeast(0L).toDuration(DurationUnit.MILLISECONDS),
+                    audio.duration.toDuration(DurationUnit.MILLISECONDS),
+                    sampledAtMs,
+                ),
+            )
         }
     }
 
@@ -236,7 +260,7 @@ class PlaybackStateHolder @Inject constructor() {
                 isPlaying = effectivePlaying,
                 position = if (cur.isPlaying != effectivePlaying) {
                     cur.position.copy(
-                        active = computePosition(cur),
+                        active = estimatePosition(cur),
                         lastSync = System.currentTimeMillis(),
                     )
                 } else cur.position,
@@ -253,6 +277,10 @@ class PlaybackStateHolder @Inject constructor() {
         updateLocal { current ->
             current.copy(
                 isBuffering = buffering,
+                position = if (current.isBuffering == buffering) current.position else current.position.copy(
+                    active = estimatePosition(current),
+                    lastSync = lastBufferEventAtMs,
+                ),
                 state = when {
                     buffering -> PlayState.BUFFERING
                     current.state == PlayState.BUFFERING -> PlayState.READY
@@ -298,8 +326,9 @@ class PlaybackStateHolder @Inject constructor() {
     }
 
     // Non suspending getter for UI
-    fun estimatePosition(): Duration {
-        val state = _state.value
+    fun estimatePosition(): Duration = estimatePosition(_state.value)
+
+    private fun estimatePosition(state: PlaybackState): Duration {
         if (state.owner == PlaybackOwner.LOCAL && state.isPlaying && !state.isBuffering) {
             heardPosition?.invoke()?.let { heard ->
                 val duration = state.position.duration.takeIf { it > Duration.ZERO }
