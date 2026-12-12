@@ -248,9 +248,11 @@ class PlayerViewModel @Inject constructor(
             initialValue = false
         )
 
+    val localContextUri = settingsRepository.lastContextUri.distinctUntilChanged()
+
     @OptIn(ExperimentalCoroutinesApi::class)
     val playbackContextLabel: StateFlow<PlaybackContextLabel?> = combine(
-        settingsRepository.lastContextUri.distinctUntilChanged(),
+        localContextUri,
         playbackStateHolder.state.map { Triple(it.currentAudio, it.owner, it.remoteContextUri) }.distinctUntilChanged(),
     ) { contextUri, (audio, owner, remoteContext) ->
         val remote = owner == PlaybackOwner.REMOTE

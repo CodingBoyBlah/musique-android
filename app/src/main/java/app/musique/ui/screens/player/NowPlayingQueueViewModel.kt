@@ -15,6 +15,7 @@ import app.musique.playback.PlaybackStateHolder
 import app.musique.playback.SleepTimer
 import app.musique.playback.model.PlaybackOwner
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -266,4 +267,12 @@ class NowPlayingQueueViewModel @Inject constructor(
             _audio.value = resolved.toMap()
         }
     }
+}
+
+private suspend fun <T> spotifyOrNull(block: suspend () -> T): T? = try {
+    block()
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (_: Exception) {
+    null
 }

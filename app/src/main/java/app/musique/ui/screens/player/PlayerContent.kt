@@ -5,7 +5,6 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.gestures.scrollable
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -37,15 +36,12 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -60,7 +56,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import app.musique.ALBUM_COVER_URL
 import app.musique.R
 import app.musique.core.model.Artist
@@ -76,13 +71,10 @@ import app.musique.ui.lyrics.SyncedLyricsView
 import app.musique.ui.model.player.PlayerAction
 import app.musique.ui.theme.LocalNowPlayingPalette
 import app.musique.ui.theme.MusiqueDimens
-import app.musique.ui.theme.MusiqueColors
-import app.musique.ui.theme.MusiqueType
 import app.musique.ui.theme.MusiqueMotion
 import app.musique.ui.theme.MusiqueShapes
 import app.musique.ui.viewmodel.player.PlaybackContextLabel
 import app.musique.ui.viewmodel.player.PlayerViewModel
-import app.musique.ui.viewmodel.bottomsheet.LyricsViewModel
 import kotlinx.coroutines.delay
 
 /** How long the lyrics mode controls stay up after the last interaction while playing. */
@@ -97,7 +89,6 @@ fun PlayerContent(
     onShowQueue: () -> Unit,
     onArtistClick: (Artist) -> Unit,
     onShowClick: (Episode?) -> Unit,
-    listState: LazyListState,
     paddingValues: PaddingValues,
     modifier: Modifier = Modifier,
     onOpenRoute: (Route) -> Unit,
@@ -117,20 +108,10 @@ fun PlayerContent(
     val playback by viewModel.state.collectAsStateWithLifecycle()
     val isShuffling by viewModel.isShuffling.collectAsStateWithLifecycle()
     val repeatMode by viewModel.repeatMode.collectAsStateWithLifecycle(RepeatMode.NONE)
-    val queueSnapshot by queuePlayback.snapshot.collectAsStateWithLifecycle()
-    val queueAudio by queuePlayback.audio.collectAsStateWithLifecycle()
     val smartContext by queuePlayback.smartContext.collectAsStateWithLifecycle()
     val shuffleBusy by queuePlayback.busy.collectAsStateWithLifecycle()
     val queueError by queuePlayback.error.collectAsStateWithLifecycle()
-    val details: NowPlayingDetailsViewModel = hiltViewModel()
-    val localContextUri by details.localContextUri.collectAsStateWithLifecycle(null)
-    val artistInfo by details.artist.collectAsStateWithLifecycle()
-    val credits by details.credits.collectAsStateWithLifecycle()
-    val following by details.following.collectAsStateWithLifecycle()
-    val lyricsViewModel: LyricsViewModel = hiltViewModel(key = "now-playing-lyrics")
-    val lyrics by lyricsViewModel.lyrics.collectAsStateWithLifecycle()
-    val lyricsTrack by lyricsViewModel.displayedTrack.collectAsStateWithLifecycle()
-    val romanize by lyricsViewModel.shouldRomanize.collectAsStateWithLifecycle()
+    val localContextUri by viewModel.localContextUri.collectAsStateWithLifecycle(null)
     val context = LocalContext.current
     val smartShuffleUnavailable = stringResource(R.string.queue_smart_shuffle_unavailable)
     LaunchedEffect(queueError) {
@@ -143,11 +124,6 @@ fun PlayerContent(
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val isEpisode = audio?.isEpisode() ?: false
     val track = audio?.sourceTrack
-    val artist = audio?.artists?.firstOrNull()
-    LaunchedEffect(details, artist?.uri) { details.loadArtist(artist?.uri) }
-    LaunchedEffect(details, track?.uri) { details.loadCredits(track?.uri) }
-    LaunchedEffect(lyricsViewModel) { lyricsViewModel.followNowPlaying() }
-
     var lyricsMode by rememberSaveable { mutableStateOf(false) }
     val canShowLyrics = !isEpisode && track != null
     LaunchedEffect(canShowLyrics) { if (!canShowLyrics) lyricsMode = false }
@@ -261,9 +237,7 @@ fun PlayerContent(
         },
     )
 
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val viewportHeight = maxHeight
-
+    Box(modifier = modifier.fillMaxSize()) {
         // The room runs on under the gesture bar: the sheet stops at the navigation inset, and
         // whatever sat behind it showed through as a lighter strip.
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -289,68 +263,16 @@ fun PlayerContent(
                 paddingValues = paddingValues,
             )
         } else {
-            // A 1dp lead item lets lyrics mode park the list off its first item, so the sheet's
-            // drag-to-dismiss doesn't take lyrics scrolls before the lyrics list sees them.
-            LaunchedEffect(lyricsMode) {
-                if (lyricsMode) listState.scrollToItem(1) else listState.scrollToItem(0)
-            }
-            LazyColumn(
-                state = listState,
-                userScrollEnabled = !lyricsMode,
+            PortraitNowPlaying(
+                chrome = chrome,
+                artworkUrl = artworkUrl,
+                canvasUrl = canvasUrl,
+                isPlaying = isPlaying,
+                lyricsMode = lyricsMode,
+                onExitLyrics = { lyricsMode = false },
+                paddingValues = paddingValues,
                 modifier = Modifier.fillMaxSize(),
-            ) {
-                item(key = "lead") { Spacer(Modifier.height(1.dp)) }
-                item(key = "player") {
-                    PortraitNowPlaying(
-                        chrome = chrome,
-                        artworkUrl = artworkUrl,
-                        canvasUrl = canvasUrl,
-                        isPlaying = isPlaying,
-                        lyricsMode = lyricsMode,
-                        onExitLyrics = { lyricsMode = false },
-                        paddingValues = paddingValues,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(viewportHeight),
-                    )
-                }
-                if (!lyricsMode) {
-                    val info = artistInfo?.takeIf { it.uri == artist?.uri }
-                    val trackCredits = credits?.takeIf { it.first == track?.uri }?.second
-                    val preview = lyrics.takeIf { track != null && lyricsTrack?.uri == track.uri }.orEmpty()
-                        .filter { it.text.isNotBlank() && !it.effectiveIsBackground }.take(4)
-                    if (preview.isNotEmpty()) item(key = "lyrics") {
-                        Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                            NowPlayingCard(stringResource(R.string.now_playing_lyrics), { lyricsMode = true }) {
-                                preview.forEach { line ->
-                                    Text(
-                                        if (romanize) line.roman ?: line.text else line.text,
-                                        style = MusiqueType.cardTitle,
-                                        color = MusiqueColors.textPrimary,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (info != null && artist != null) item(key = "artist") {
-                        Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                            NowPlayingArtistCard(info, following, { onArtistClick(artist) }, { details.toggleFollow(info.uri) })
-                        }
-                    }
-                    if (trackCredits?.sections?.isNotEmpty() == true && track != null) item(key = "credits") {
-                        Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                            NowPlayingCreditsCard(trackCredits) { onOpenRoute(Route.TrackCreditsScreen(track.uri)) }
-                        }
-                    }
-                    val next = queueSnapshot?.tracks?.firstOrNull()?.uri?.let(queueAudio::get)
-                    if (next != null) item(key = "queue-preview") {
-                        Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                            NowPlayingQueuePreview(next, onShowQueue)
-                        }
-                    }
-                    item(key = "bottom-inset") { Spacer(Modifier.height(paddingValues.calculateBottomPadding())) }
-                }
-            }
+            )
         }
     }
 }
@@ -474,19 +396,16 @@ private fun PortraitNowPlaying(
             lyricsFraction = { lyricsFraction.value },
         )
 
-        // A wide, tall grab zone around the pill: drags go to the sheet as nested scroll, so the
-        // handle is easy to catch with a thumb instead of a 36x4dp sliver.
         Box(
             contentAlignment = Alignment.TopCenter,
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth(0.6f)
-                .height(statusTop + 30.dp)
-                .sheetDragHandle(),
+                .height(statusTop + 30.dp),
         ) {
             SheetGrabber(Modifier.padding(top = statusTop + 6.dp))
         }
-        if (!lyricsMode) chrome.header(Modifier.padding(top = statusTop + 8.dp).sheetDragHandle())
+        if (!lyricsMode) chrome.header(Modifier.padding(top = statusTop + 8.dp))
 
         AnimatedVisibility(
             visible = lyricsMode,
@@ -495,8 +414,7 @@ private fun PortraitNowPlaying(
             modifier = Modifier
                 .padding(top = statusTop + 12.dp)
                 .fillMaxWidth()
-                .height(LyricsHeaderHeight - 12.dp)
-                .sheetDragHandle(),
+                .height(LyricsHeaderHeight - 12.dp),
         ) {
             Box(Modifier.fillMaxSize()) {
                 // Tapping the thumbnail goes back to the artwork.
@@ -655,15 +573,3 @@ private fun LandscapeNowPlaying(
         chrome.drawer(0.dp)
     }
 }
-
-/**
- * Turns a region into a handle for the player sheet: vertical drags are offered to the sheet's
- * nested scroll connection (which pulls it down and settles it on release); taps still reach
- * whatever sits inside.
- */
-@Composable
-private fun Modifier.sheetDragHandle(): Modifier =
-    scrollable(
-        orientation = androidx.compose.foundation.gestures.Orientation.Vertical,
-        state = androidx.compose.foundation.gestures.rememberScrollableState { 0f },
-    )

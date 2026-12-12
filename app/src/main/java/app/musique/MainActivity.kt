@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.outlined.QueueMusic
@@ -305,7 +304,6 @@ class MainActivity : ComponentActivity() {
         val addToWidgetViewModel: AddToWidgetViewModel = hiltViewModel()
 
         val playerSheetState = rememberPlayerSheetState()
-        val playerListState = rememberLazyListState()
         val scope = rememberCoroutineScope()
 
         val interfaceSettings by viewModel
@@ -546,7 +544,6 @@ class MainActivity : ComponentActivity() {
                                                     PlayerContent(
                                                         viewModel = playerViewModel,
                                                         expansionFractionProvider = { 1f },
-                                                        listState = playerListState,
                                                         paddingValues = innerPadding,
                                                         onShowQueue = { sheetState.show() },
                                                         onOpenRoute = { backStack.add(it) },
@@ -635,7 +632,6 @@ class MainActivity : ComponentActivity() {
                                             ) {
                                                 PlayerSheet(
                                                     sheetState = playerSheetState,
-                                                    listState = playerListState,
                                                     miniPlayerHeight = MusiqueDimens.miniPlayerHeight,
                                                     collapsedBottomInset = MusiqueDimens.miniPlayerBottomInset + navBarInset,
                                                     miniContent = {
@@ -658,7 +654,6 @@ class MainActivity : ComponentActivity() {
                                                         PlayerContent(
                                                             viewModel = playerViewModel,
                                                             expansionFractionProvider = progress,
-                                                            listState = playerListState,
                                                             paddingValues = innerPadding,
                                                             onShowQueue = {
                                                                 sheetState.show()

@@ -6,7 +6,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -14,15 +16,10 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import app.musique.ui.theme.MusiqueDimens
 
@@ -41,16 +38,13 @@ private fun Float.slice(start: Float, end: Float) = ((this - start) / (end - sta
 /**
  * Full-screen Now Playing sheet with the mini player as its collapsed handle.
  *
- * The mini player owns its own gestures (tap, swipe up, sideways skip, swipe down dismiss) and
- * drives [sheetState] directly, so this container adds no drag detector of its own on top of it.
- * Once open, dragging the Now Playing list down past its top pulls the sheet down through
- * nested scroll; it closes past [MusiqueDimens.sheetDismissThreshold] or on a fast fling.
+ * Only the expanded layer handles vertical drags. The mini player and the lyrics list
+ * own their own gestures, and there is no scroll range behind the artwork.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PlayerSheet(
     sheetState: PlayerSheetState,
-    listState: LazyListState,
     miniContent: @Composable () -> Unit,
     fullContent: @Composable (progress: () -> Float) -> Unit,
     modifier: Modifier = Modifier,
@@ -80,69 +74,22 @@ fun PlayerSheet(
         // open, so a swipe up that started on it keeps tracking the finger to the end.
         val showMini by remember(sheetState) { derivedStateOf { sheetState.progress < 0.99f } }
 
-        val nestedScrollConnection = remember(sheetState, listState) {
-            object : NestedScrollConnection {
-                private fun listAtTop() =
-                    listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
-
-                override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                    val delta = available.y
-                    val sheetMoved = sheetState.progress < 0.999f
-                    // Pulling down from the top of the list, or any scroll while the sheet is
-                    // already part way down, moves the sheet instead of the list.
-                    if (source == NestedScrollSource.UserInput &&
-                        ((delta > 0 && sheetState.isExpanded && listAtTop()) || (delta < 0 && sheetMoved))
-                    ) {
-                        return Offset(0f, sheetState.draggableState.dispatchRawDelta(delta))
-                    }
-                    return Offset.Zero
-                }
-
-                override fun onPostScroll(
-                    consumed: Offset, available: Offset, source: NestedScrollSource
-                ): Offset {
-                    if (source == NestedScrollSource.UserInput && available.y > 0) {
-                        return Offset(0f, sheetState.draggableState.dispatchRawDelta(available.y))
-                    }
-                    return Offset.Zero
-                }
-
-                override suspend fun onPreFling(available: Velocity): Velocity {
-                    val midDrag = sheetState.progress > 0.001f && sheetState.progress < 0.999f
-                    val fastFlingDown = available.y > sheetState.flingVelocityPx &&
-                        sheetState.isExpanded && listAtTop()
-
-                    if (midDrag || fastFlingDown) {
-                        sheetState.settle(available.y)
-                        return available
-                    }
-                    return Velocity.Zero
-                }
-
-                override suspend fun onPostFling(
-                    consumed: Velocity,
-                    available: Velocity
-                ): Velocity {
-                    if (sheetState.progress > 0.001f && sheetState.progress < 0.999f) {
-                        sheetState.settle(available.y)
-                    }
-                    return Velocity.Zero
-                }
-            }
-        }
-
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
                     translationY = sheetState.draggableState.offset.takeIf { !it.isNaN() } ?: collapsedOffset
                 }
-                .nestedScroll(nestedScrollConnection)
         ) {
             if (showFull) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .draggable(
+                            orientation = Orientation.Vertical,
+                            state = rememberDraggableState { sheetState.draggableState.dispatchRawDelta(it) },
+                            onDragStopped = { velocity -> sheetState.settle(velocity) },
+                        )
                         .graphicsLayer {
                             val progress = sheetState.progress
                             alpha = progress.slice(FullFadeStart, 1f)

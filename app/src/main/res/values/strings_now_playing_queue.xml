@@ -4,10 +4,6 @@
     <string name="now_playing_collapse">Collapse Now Playing</string>
     <string name="now_playing_add">Add to Liked Songs</string>
     <string name="now_playing_saved">Saved in</string>
-    <string name="now_playing_about_artist">About the artist</string>
-    <string name="now_playing_monthly_listeners">%1$s monthly listeners</string>
-    <string name="now_playing_credits">Credits</string>
-    <string name="now_playing_lyrics">Lyrics</string>
     <string name="now_playing_context_album">album</string>
     <string name="now_playing_context_playlist">playlist</string>
     <string name="now_playing_context_artist">artist</string>
