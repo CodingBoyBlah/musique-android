@@ -353,10 +353,11 @@ private fun PortraitNowPlaying(
     val thumbX = 20.dp
     val thumbY = statusTop + 22.dp + (LyricsHeaderHeight - 22.dp - MusiqueDimens.lyricsCompactArtSize) / 2
 
-    var artworkControlsHeight by remember { mutableStateOf(0.dp) }
+    // Estimate the title position until the first layout measures the controls.
+    var artworkControlsHeight by remember(bottomInset) { mutableStateOf(290.dp + bottomInset) }
     BoxWithConstraints(modifier = modifier) {
         // Keep the crop stable while lyrics, Jam and playback controls change height.
-        val artworkSize = minOf(maxWidth * 1.19f, maxHeight * 0.58f).coerceAtLeast(maxWidth)
+        val artworkSize = minOf(maxWidth * 1.24f, maxHeight * 0.60f).coerceAtLeast(maxWidth)
 
         if (lyricsMode || lyricsFraction.value > 0.01f) {
             SyncedLyricsView(
@@ -383,7 +384,7 @@ private fun PortraitNowPlaying(
             fullSize = artworkSize,
             containerWidth = maxWidth,
             statusTop = statusTop,
-            titleTop = maxHeight - artworkControlsHeight,
+            titleTop = (maxHeight - artworkControlsHeight).coerceAtLeast(0.dp),
             thumbX = thumbX,
             thumbY = thumbY,
             pausedFraction = { pausedFraction.value },
