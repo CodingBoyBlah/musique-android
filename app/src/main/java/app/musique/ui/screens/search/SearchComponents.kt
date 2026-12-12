@@ -1,9 +1,5 @@
 package app.musique.ui.screens.search
 
-import androidx.compose.runtime.getValue
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,7 +10,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,7 +30,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.res.stringResource
@@ -47,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import app.musique.R
 import app.musique.ui.components.SkeletonBox
 import app.musique.ui.components.musique.BrowseFilterPill
+import app.musique.ui.components.musique.CategoryTile
 import app.musique.ui.components.SmartImage
 import app.musique.ui.theme.MusiqueColors
 import app.musique.ui.theme.MusiqueDimens
@@ -97,81 +91,14 @@ fun BrowseCategoryTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val shape = MusiqueShapes.tile
-    // Apple Music style: the tile takes its colour from its own artwork, held at a lightness where
-    // a bold white label stays readable, instead of an arbitrary preset hue.
-    val coverPalette = app.musique.ui.theme.rememberArtworkPalette(imageUrl)
-    val artColor = remember(coverPalette, imageUrl) {
-        if (imageUrl.isNullOrBlank() || coverPalette == app.musique.ui.theme.ArtworkPalette.Default) null
-        else coverPalette.mesh.firstOrNull()?.color?.let { c ->
-            val hsl = FloatArray(3)
-            androidx.core.graphics.ColorUtils.colorToHSL(c.toArgb(), hsl)
-            Color(androidx.core.graphics.ColorUtils.HSLToColor(floatArrayOf(hsl[0], maxOf(hsl[1], 0.35f), 0.34f)))
-        }
-    }
-    val tileColor by androidx.compose.animation.animateColorAsState(
-        artColor ?: color ?: TileFallback, label = "browseTile",
+    val base = color ?: TileFallback
+    CategoryTile(
+        title = title,
+        gradientColors = listOf(base, androidx.compose.ui.graphics.lerp(base, Color.Black, 0.5f)),
+        imageUrl = imageUrl,
+        onClick = onClick,
+        modifier = modifier,
     )
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .aspectRatio(1.6f)
-            .pressScale(interaction, pressedScale = 0.97f)
-            .clip(shape)
-            .background(tileColor)
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                role = androidx.compose.ui.semantics.Role.Button,
-                onClick = onClick,
-            ),
-    ) {
-        if (!imageUrl.isNullOrBlank()) {
-            // The category's top playlist cover, tilted into the corner like a record sleeve.
-            SmartImage(
-                url = imageUrl,
-                shape = RoundedCornerShape(6.dp),
-                contentDescription = null,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .offset(x = 14.dp, y = 6.dp)
-                    .size(76.dp)
-                    .graphicsLayer {
-                        rotationZ = 22f
-                        shadowElevation = 10.dp.toPx()
-                        this.shape = RoundedCornerShape(6.dp)
-                        clip = true
-                    },
-            )
-        }
-        // A soft light from the top-left keeps flat colours from looking like placeholders.
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.linearGradient(
-                        0f to Color.White.copy(alpha = 0.10f),
-                        0.6f to Color.Transparent,
-                    )
-                )
-        )
-        Text(
-            text = title,
-            style = MusiqueType.cardTitle.copy(fontSize = 17.sp, lineHeight = 21.sp, fontWeight = FontWeight.Bold),
-            color = Color.White,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(start = 12.dp, end = 40.dp, top = 11.dp),
-        )
-        Box(
-            Modifier
-                .fillMaxSize()
-                .border(1.dp, TileOutline, shape)
-        )
-    }
 }
 
 /** Two-column Browse Categories grid laid out as LazyColumn rows; [keyPrefix] keeps grids apart. */
@@ -227,14 +154,14 @@ fun SearchSectionHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = MusiqueDimens.screenPadding, end = MusiqueDimens.screenPadding, top = 22.dp, bottom = 6.dp),
+            .padding(start = MusiqueDimens.screenPadding, end = MusiqueDimens.screenPadding, top = 16.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = text,
             style = SearchSectionTitle,
             color = MusiqueColors.textPrimary,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
@@ -308,7 +235,7 @@ fun SearchTopResultCard(
             .pressScale(interaction, pressedScale = 0.98f)
             .clip(shape)
             .background(MusiqueColors.card)
-            .border(1.dp, TileOutline, shape)
+            .border(MusiqueDimens.hairlineWidth, TileOutline, shape)
             .clickable(interactionSource = interaction, indication = null, onClick = onOpen)
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -350,7 +277,7 @@ fun SearchTopResultCard(
                 Row(
                     modifier = Modifier
                         .height(32.dp)
-                        .pressScale(playInteraction, pressedScale = 0.93f)
+                        .pressScale(playInteraction, pressedScale = 0.95f)
                         .clip(CircleShape)
                         .background(MusiqueColors.pillSelected)
                         .clickable(interactionSource = playInteraction, indication = null, onClick = onPlay)

@@ -6,11 +6,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -25,6 +25,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,7 +60,7 @@ fun CapsuleSearchField(
     placeholder: String = stringResource(R.string.search_placeholder),
     isLoading: Boolean = false,
     autoFocus: Boolean = false,
-    shape: Shape = RoundedCornerShape(23.dp),
+    shape: Shape = CircleShape,
     containerColor: Color = MusiqueColors.cardRaised,
     onSearch: (() -> Unit)? = null,
     trailingContent: @Composable (() -> Unit)? = null,
@@ -72,81 +75,84 @@ fun CapsuleSearchField(
         }
     }
 
-    Row(
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val accent = MaterialTheme.colorScheme.primary
+    BasicTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        interactionSource = interaction,
+        singleLine = true,
+        textStyle = MusiqueType.body.copy(color = MusiqueColors.textPrimary),
+        cursorBrush = SolidColor(accent),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(
+            onSearch = {
+                keyboardController?.hide()
+                onSearch?.invoke()
+            }
+        ),
         modifier = modifier
             .fillMaxWidth()
-            .height(46.dp)
+            .focusRequester(focusRequester)
             .clip(shape)
-            .background(containerColor, shape)
-            .border(MusiqueDimens.hairlineWidth, MusiqueColors.hairline, shape)
-            .padding(start = 14.dp, end = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            imageVector = Icons.Rounded.Search,
-            contentDescription = stringResource(R.string.search),
-            tint = MusiqueColors.iconInactive,
-            modifier = Modifier.size(20.dp),
-        )
-
-        Spacer(modifier = Modifier.width(10.dp))
-
-        Box(
-            modifier = Modifier.weight(1f),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            if (query.isEmpty()) {
-                Text(
-                    text = placeholder,
-                    style = MusiqueType.body,
-                    color = MusiqueColors.textTertiary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            BasicTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                singleLine = true,
-                textStyle = MusiqueType.body.copy(color = MusiqueColors.textPrimary),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(
-                    onSearch = {
-                        keyboardController?.hide()
-                        onSearch?.invoke()
-                    }
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(focusRequester),
-            )
-        }
-
-        if (isLoading) {
-            CircularProgressIndicator(
-                modifier = Modifier
-                    .padding(horizontal = 8.dp)
-                    .size(18.dp),
-                strokeWidth = 2.dp,
-                color = MusiqueColors.textSecondary,
-            )
-        } else if (query.isNotEmpty()) {
-            IconButton(
-                onClick = { onQueryChange("") },
-                modifier = Modifier.size(36.dp),
+            .background(containerColor)
+            .border(
+                MusiqueDimens.hairlineWidth,
+                if (focused) accent.copy(alpha = 0.46f) else MusiqueColors.hairline,
+                shape,
+            ),
+        decorationBox = { input ->
+            Row(
+                modifier = Modifier.heightIn(min = 46.dp).padding(start = 14.dp, end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = stringResource(R.string.cd_clear_query),
-                    tint = MusiqueColors.iconInactive,
-                    modifier = Modifier.size(18.dp),
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = stringResource(R.string.search),
+                    tint = if (focused) accent else MusiqueColors.iconInactive,
+                    modifier = Modifier.size(20.dp),
                 )
-            }
-        }
+                Spacer(Modifier.width(10.dp))
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (query.isEmpty()) {
+                        Text(
+                            text = placeholder,
+                            style = MusiqueType.body,
+                            color = MusiqueColors.iconInactive,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    input()
+                }
 
-        trailingContent?.invoke()
-    }
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier
+                            .padding(horizontal = 8.dp)
+                            .size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MusiqueColors.textSecondary,
+                    )
+                } else if (query.isNotEmpty()) {
+                    IconButton(
+                        onClick = { onQueryChange("") },
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = stringResource(R.string.cd_clear_query),
+                            tint = MusiqueColors.iconInactive,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+
+                trailingContent?.invoke()
+            }
+        },
+    )
 }
 
 @Preview(showBackground = true, backgroundColor = 0xFF000000)

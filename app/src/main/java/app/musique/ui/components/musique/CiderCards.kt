@@ -11,6 +11,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -455,64 +456,53 @@ fun CategoryTile(
     val resolvedColors = if (gradientColors.size >= 2) gradientColors
     else listOf(MusiqueColors.cardRaised, MusiqueColors.chrome)
 
-    Surface(
-        onClick = onClick,
-        interactionSource = interactionSource,
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 102.dp)
             .aspectRatio(1.6f)
-            .pressScale(interactionSource, pressedScale = 0.97f),
-        shape = MusiqueShapes.tile,
-        color = resolvedColors.first(),
+            .pressScale(interactionSource, pressedScale = 0.97f, pressedAlpha = 0.84f)
+            .clip(MusiqueShapes.tile)
+            .background(Brush.linearGradient(resolvedColors))
+            .border(MusiqueDimens.hairlineWidth, CiderCardOutline, MusiqueShapes.tile)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            ),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Brush.linearGradient(resolvedColors))
-        ) {
-            if (!imageUrl.isNullOrBlank()) {
-                SmartImage(
-                    url = imageUrl,
-                    shape = MusiqueShapes.tile,
-                    modifier = Modifier.fillMaxSize(),
-                    contentDescription = title,
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colorStops = arrayOf(
-                                    0.25f to Color.Black.copy(alpha = 0.10f),
-                                    1.0f to Color.Black.copy(alpha = 0.72f),
-                                )
-                            )
-                        )
-                )
-            } else if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.22f),
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(12.dp)
-                        .size(40.dp),
-                )
-            }
-
-            Text(
-                text = title,
-                style = MusiqueType.cardTitle.copy(fontWeight = FontWeight.Bold),
-                color = MusiqueColors.textPrimary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(12.dp),
+        if (!imageUrl.isNullOrBlank()) {
+            SmartImage(
+                url = imageUrl,
+                shape = RectangleShape,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.22f),
+                modifier = Modifier.align(Alignment.TopEnd).padding(12.dp).size(40.dp),
             )
         }
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    0.10f to Color.Transparent,
+                    0.55f to Color.Black.copy(alpha = 0.4f),
+                    1f to Color.Black.copy(alpha = 0.84f),
+                )
+            )
+        )
+        Text(
+            text = title,
+            style = MusiqueType.barTitle.copy(fontWeight = FontWeight.Bold),
+            color = Color.White,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 12.dp, vertical = 10.dp),
+        )
     }
 }
 

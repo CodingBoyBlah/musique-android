@@ -283,7 +283,7 @@ fun SharedTransitionScope.SearchScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = MusiqueDimens.screenPadding, end = 8.dp, top = 4.dp, bottom = 8.dp),
+                    .padding(horizontal = MusiqueDimens.screenPadding, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
