@@ -11,6 +11,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -45,6 +46,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -61,6 +63,40 @@ import app.musique.ui.theme.MusiqueShapes
 import app.musique.ui.theme.MusiqueType
 import app.musique.ui.theme.musiqueTypography
 import app.musique.ui.theme.pressScale
+
+/** Shared facet control for Home, Library and Search. */
+@Composable
+internal fun BrowseFilterPill(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier = modifier
+            .heightIn(min = 34.dp)
+            .pressScale(interaction, pressedScale = 0.96f, pressedAlpha = 0.84f)
+            .clip(CircleShape)
+            .background(if (selected) MusiqueColors.pillSelected else MusiqueColors.cardRaised)
+            .selectable(
+                selected = selected,
+                role = Role.Button,
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = MusiqueType.navLabel,
+            color = if (selected) MusiqueColors.onPillSelected else MusiqueColors.textPrimary,
+            maxLines = 1,
+        )
+    }
+}
 
 /**
  * 3:4 portrait overlay card matching Cider Android's "Top Picks for You" shelf:

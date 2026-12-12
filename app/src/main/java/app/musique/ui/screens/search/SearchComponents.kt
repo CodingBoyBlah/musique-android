@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.musique.R
 import app.musique.ui.components.SkeletonBox
+import app.musique.ui.components.musique.BrowseFilterPill
 import app.musique.ui.components.SmartImage
 import app.musique.ui.theme.MusiqueColors
 import app.musique.ui.theme.MusiqueDimens
@@ -55,9 +56,6 @@ import app.musique.ui.theme.pressScale
 
 /** Subtle 1px outline Cider draws around tiles and cards. */
 private val TileOutline = Color.White.copy(alpha = 0.10f)
-
-/** Unselected pill fill (white at 10%). */
-private val PillFill = Color.White.copy(alpha = 0.10f)
 
 /** Fallback tile colour when a category has neither artwork nor a colour. */
 private val TileFallback = Color(0xFF2C2C2E)
@@ -209,7 +207,6 @@ internal fun BrowseCategoryRow(row: List<BrowseTileItem>, onTileClick: (BrowseTi
     }
 }
 
-/** Apple style pill: white@10% with white text, or white with near-black text when selected. */
 @Composable
 fun SearchPill(
     text: String,
@@ -217,24 +214,7 @@ fun SearchPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    Box(
-        modifier = modifier
-            .height(34.dp)
-            .pressScale(interaction, pressedScale = 0.95f)
-            .clip(CircleShape)
-            .background(if (selected) MusiqueColors.pillSelected else PillFill)
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 16.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = text,
-            style = MusiqueType.navLabel.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold),
-            color = if (selected) MusiqueColors.onPillSelected else MusiqueColors.textPrimary,
-            maxLines = 1,
-        )
-    }
+    BrowseFilterPill(text, selected, onClick, modifier)
 }
 
 /** Section header with tight Apple spacing. */

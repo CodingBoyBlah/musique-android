@@ -79,6 +79,7 @@ import app.musique.ui.components.KeepLandingScrollPosition
 import app.musique.ui.components.SkeletonBox
 import app.musique.ui.components.SmartImage
 import app.musique.ui.components.landingItemKeys
+import app.musique.ui.components.musique.BrowseFilterPill
 import app.musique.ui.components.musique.GroupedTrackList
 import app.musique.ui.components.musique.LargeTitleTopBar
 import app.musique.ui.components.musique.PortraitCard
@@ -435,9 +436,9 @@ private fun HomeChipsRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (parent == null) {
-            item(key = "chip_all") { HomeChipPill(stringResource(R.string.home_filter_all), selected = true) { } }
+            item(key = "chip_all") { BrowseFilterPill(stringResource(R.string.home_filter_all), selected = true, onClick = { }) }
             items(chips, key = { "chip_${it.id}" }) { chip ->
-                HomeChipPill(chip.label, selected = false) { onSelect(chip.id) }
+                BrowseFilterPill(chip.label, selected = false, onClick = { onSelect(chip.id) })
             }
         } else {
             item(key = "chip_clear") {
@@ -460,33 +461,12 @@ private fun HomeChipsRow(
             }
             item(key = "chip_${parent.id}") {
                 // Tapping the picked parent while a sub chip is on goes back to the parent alone.
-                HomeChipPill(parent.label, selected = true) { onSelect(parent.id) }
+                BrowseFilterPill(parent.label, selected = true, onClick = { onSelect(parent.id) })
             }
             items(parent.subChips, key = { "chip_${it.id}" }) { sub ->
-                HomeChipPill(sub.label, selected = sub.id == selected) { onSelect(sub.id) }
+                BrowseFilterPill(sub.label, selected = sub.id == selected, onClick = { onSelect(sub.id) })
             }
         }
-    }
-}
-
-@Composable
-private fun HomeChipPill(label: String, selected: Boolean, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .height(34.dp)
-            .clip(CircleShape)
-            .background(if (selected) MusiqueColors.pillSelected else MusiqueColors.cardRaised)
-            .clickable(role = Role.Tab, onClick = onClick)
-            .padding(horizontal = 16.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            style = MusiqueType.cardSubtitle,
-            fontWeight = FontWeight.SemiBold,
-            color = if (selected) MusiqueColors.onPillSelected else MusiqueColors.textPrimary,
-            maxLines = 1,
-        )
     }
 }
 

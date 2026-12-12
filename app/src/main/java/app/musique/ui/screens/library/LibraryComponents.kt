@@ -82,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import app.musique.R
 import app.musique.core.library.LibraryEntry
 import app.musique.core.library.LibraryKind
+import app.musique.ui.components.musique.BrowseFilterPill
 import app.musique.ui.components.SmartImage
 import app.musique.ui.components.bottomsheet.MusiqueModalSheet
 import app.musique.ui.components.bottomsheet.SheetActionGroup
@@ -285,20 +286,7 @@ fun LibraryGridTile(
 /** A filter or sort chip in the Cider pill style. */
 @Composable
 fun LibraryChipPill(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .clip(CircleShape)
-            .background(if (selected) MaterialTheme.colorScheme.primary else MusiqueColors.cardRaised)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 7.dp),
-    ) {
-        Text(
-            text = label,
-            style = MusiqueType.navLabel,
-            color = if (selected) MaterialTheme.colorScheme.onPrimary else MusiqueColors.textPrimary,
-            maxLines = 1,
-        )
-    }
+    BrowseFilterPill(label, selected, onClick, modifier)
 }
 
 /** Every action a library row offers on long-press, filtered by what the item supports. */
