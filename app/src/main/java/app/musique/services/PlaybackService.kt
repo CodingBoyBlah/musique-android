@@ -24,6 +24,7 @@ import androidx.media3.common.Player.REPEAT_MODE_OFF
 import androidx.media3.common.Player.REPEAT_MODE_ONE
 import androidx.media3.common.Player.STATE_IDLE
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaBrowser
@@ -255,12 +256,7 @@ class PlaybackService : MediaLibraryService(),
                     PendingIntent.FLAG_IMMUTABLE
                 )
             )
-            .setBitmapLoader(
-                CoilBitmapLoader(
-                    scope,
-                    context = this,
-                )
-            )
+            .setBitmapLoader(CacheBitmapLoader(CoilBitmapLoader(scope, context = this)))
             .build()
 
         val sessionToken = SessionToken(this, ComponentName(this, PlaybackService::class.java))

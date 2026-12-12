@@ -35,6 +35,8 @@ import coil3.request.allowHardware
 import coil3.toBitmap
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.guava.future
 import javax.inject.Inject
 import kotlin.math.min
@@ -51,12 +53,12 @@ class CoilBitmapLoader @Inject constructor(
     }
 
     override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> =
-        scope.future {
+        scope.future(Dispatchers.Default) {
             BitmapFactory.decodeByteArray(data, 0, data.size) ?: drawPlaceholder(context)
         }
 
     override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> =
-        scope.future {
+        scope.future(Dispatchers.IO) {
             try {
                 // local images
                 val result = if (uri.toString().startsWith("/storage/")) {
@@ -71,6 +73,7 @@ class CoilBitmapLoader @Inject constructor(
                     context.imageLoader.execute(
                         ImageRequest.Builder(context)
                             .data(uri)
+                            .size(768)
                             .allowHardware(false)
                             .build()
                     )
@@ -81,6 +84,8 @@ class CoilBitmapLoader @Inject constructor(
                 }
 
                 result.image!!.toBitmap()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
 //                reportException(ExecutionException(e))
                 return@future drawPlaceholder(context)
@@ -152,8 +157,8 @@ class CoilBitmapLoader @Inject constructor(
          */
         fun drawPlaceholder(
             context: Context,
-            x: Int = 2000,
-            y: Int = 2000,
+            x: Int = 512,
+            y: Int = 512,
             size: Float = 0.8f
         ): Bitmap {
             val padding = size.coerceIn(0f, 1f)

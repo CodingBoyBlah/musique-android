@@ -1,7 +1,6 @@
 package app.musique.playback
 
 import android.app.Application
-import androidx.core.graphics.scale
 import androidx.core.net.toUri
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -18,7 +17,6 @@ import app.musique.core.model.CoverSize
 import app.musique.core.model.Episode
 import app.musique.core.model.Track
 import app.musique.core.model.PlayableAudio
-import app.musique.core.model.asInt
 import app.musique.core.model.getCover
 import app.musique.core.model.toPlayableAudio
 import app.musique.core.spirc.SpircWrapper
@@ -27,23 +25,15 @@ import app.musique.playback.callbacks.PlayerEventCallback
 import app.musique.playback.model.PlaybackOwner
 import app.musique.playback.model.RepeatMode
 import app.musique.services.PlaybackService
-import coil3.Bitmap
-import coil3.ImageLoader
-import coil3.request.ImageRequest
-import coil3.request.allowHardware
-import coil3.toBitmap
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
-import java.io.ByteArrayOutputStream
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -54,22 +44,10 @@ class Player @Inject constructor(
     val stateHolder: PlaybackStateHolder,
     val spirc: SpircWrapper,
     val json: Json,
-    val imageLoader: ImageLoader,
     private val settingsRepository: SettingsRepository,
 ) : SimpleBasePlayer(application.mainLooper) {
 
     private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
-
-    @Volatile
-    var currentArtworkBitmap: Bitmap? = null
-
-    @Volatile
-    private var currentArtworkBytes: ByteArray? = null
-
-    @Volatile
-    private var currentArtworkUri: String? = null
-
-    private var artworkJob: Job? = null
 
     var engine: AudioEngine =
         AudioEngine(
@@ -242,7 +220,6 @@ class Player @Inject constructor(
             }
         }
         scope.launch {
-            var audio: PlayableAudio? = null
             var outputPlaying = false
             combine(stateHolder.state, spirc.rebuildingPlayback) { state, restoring ->
                 state to restoring
@@ -263,49 +240,7 @@ class Player @Inject constructor(
                     else engine.resume()
                 }
                 outputPlaying = shouldPlay
-                if (audio != state.currentAudio) {
-                    audio = state.currentAudio
-                    updateArtwork(audio)
-                }
                 invalidateState()
-            }
-        }
-    }
-
-    private fun updateArtwork(audio: PlayableAudio?) {
-        artworkJob?.cancel()
-        val cover = audio?.covers?.firstOrNull { it.size == CoverSize.LARGE.asInt() }
-            ?: audio?.covers?.firstOrNull()
-        val url = cover?.let { ALBUM_COVER_URL + it.uri }
-        currentArtworkUri = url
-        currentArtworkBitmap = null
-        currentArtworkBytes = null
-        if (url == null) return
-        artworkJob = scope.launch {
-            try {
-                val (bitmap, bytes) = withContext(Dispatchers.IO) {
-                    val result = imageLoader.execute(ImageRequest.Builder(application).data(url).allowHardware(false).build())
-                    val original = result.image?.toBitmap()
-                    val bitmap = original?.let {
-                        val ratio = minOf(1f, 1024f / maxOf(it.width, it.height))
-                        if (ratio < 1f) it.scale((it.width * ratio).toInt(), (it.height * ratio).toInt()) else it
-                    }
-                    val bytes = bitmap?.let {
-                        ByteArrayOutputStream().use { stream ->
-                            it.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream)
-                            stream.toByteArray()
-                        }
-                    }
-                    bitmap to bytes
-                }
-                if (stateHolder.state.value.currentAudio != audio) return@launch
-                currentArtworkBitmap = bitmap
-                currentArtworkBytes = bytes
-                invalidateState()
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                Log.w("Player", "artwork load failed", error)
             }
         }
     }
@@ -340,10 +275,8 @@ class Player @Inject constructor(
             .setArtist(subtitle)
             .setMediaType(if (audio.isEpisode()) MediaMetadata.MEDIA_TYPE_PODCAST else MediaMetadata.MEDIA_TYPE_MUSIC)
             .apply {
-                currentArtworkUri?.let { setArtworkUri(it.toUri()) }
-                currentArtworkBytes?.let { bytes ->
-                    setArtworkData(bytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
-                }
+                val cover = audio.getCover(CoverSize.LARGE) ?: audio.covers.firstOrNull()
+                cover?.let { setArtworkUri((ALBUM_COVER_URL + it.uri).toUri()) }
             }
             .build()
 
@@ -356,9 +289,9 @@ class Player @Inject constructor(
         val playlist = listOf(
             MediaItemData.Builder(audio.id)
                 .setMediaItem(mediaItem)
-                .setDurationUs(audio.duration * 1000L)
+                .setDurationUs(if (audio.duration > 0) audio.duration * 1000L else C.TIME_UNSET)
                 .setDefaultPositionUs(0)
-                .setIsSeekable(true)
+                .setIsSeekable(audio.duration > 0)
                 .setMediaMetadata(mediaItem.mediaMetadata)
                 .build()
         )
