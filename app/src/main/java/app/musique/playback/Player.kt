@@ -257,6 +257,7 @@ class Player @Inject constructor(
         // Spotify app's own session pause it, and that pause went straight to the
         // laptop. The app's own screens still control the other device.
         val audio = ps.currentAudio?.takeIf { ps.owner == PlaybackOwner.LOCAL } ?: return State.Builder()
+            .setAudioAttributes(PlaybackService.AUDIO_ATTRIBUTES)
             .setPlaybackState(STATE_IDLE)
             .setShuffleModeEnabled(ps.shuffleEnabled)
             .setRepeatMode(ps.repeatMode.toMediaRepeatMode())
@@ -268,15 +269,27 @@ class Player @Inject constructor(
         val subtitle = audio.artists?.joinToString { it.name }
             ?: audio.showName
             ?: application.getString(R.string.player_unknown_source)
+        val albumTitle = audio.sourceTrack?.album?.name ?: audio.showName
+        val primaryArtist = audio.artists?.firstOrNull()?.name ?: audio.showName
+        val durationMs = audio.duration.takeIf { it > 0L }
+        val coverUrl = (audio.getCover(CoverSize.LARGE) ?: audio.covers.firstOrNull())
+            ?.uri
+            ?.takeIf { it.isNotBlank() }
+            ?.let(::resolveArtworkUrl)
 
         val mediaMetadata = MediaMetadata.Builder()
             .setTitle(audio.name)
             .setDisplayTitle(audio.name)
             .setArtist(subtitle)
+            .setSubtitle(subtitle)
+            .setAlbumTitle(albumTitle)
+            .setAlbumArtist(primaryArtist)
+            .setIsPlayable(true)
+            .setIsBrowsable(false)
             .setMediaType(if (audio.isEpisode()) MediaMetadata.MEDIA_TYPE_PODCAST else MediaMetadata.MEDIA_TYPE_MUSIC)
             .apply {
-                val cover = audio.getCover(CoverSize.LARGE) ?: audio.covers.firstOrNull()
-                cover?.let { setArtworkUri((ALBUM_COVER_URL + it.uri).toUri()) }
+                if (durationMs != null) setDurationMs(durationMs)
+                if (coverUrl != null) setArtworkUri(coverUrl.toUri())
             }
             .build()
 
@@ -286,18 +299,44 @@ class Player @Inject constructor(
             .setMediaMetadata(mediaMetadata)
             .build()
 
+        // Expose a 3-slot virtual playlist [prev, current, next] with index=1 so Media3's
+        // hasPreviousMediaItem() and hasNextMediaItem() stay true. Android SystemUI, Lock Screen,
+        // Bluetooth AVRCP, and Xiaomi HyperIsland require this to enable Skip Previous / Next.
+        val currentItemData = MediaItemData.Builder(audio.uri)
+            .setMediaItem(mediaItem)
+            .setDurationUs(if (durationMs != null) durationMs * 1000L else C.TIME_UNSET)
+            .setDefaultPositionUs(0L)
+            .setIsSeekable(durationMs != null)
+            .setMediaMetadata(mediaMetadata)
+            .build()
+
         val playlist = listOf(
-            MediaItemData.Builder(audio.id)
-                .setMediaItem(mediaItem)
-                .setDurationUs(if (audio.duration > 0) audio.duration * 1000L else C.TIME_UNSET)
-                .setDefaultPositionUs(0)
-                .setIsSeekable(audio.duration > 0)
-                .setMediaMetadata(mediaItem.mediaMetadata)
-                .build()
+            virtualNavItem(VIRTUAL_PREV_UID),
+            currentItemData,
+            virtualNavItem(VIRTUAL_NEXT_UID),
         )
 
         val buffering = restoring != null || (!ps.isPlaying && ps.isBuffering)
         val playbackState = if (buffering) STATE_BUFFERING else STATE_READY
+        val playWhenReady = restoring != null || (intent.canPlay && (ps.isPlaying || buffering))
+        val speed = ps.playbackSpeed.coerceIn(0.25f, 3.0f)
+
+        val posMs = (
+            if (ps === actual) stateHolder.estimatePosition().inWholeMilliseconds
+            else ps.position.active.inWholeMilliseconds
+        ).coerceAtLeast(0L).let { pos ->
+            if (durationMs != null) pos.coerceAtMost(durationMs) else pos
+        }
+
+        // Use a live extrapolating PositionSupplier while actively playing so SystemUI and
+        // Xiaomi HyperIsland animate progress smoothly at 60fps without snapping or freezing.
+        val isActivelyAdvancing = playWhenReady && playbackState == STATE_READY && !buffering &&
+            !(restoring != null && intent.focusPaused)
+        val positionSupplier = if (isActivelyAdvancing) {
+            PositionSupplier.getExtrapolating(posMs, speed)
+        } else {
+            PositionSupplier.getConstant(posMs)
+        }
 
         return State.Builder()
             .setAudioAttributes(PlaybackService.AUDIO_ATTRIBUTES)
@@ -305,18 +344,33 @@ class Player @Inject constructor(
             .setRepeatMode(ps.repeatMode.toMediaRepeatMode())
             .setPlaybackState(playbackState)
             .setAvailableCommands(determineCommands())
-            .setPlayWhenReady(restoring != null || (intent.canPlay && (ps.isPlaying || buffering)), PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+            .setPlayWhenReady(playWhenReady, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
             .setPlaybackSuppressionReason(if (restoring != null && intent.focusPaused) {
                 PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS
             } else PLAYBACK_SUPPRESSION_REASON_NONE)
-            .setPlaybackParameters(PlaybackParameters(ps.playbackSpeed))
-            .setCurrentMediaItemIndex(if (playlist.isNotEmpty()) 0 else C.INDEX_UNSET)
-            .setContentPositionMs(if (ps === actual) stateHolder.estimatePosition().inWholeMilliseconds
-                else ps.position.active.inWholeMilliseconds)
+            .setPlaybackParameters(PlaybackParameters(speed))
+            .setCurrentMediaItemIndex(CURRENT_VIRTUAL_INDEX)
+            .setContentPositionMs(positionSupplier)
             .setIsLoading(buffering)
             .setPlaylist(playlist)
             .build()
     }
+
+    private fun virtualNavItem(uid: String): MediaItemData =
+        MediaItemData.Builder(uid)
+            .setMediaItem(
+                MediaItem.Builder()
+                    .setMediaId(uid)
+                    .setMediaMetadata(
+                        MediaMetadata.Builder()
+                            .setIsPlayable(true)
+                            .setIsBrowsable(false)
+                            .build()
+                    )
+                    .build()
+            )
+            .setIsSeekable(false)
+            .build()
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
         Log.i("PlaybackTrace", "media session playWhenReady=$playWhenReady")
@@ -328,14 +382,23 @@ class Player @Inject constructor(
             return Futures.immediateVoidFuture()
         }
         if (!playWhenReady) {
+            engine.pause()
             spirc.playerPause()
+            invalidateState()
             return Futures.immediateVoidFuture()
         }
         val currentMedia3State =
             if (stateHolder.state.value.currentAudio == null) STATE_IDLE else STATE_READY
 
-        if (!spirc.playerPlay()) return Futures.immediateVoidFuture()
-        if (currentMedia3State != STATE_IDLE && awaitingAudioFocus(currentMedia3State)) spirc.pauseForAudioFocus()
+        if (currentMedia3State != STATE_IDLE && awaitingAudioFocus(currentMedia3State)) {
+            spirc.pauseForAudioFocus()
+            invalidateState()
+            return Futures.immediateVoidFuture()
+        }
+        if (spirc.playerPlay()) {
+            engine.resume()
+        }
+        invalidateState()
         return Futures.immediateVoidFuture()
     }
 
@@ -346,13 +409,43 @@ class Player @Inject constructor(
     ): ListenableFuture<*> {
         if (!stateHolder.localPlaybackAllowed) return Futures.immediateVoidFuture()
         when (seekCommand) {
-            COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, COMMAND_SEEK_TO_PREVIOUS -> spirc.playerPrevious()
-            COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, COMMAND_SEEK_TO_NEXT -> spirc.playerNext()
-            COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM, COMMAND_SEEK_TO_MEDIA_ITEM -> scope.launch {
-                if (mediaItemIndex == 0) spirc.seekTo(if (positionMs == C.TIME_UNSET) 0L else positionMs)
+            COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, COMMAND_SEEK_TO_PREVIOUS -> {
+                spirc.playerPrevious()
+                invalidateState()
+            }
+            COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, COMMAND_SEEK_TO_NEXT -> {
+                spirc.playerNext()
+                invalidateState()
+            }
+            COMMAND_SEEK_TO_MEDIA_ITEM -> {
+                when {
+                    mediaItemIndex < CURRENT_VIRTUAL_INDEX -> {
+                        spirc.playerPrevious()
+                        invalidateState()
+                    }
+                    mediaItemIndex > CURRENT_VIRTUAL_INDEX -> {
+                        spirc.playerNext()
+                        invalidateState()
+                    }
+                    else -> seekCurrentImmediate(positionMs)
+                }
+            }
+            COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+            COMMAND_SEEK_TO_DEFAULT_POSITION -> {
+                seekCurrentImmediate(positionMs)
             }
         }
         return Futures.immediateVoidFuture()
+    }
+
+    private fun seekCurrentImmediate(positionMs: Long) {
+        val target = (if (positionMs == C.TIME_UNSET) 0L else positionMs).coerceAtLeast(0L)
+        stateHolder.seekImmediate(target)
+        invalidateState()
+        scope.launch {
+            spirc.seekTo(target)
+            invalidateState()
+        }
     }
 
     override fun handleStop(): ListenableFuture<*> {
@@ -362,6 +455,7 @@ class Player @Inject constructor(
         spirc.playerPause()
         engine.pause()
         audioFocusManager.updateAudioFocus(false, STATE_IDLE)
+        invalidateState()
         return Futures.immediateVoidFuture()
     }
 
@@ -370,7 +464,10 @@ class Player @Inject constructor(
         val mode = RepeatMode.entries.firstOrNull { it.toMediaRepeatMode() == repeatMode }
             ?: return Futures.immediateVoidFuture()
         if (spirc.repeat(mode.repeat, mode.repeatTrack)) {
-            scope.launch { stateHolder.setRepeatMode(mode) }
+            scope.launch {
+                stateHolder.setRepeatMode(mode)
+                invalidateState()
+            }
         }
         return Futures.immediateVoidFuture()
     }
@@ -378,6 +475,7 @@ class Player @Inject constructor(
     override fun handleSetShuffleModeEnabled(shuffleModeEnabled: Boolean): ListenableFuture<*> {
         if (stateHolder.localPlaybackAllowed && spirc.shuffle(shuffleModeEnabled)) {
             stateHolder.setShuffleEnabled(shuffleModeEnabled)
+            invalidateState()
         }
         return Futures.immediateVoidFuture()
     }
@@ -396,7 +494,26 @@ class Player @Inject constructor(
     }
 
     override fun handlePrepare(): ListenableFuture<*> {
-        // The Connect runtime prepares its own decoder when it receives a load.
+        // The native playback engine prepares its decoder on load or warmResume.
+        return Futures.immediateVoidFuture()
+    }
+
+    override fun handleSetMediaItems(
+        mediaItems: MutableList<MediaItem>,
+        startIndex: Int,
+        startPositionMs: Long,
+    ): ListenableFuture<*> {
+        val chosen = mediaItems.getOrNull(startIndex.coerceAtLeast(0)) ?: mediaItems.firstOrNull()
+        val uri = chosen?.localConfiguration?.uri?.toString()
+        val currentUri = stateHolder.state.value.currentAudio?.uri
+        if (uri != null && uri == currentUri) {
+            if (startPositionMs != C.TIME_UNSET && startPositionMs > 0L) {
+                seekCurrentImmediate(startPositionMs)
+            }
+        } else if (uri != null && uri.startsWith("spotify:")) {
+            spirc.load(app.musique.core.model.OutifyUri.fromUriString(uri))
+        }
+        invalidateState()
         return Futures.immediateVoidFuture()
     }
 
@@ -413,7 +530,10 @@ class Player @Inject constructor(
     private fun determineCommands(): Player.Commands {
         if (!stateHolder.localPlaybackAllowed) {
             return Player.Commands.Builder()
-                .add(COMMAND_GET_CURRENT_MEDIA_ITEM).add(COMMAND_GET_METADATA)
+                .add(COMMAND_GET_CURRENT_MEDIA_ITEM)
+                .add(COMMAND_GET_TIMELINE)
+                .add(COMMAND_GET_METADATA)
+                .add(COMMAND_GET_AUDIO_ATTRIBUTES)
                 .apply {
                     if (spirc.rebuildingPlayback.value != null && stateHolder.state.value.owner != PlaybackOwner.REMOTE) {
                         add(COMMAND_PLAY_PAUSE)
@@ -423,9 +543,12 @@ class Player @Inject constructor(
         val builder = Player.Commands.Builder()
             .add(COMMAND_PLAY_PAUSE)
             .add(COMMAND_PREPARE)
+            .add(COMMAND_SET_MEDIA_ITEM)
             .add(COMMAND_GET_CURRENT_MEDIA_ITEM)
             .add(COMMAND_GET_TIMELINE)
             .add(COMMAND_GET_METADATA)
+            .add(COMMAND_GET_AUDIO_ATTRIBUTES)
+            .add(COMMAND_SEEK_TO_DEFAULT_POSITION)
             .add(COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
             .add(COMMAND_SEEK_TO_NEXT)
             .add(COMMAND_SEEK_TO_PREVIOUS)
@@ -434,11 +557,26 @@ class Player @Inject constructor(
             .add(COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
             .add(COMMAND_SET_REPEAT_MODE)
             .add(COMMAND_SET_SHUFFLE_MODE)
+            .add(COMMAND_SET_SPEED_AND_PITCH)
             .add(COMMAND_STOP)
 
         return builder.build()
     }
 }
+
+/** Resolves Spotify image IDs and full HTTP/HTTPS artwork URLs without double-prefixing. */
+internal fun resolveArtworkUrl(raw: String): String {
+    val trimmed = raw.trim()
+    return if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+        trimmed
+    } else {
+        ALBUM_COVER_URL + trimmed
+    }
+}
+
+internal const val CURRENT_VIRTUAL_INDEX = 1
+private const val VIRTUAL_PREV_UID = "__musique_virtual_prev__"
+private const val VIRTUAL_NEXT_UID = "__musique_virtual_next__"
 
 /** How long after a Play a pause from another device is treated as a focus reaction, not intent. */
 private const val FOREIGN_PAUSE_WINDOW_MS = 3_000L

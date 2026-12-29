@@ -69,6 +69,7 @@ class SpircWrapper @Inject constructor(
     val connectPlayback: ConnectPlaybackMonitor,
     private val jamGuest: JamGuestRouter,
     private val offlinePlayback: dagger.Lazy<OfflinePlayback>,
+    private val playbackPersistence: app.musique.playback.PlaybackPersistence,
 ) : ISpircWrapper {
     val scope = CoroutineScope(
         Dispatchers.Main.immediate + SupervisorJob()
@@ -288,6 +289,8 @@ class SpircWrapper @Inject constructor(
     }
 
     override fun shutdown() {
+        // Persist exact timestamp before tearing down native engine.
+        playbackPersistence.flushBlocking(playbackStateHolder)
         // Native teardown publishes no callback, so drop the gate here or the
         // wrapper would keep reporting itself as usable.
         _isUsable.value = false
@@ -301,7 +304,7 @@ class SpircWrapper @Inject constructor(
 
     override suspend fun startRadio(trackUri: OutifyUri, shuffle: Boolean): Boolean {
         val generation = playbackStateHolder.playbackIntent.state.value.generation
-        val target = connectPlayback.snapshot.value?.target ?: return false
+        val target = connectPlayback.snapshot.value?.target
         return withContext(Dispatchers.IO) {
             val jsonResult = spClient.getRadioForTrack(trackUri.toUriString()) ?: return@withContext false
             val result: RadioResult = json.decodeFromString(jsonResult)
@@ -316,7 +319,7 @@ class SpircWrapper @Inject constructor(
             synchronized(this@SpircWrapper) {
                 // Fetching a radio can outlive a subsequent user pause or selection.
                 if (playbackStateHolder.playbackIntent.state.value.generation != generation
-                    || connectPlayback.snapshot.value?.target != target) {
+                    || (target != null && connectPlayback.snapshot.value?.target != target)) {
                     return@synchronized false
                 }
                 if (shuffle) shuffleLoad(playlistUri) else load(uri, trackUri)
@@ -371,9 +374,11 @@ class SpircWrapper @Inject constructor(
     override fun load(context: OutifyUri?, playingTrackUri: OutifyUri?): Boolean {
         offlinePlayback.get().routeLoad(context, playingTrackUri?.toUriString())?.let { return it }
         if (!requireReady("load")) return false
-        return dispatchLoad(ConnectPlay(context?.toUriString() ?: OutifyUri.Liked.toUriString(), playingTrackUri?.toUriString())) {
+        val contextStr = context?.toUriString() ?: OutifyUri.Liked.toUriString()
+        return dispatchLoad(ConnectPlay(contextStr, playingTrackUri?.toUriString())) {
             playByUser()
             playbackStateHolder.discardPendingOutput()
+            playbackPersistence.setContextUri(contextStr)
 
             scope.launch {
                 savedQueueRepository.setActiveQueueId(null)
@@ -393,37 +398,46 @@ class SpircWrapper @Inject constructor(
     }
 
     /**
-     * Plays [context] in the order the user sees it (a sorted or filtered playlist), like Spotify:
-     * the playlist stays the context, so Recents still shows it, and once the first song is
-     * playing Up Next is replaced with the rest in that order. With shuffle on, or on another
-     * device, it is a normal load.
+     * Plays [context] in the exact order shown in the UI using the native Rust queue directly,
+     * preserving [context] for Recents while avoiding any post-load reorder race.
      */
     fun loadInOrder(context: OutifyUri, orderedTrackUris: List<String>, startTrackUri: String): Boolean {
         offlinePlayback.get().routeLoad(context, startTrackUri, orderedTrackUris)?.let { return it }
         if (orderedTrackUris.isEmpty()) return load(context)
-        val loaded = load(context, OutifyUri.fromUriString(startTrackUri))
-        if (!loaded || playbackStateHolder.state.value.shuffleEnabled) return loaded
-        val start = orderedTrackUris.indexOf(startTrackUri)
-        val rest = if (start >= 0) orderedTrackUris.drop(start + 1) else orderedTrackUris
-        if (rest.isEmpty()) return true
-        val generation = playbackStateHolder.playbackIntent.state.value.generation
-        scope.launch {
-            val started = kotlinx.coroutines.withTimeoutOrNull(20_000) {
-                playbackStateHolder.state.first { it.currentAudio?.uri == startTrackUri && it.isPlaying }
+        if (!requireReady("loadInOrder")) return false
+        val contextStr = context.toUriString()
+        val shuffle = playbackStateHolder.state.value.shuffleEnabled
+        return dispatchLoad(ConnectPlay(contextStr, startTrackUri)) {
+            playByUser()
+            playbackStateHolder.discardPendingOutput()
+            playbackPersistence.setContextUri(contextStr)
+
+            scope.launch {
+                savedQueueRepository.setActiveQueueId(null)
+                settingsRepository.saveLastPlayback(
+                    trackUri = startTrackUri,
+                    contextUri = contextStr,
+                    positionMs = 0L,
+                )
             }
-            // A newer selection or a move to another device wins over the reorder.
-            if (started == null || playbackStateHolder.playbackIntent.state.value.generation != generation) return@launch
-            if (connectPlayback.snapshot.value?.isLocal != true) return@launch
-            // No playing track: keep the current song and its context, replace only what follows.
-            Spirc.setQueue(rest.toTypedArray(), null)
+
+            makeThisDeviceActive()
+            startForegroundPlaybackService()
+            Spirc.loadInOrder(
+                contextUri = contextStr,
+                tracks = orderedTrackUris.toTypedArray(),
+                startUri = startTrackUri,
+                shuffle = shuffle,
+                positionMs = 0L,
+                startPaused = false,
+            )
         }
-        return true
     }
 
     override fun setQueue(uris: Array<String>, playingTrackUri: String?): Boolean {
         if (!requireReady("setQueue")) return false
         // Remote queue editing is not implemented; it must not steal playback.
-        if (connectPlayback.snapshot.value?.let { it.isLocal || it.target.deviceId.isBlank() } != true) return false
+        if (connectPlayback.snapshot.value?.isRemote == true) return false
 
         makeThisDeviceActive()
         startForegroundPlaybackService()
@@ -436,9 +450,10 @@ class SpircWrapper @Inject constructor(
         offlinePlayback.get().routeLoad(OutifyUri.fromUriString(uri))?.let { return it }
         if (!requireReady("localLoad")) return false
         if (offlineTransportActive) offlinePlayback.get().stop()
-        else if (connectPlayback.snapshot.value?.let { it.isLocal || it.target.deviceId.isBlank() } != true) return false
+        else if (connectPlayback.snapshot.value?.isRemote == true) return false
         playByUser()
         playbackStateHolder.discardPendingOutput()
+        playbackPersistence.setContextUri(uri)
 
         scope.launch {
             savedQueueRepository.setActiveQueueId(null)
@@ -496,9 +511,11 @@ class SpircWrapper @Inject constructor(
     override fun shuffleLoad(uri: String?): Boolean {
         offlinePlayback.get().routeLoad(uri?.let { OutifyUri.fromUriString(it) }, shuffle = true)?.let { return it }
         if (!requireReady("shuffleLoad")) return false
-        return dispatchLoad(ConnectPlay(uri ?: OutifyUri.Liked.toUriString(), shuffle = true)) {
+        val contextStr = uri ?: OutifyUri.Liked.toUriString()
+        return dispatchLoad(ConnectPlay(contextStr, shuffle = true)) {
             playByUser()
             playbackStateHolder.discardPendingOutput()
+            playbackPersistence.setContextUri(contextStr)
 
             scope.launch {
                 savedQueueRepository.setActiveQueueId(null)
@@ -602,7 +619,8 @@ class SpircWrapper @Inject constructor(
         }
         offlinePlayback.get().route("seek_to", positionMs)?.let { return it }
 
-        if (!requireReady("seekTo")) return false
+        val prepared = runCatching { Spirc.isAudioPrepared() }.getOrDefault(false)
+        if (!isUsable && !prepared && !requireReady("seekTo")) return false
         routeRemote("seek_to", positionMs)?.let { return it }
 
         val audio = playbackStateHolder.state.value.currentAudio
@@ -614,6 +632,7 @@ class SpircWrapper @Inject constructor(
         playbackStateHolder.discardPendingOutput()
         playbackStateHolder.seekTo(target.toDuration(DurationUnit.MILLISECONDS))
         playbackStateHolder.updatePosition(target)
+        playbackPersistence.flushAsync(playbackStateHolder)
         scope.launch {
             if (playbackStateHolder.localPlaybackAllowed && playbackStateHolder.state.value.currentAudio?.uri == audio?.uri) {
                 settingsRepository.savePlaybackPosition(target)
@@ -632,12 +651,14 @@ class SpircWrapper @Inject constructor(
             if (accepted) scope.launch { playbackStateHolder.setPlaying(true) }
             return accepted
         }
-        if (!requireReady("playerPlay")) return false
+        // Allow instant cold-start playback as soon as warmResume has pre-armed the ring.
+        val prepared = runCatching { Spirc.isAudioPrepared() }.getOrDefault(false)
+        if (!isUsable && !prepared && !requireReady("playerPlay")) return false
         // A brief roster gap after activation or a network change must not lose the
         // matching Play for a local Pause. Never activate or transfer on this path.
         val current = playbackStateHolder.state.value
         val retainedLocal = current.owner == PlaybackOwner.LOCAL && current.currentAudio != null &&
-            connectPlayback.snapshot.value == null
+            connectPlayback.snapshot.value?.isRemote != true
         if (!retainedLocal) routeRemote("resume")?.let { return it }
 
         playByUser()
@@ -660,14 +681,17 @@ class SpircWrapper @Inject constructor(
         tracePlayback("pause")
         offlinePlayback.get().route("pause")?.let { return it }
         val owner = playbackStateHolder.state.value.owner
-        val localWithoutSnapshot = connectPlayback.snapshot.value == null &&
+        val localWithoutSnapshot = connectPlayback.snapshot.value?.isRemote != true &&
             (owner == PlaybackOwner.LOCAL || (owner != PlaybackOwner.REMOTE && rebuildingPlayback.value != null))
         if (!localWithoutSnapshot) routeRemote("pause")?.let { return it }
         // Record intent even during a rebuild, before a delayed Playing event can arrive.
         playbackStateHolder.playbackIntent.pauseByUser()
         Spirc.setPlaybackPaused(true)
-        scope.launch { playbackStateHolder.setPlaying(false) }
-        return !isUsable || Spirc.playerPause()
+        scope.launch {
+            playbackStateHolder.setPlaying(false)
+            playbackPersistence.flushAsync(playbackStateHolder)
+        }
+        return (!isUsable && !runCatching { Spirc.isAudioPrepared() }.getOrDefault(false)) || Spirc.playerPause()
     }
 
     /**
@@ -704,7 +728,7 @@ class SpircWrapper @Inject constructor(
      * Gets the previous tracks from queue
      */
     override suspend fun previousTracks(): List<QueueTrackDto> = withContext(Dispatchers.IO) {
-        val previousTracksJson = Spirc.nextTracks()
+        val previousTracksJson = Spirc.previousTracks()
         if (previousTracksJson.isEmpty() || previousTracksJson == "[]") return@withContext emptyList()
 
         try {

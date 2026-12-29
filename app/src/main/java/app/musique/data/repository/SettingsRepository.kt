@@ -69,6 +69,7 @@ class SettingsRepository @Inject constructor(
         val BITRATE = stringPreferencesKey("bitrate")
         val CROSSFADE_MILLIS = intPreferencesKey("crossfade_millis")
         val DEVICE_NAME = stringPreferencesKey("device_name")
+        val CONNECT_ENABLED = booleanPreferencesKey("connect_enabled")
 
         val USER_ID = stringPreferencesKey("user_id")
         val USERNAME = stringPreferencesKey("username")
@@ -199,6 +200,7 @@ class SettingsRepository @Inject constructor(
             bitrate = Bitrate.valueOf(bitrate),
             crossfadeMillis = prefs[Keys.CROSSFADE_MILLIS] ?: default.crossfadeMillis,
             deviceName = prefs[Keys.DEVICE_NAME] ?: defaultDeviceName,
+            connectEnabled = prefs[Keys.CONNECT_ENABLED] ?: default.connectEnabled,
 
             forwardMilliseconds = prefs[Keys.Playback.FORWARD_DURATION_MS] ?: 15_000
         )
@@ -296,6 +298,10 @@ class SettingsRepository @Inject constructor(
         it[Keys.DEVICE_NAME] ?: defaultDeviceName
     }
 
+    val connectEnabled = dataStore.data.map {
+        it[Keys.CONNECT_ENABLED] ?: PlaybackSettings.Default.connectEnabled
+    }
+
     val showLyricsByDefault = dataStore.data.map {
         it[Keys.Lyrics.SHOW_LYRICS_ALWAYS] ?: true
     }
@@ -378,6 +384,10 @@ class SettingsRepository @Inject constructor(
 
     suspend fun setDeviceName(name: String) {
         dataStore.edit { it[Keys.DEVICE_NAME] = name }
+    }
+
+    suspend fun setConnectEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.CONNECT_ENABLED] = enabled }
     }
 
     suspend fun setGesturesEnabled(enabled: Boolean) {
@@ -662,6 +672,7 @@ data class PlaybackSettings(
     val bitrate: Bitrate = Bitrate.KBPS320,
     val crossfadeMillis: Int = 5_000,
     val deviceName: String = "Musique",
+    val connectEnabled: Boolean = true,
 
     val forwardMilliseconds: Long = 15_000
 ) {

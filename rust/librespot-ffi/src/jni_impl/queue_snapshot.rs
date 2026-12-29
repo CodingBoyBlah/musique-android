@@ -1,15 +1,13 @@
-use crate::{network_rt, session::with_session, spirc::with_spirc};
+use crate::{network_rt, session::with_session};
 use jni::{
     JNIEnv,
     objects::{JClass, JString},
     sys::{JNI_FALSE, JNI_TRUE, jboolean, jstring},
 };
-use librespot_connect::{UpcomingQueue, UpcomingQueueAction};
+use librespot_connect::UpcomingQueueAction;
 use librespot_core::{SpotifyId, SpotifyUri};
 use librespot_protocol::autoplay_context_request::AutoplayContextRequest;
-use std::{ptr::null_mut, time::Duration};
-
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+use std::ptr::null_mut;
 
 #[unsafe(export_name = "Java_app_musique_ui_screens_player_QueueNative_snapshot")]
 pub extern "system" fn snapshot(
@@ -17,19 +15,11 @@ pub extern "system" fn snapshot(
     _class: JClass,
     remote: jboolean,
 ) -> jstring {
-    let player = with_spirc(|runtime| {
-        let spirc = runtime.queue_spirc();
-        if remote == JNI_TRUE {
-            let roster = spirc.current_connect_devices().ok()?;
-            if roster.active_device_id.is_empty() || roster.active_device_id == spirc.session().device_id() {
-                return None;
-            }
-            return roster.player_state.as_ref().map(UpcomingQueue::from_player);
-        }
-        network_rt().block_on(async {
-            tokio::time::timeout(CONNECT_TIMEOUT, spirc.upcoming_queue()).await.ok().flatten()
-        })
-    }).ok().flatten();
+    let player = if remote == JNI_TRUE {
+        crate::native::connect::remote_upcoming_queue()
+    } else {
+        Some(crate::native::player::upcoming_snapshot())
+    };
     json_string(&env, player)
 }
 
@@ -43,12 +33,7 @@ pub extern "system" fn update(
         .and_then(|json| serde_json::from_str::<UpcomingQueueAction>(&json).ok()) else {
         return JNI_FALSE;
     };
-    let applied = with_spirc(|runtime| {
-        network_rt().block_on(async {
-            tokio::time::timeout(CONNECT_TIMEOUT, runtime.queue_spirc().update_upcoming_queue(action))
-                .await.unwrap_or(false)
-        })
-    }).unwrap_or(false);
+    let applied = crate::native::player::apply_upcoming_action(action);
     if applied { JNI_TRUE } else { JNI_FALSE }
 }
 

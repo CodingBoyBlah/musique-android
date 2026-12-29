@@ -319,6 +319,15 @@ fun PlaybackSettingScreen(
                 icon = Icons.Default.Cast
             ) {
                 entry {
+                    SwitchPreferenceEntry(
+                        title = { Text(stringResource(R.string.settings_connect_enabled)) },
+                        description = stringResource(R.string.settings_connect_enabled_desc),
+                        icon = { Icon(Icons.Default.Cast, contentDescription = null) },
+                        onCheckedChange = { viewModel.setConnectEnabled(it) },
+                        isChecked = settings.connectEnabled
+                    )
+                }
+                entry {
                     DebouncedTextEntry(
                         title = stringResource(R.string.settings_connect_name),
                         placeholder = "Musique",

@@ -89,6 +89,46 @@ class PlaybackStateHolder @Inject constructor() {
         _position.value = Duration.ZERO
     }
 
+    /**
+     * Hydrates the UI immediately on cold app launch with the last played item and exact
+     * timestamp so Frame 1 shows the exact track and pressing Play starts instantaneously.
+     */
+    fun restorePersisted(
+        audio: PlayableAudio,
+        positionMs: Long,
+        shuffle: Boolean,
+        repeatMode: RepeatMode,
+        playbackSpeed: Float,
+    ) {
+        val now = System.currentTimeMillis()
+        val pos = positionMs.coerceAtLeast(0L).toDuration(DurationUnit.MILLISECONDS)
+        val dur = audio.duration.coerceAtLeast(0L).toDuration(DurationUnit.MILLISECONDS)
+        _state.update { old ->
+            // Never overwrite an already-live local or remote playback session.
+            if (old.currentAudio != null && (old.isPlaying || old.owner == PlaybackOwner.REMOTE)) {
+                return@update old
+            }
+            PlaybackState(
+                owner = PlaybackOwner.LOCAL,
+                localGeneration = if (old.owner == PlaybackOwner.LOCAL && old.localGeneration > 0) {
+                    old.localGeneration
+                } else {
+                    localGeneration.incrementAndGet()
+                },
+                state = PlayState.READY,
+                currentAudio = audio,
+                position = PositionInfo(active = pos, duration = dur, lastSync = now),
+                playbackSpeed = playbackSpeed,
+                repeatMode = repeatMode,
+                shuffleEnabled = shuffle,
+                isPlaying = false,
+                isBuffering = false,
+                isActiveDevice = true,
+            )
+        }
+        _position.value = pos
+    }
+
     fun applyConnectPlayback(snapshot: ConnectPlayback) {
         val previousUri = _state.value.currentAudio?.uri
         if (snapshot.uri.isNotBlank() && previousUri != snapshot.uri) restorePlayer()
@@ -121,7 +161,10 @@ class PlaybackStateHolder @Inject constructor() {
             return
         }
         if (!snapshot.isRemote) {
-            connectUnavailable()
+            // Keep local playback / persisted resume state intact when Connect is inactive or offline.
+            if (_state.value.owner == PlaybackOwner.REMOTE) {
+                connectUnavailable()
+            }
             return
         }
         _state.update { old ->
@@ -221,6 +264,23 @@ class PlaybackStateHolder @Inject constructor() {
                 )
             ) }
         }
+    }
+
+    /** Non-suspending optimistic seek update for Media3 notification / HyperIsland scrubbing. */
+    fun seekImmediate(positionMs: Long, sampledAtMs: Long = System.currentTimeMillis()) {
+        val clamped = positionMs.coerceAtLeast(0L).toDuration(DurationUnit.MILLISECONDS)
+        updateLocal { cur ->
+            val dur = cur.position.duration.takeIf { it > Duration.ZERO }
+                ?: cur.currentAudio?.duration?.takeIf { it > 0 }?.toDuration(DurationUnit.MILLISECONDS)
+            val target = if (dur != null) clamped.coerceIn(Duration.ZERO, dur) else clamped
+            cur.copy(
+                position = cur.position.copy(
+                    active = target,
+                    lastSync = sampledAtMs,
+                )
+            )
+        }
+        _position.value = clamped
     }
 
     suspend fun setState(state: PlayState) {

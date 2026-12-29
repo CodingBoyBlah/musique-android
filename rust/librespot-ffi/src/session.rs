@@ -186,38 +186,20 @@ fn start_shutdown_listener(session: &Session) {
 
         notify_callback("onShutdown");
 
-        if let Err(e) = crate::spirc::request_restart("session lost").await {
-            error!("rebuild after session loss gave up: {e}");
+        // Reconnect ONLY the catalog Session in the background without
+        // interrupting or restarting the native Spotify playback engine.
+        if let Err(e) = rebuild_all("session lost").await {
+            error!("catalog session rebuild after session loss gave up: {e}");
         }
     });
 }
 
-/// Tears down and recreates the session and the Connect runtime.
+/// Rebuilds the background catalog `librespot-core::Session` (Home, Search,
+/// Library, Collection, Jam, Downloads) without interrupting native playback.
 pub async fn rebuild_all(reason: &str) -> Result<(), String> {
-    info!("rebuilding session and spirc ({reason})");
+    info!("rebuilding catalog session ({reason}) — native playback continues uninterrupted");
 
-    // Teardown emits Stopped; preserve whether this was an interruption, while
-    // the independent pause intent can still veto restoration during the rebuild.
-    let mut was_playing = crate::spirc::is_playing();
-    let mut was_active = crate::spirc::is_local_active();
-    let interrupted_at = match INTERRUPTED.lock().unwrap().take() {
-        Some((playing, active, at)) if at.elapsed() < RESUME_WINDOW => {
-            was_playing |= playing;
-            was_active |= active;
-            at
-        }
-        _ => std::time::Instant::now(),
-    };
-
-    info!(target: "PlaybackTrace", "reason=session_rebuild origin={reason:?} was_playing={was_playing} was_active={was_active}");
-
-    crate::spirc::set_state(crate::spirc::SpircState::Rebuilding);
     notify_callback("onRestarting");
-    // The song playing now carries on in the rebuilt runtime as the same listen.
-    if let Some(tracker) = crate::listening::tracker() {
-        tracker.begin_handover();
-    }
-
     cleanup().await;
 
     let mut delay = Duration::from_millis(500);
@@ -227,31 +209,13 @@ pub async fn rebuild_all(reason: &str) -> Result<(), String> {
     for attempt in 1..=MAX_REBUILD_ATTEMPTS {
         LAST_ATTEMPTS_USED.store(attempt, Ordering::Relaxed);
         if let Err(e) = initialize_session().await {
-            warn!("session init attempt {attempt} failed: {e}");
+            warn!("catalog session init attempt {attempt} failed: {e}");
             last_error = e.to_string();
-        } else if let Err(e) = crate::spirc::start_runtime().await {
-            warn!("spirc init attempt {attempt} failed: {e}");
-            last_error = e.to_string();
-            // A half-built session is of no use to the next attempt, and its
-            // dealer is already spoken for.
-            cleanup().await;
         } else {
-            // Restore the Connect session before announcing readiness, so that
-            // Kotlin accepts commands only once they can actually take effect.
-            let within_resume_window = interrupted_at.elapsed() < RESUME_WINDOW;
-            crate::spirc::reestablish_after_restart(was_playing, was_active && within_resume_window).await;
+            crate::spirc::connect_catalog_session_background();
             crate::spirc::set_state(crate::spirc::SpircState::Ready);
             notify_callback("onRestarted");
-            // The resumed load reports through the event channel a moment later;
-            // give it time to take the listen over before calling it ended.
-            tokio::spawn(async {
-                tokio::time::sleep(Duration::from_secs(10)).await;
-                if let Some(tracker) = crate::listening::tracker() {
-                    tracker.end_handover();
-                }
-            });
-
-            info!("rebuild finished after {attempt} attempt(s)");
+            info!("catalog session rebuild finished after {attempt} attempt(s)");
             return Ok(());
         }
 
@@ -261,14 +225,7 @@ pub async fn rebuild_all(reason: &str) -> Result<(), String> {
         }
     }
 
-    if let Some(tracker) = crate::listening::tracker() {
-        tracker.end_handover();
-    }
-    if was_active && interrupted_at.elapsed() < RESUME_WINDOW {
-        *INTERRUPTED.lock().unwrap() = Some((was_playing, was_active, interrupted_at));
-    }
-    crate::spirc::set_state(crate::spirc::SpircState::Failed);
-    error!("rebuild failed after {MAX_REBUILD_ATTEMPTS} attempts: {last_error}");
+    error!("catalog session rebuild failed after {MAX_REBUILD_ATTEMPTS} attempts: {last_error}");
     notify_callback_with_arg("onFailed", &last_error);
     Err(last_error)
 }

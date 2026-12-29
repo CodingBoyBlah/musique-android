@@ -61,7 +61,6 @@ class PlaybackSettingViewModel @Inject constructor(
 
     fun setGaplessPlayback(enabled: Boolean) {
         viewModelScope.launch {
-            _needsRestart.value = true
             settingsRepository.setGaplessPlayback(enabled)
         }
     }
@@ -74,28 +73,24 @@ class PlaybackSettingViewModel @Inject constructor(
 
     fun setNormalizeAudio(enabled: Boolean) {
         viewModelScope.launch {
-            _needsRestart.value = true
             settingsRepository.setNormalizePlayback(enabled)
         }
     }
 
     fun setKeepAlive(enabled: Boolean) {
         viewModelScope.launch {
-            _needsRestart.value = true
             settingsRepository.setKeepalive(enabled)
         }
     }
 
     fun setBitrate(bitrate: Bitrate) {
         viewModelScope.launch {
-            _needsRestart.value = true
             settingsRepository.setBitrate(bitrate)
         }
     }
 
     fun setCrossfade(crossfadeMillis: Int) {
         viewModelScope.launch {
-            _needsRestart.value = true
             settingsRepository.setCrossfade(crossfadeMillis)
         }
     }
@@ -109,6 +104,12 @@ class PlaybackSettingViewModel @Inject constructor(
     fun setSmartTransfer(enabled: Boolean) {
         viewModelScope.launch {
             settingsRepository.setSmartTransfer(enabled)
+        }
+    }
+
+    fun setConnectEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setConnectEnabled(enabled)
         }
     }
 
@@ -126,7 +127,6 @@ class PlaybackSettingViewModel @Inject constructor(
 
     fun setDeviceName(name: String) {
         viewModelScope.launch {
-            _needsRestart.value = true
             settingsRepository.setDeviceName(name)
         }
     }

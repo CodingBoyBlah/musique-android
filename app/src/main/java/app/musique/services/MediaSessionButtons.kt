@@ -14,5 +14,43 @@ internal fun shuffleNotificationButton(
 )
     .setDisplayName(displayName)
     .setSessionCommand(MediaSessionConstants.CommandToggleShuffle)
+    .setSlots(CommandButton.SLOT_FORWARD_SECONDARY)
     .setEnabled(hasAudio)
+    .build()
+
+@UnstableApi
+internal fun likeNotificationButton(
+    isLiked: Boolean,
+    enabled: Boolean,
+    displayName: String,
+): CommandButton = CommandButton.Builder(
+    if (isLiked) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED
+)
+    .setDisplayName(displayName)
+    .setSessionCommand(MediaSessionConstants.CommandToggleLike)
+    .setSlots(CommandButton.SLOT_BACK_SECONDARY)
+    .setEnabled(enabled)
+    .build()
+
+@UnstableApi
+internal fun repeatNotificationButton(
+    icon: Int,
+    enabled: Boolean,
+    displayName: String,
+): CommandButton = CommandButton.Builder(icon)
+    .setDisplayName(displayName)
+    .setSessionCommand(MediaSessionConstants.CommandToggleRepeatMode)
+    .setSlots(CommandButton.SLOT_OVERFLOW)
+    .setEnabled(enabled)
+    .build()
+
+@UnstableApi
+internal fun radioNotificationButton(
+    enabled: Boolean,
+    displayName: String,
+): CommandButton = CommandButton.Builder(CommandButton.ICON_RADIO)
+    .setDisplayName(displayName)
+    .setSessionCommand(MediaSessionConstants.CommandToggleStartRadio)
+    .setSlots(CommandButton.SLOT_OVERFLOW)
+    .setEnabled(enabled)
     .build()

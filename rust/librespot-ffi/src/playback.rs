@@ -134,6 +134,33 @@ extern "C" fn rust_pcm_trampoline(
     }
 }
 
+/// Push S16 little-endian PCM bytes directly from the native playout thread to
+/// Android's `AudioEngine` through the registered zero-copy direct `ByteBuffer`.
+pub fn push_pcm_s16(data: &[u8], sample_rate: u32, channels: u8) {
+    if data.is_empty() || channels == 0 {
+        return;
+    }
+    let cap = BUFFER_CAPACITY.get().copied().unwrap_or(0);
+    if cap == 0 {
+        return;
+    }
+    let frame_bytes = (channels as usize) * 2;
+    let max_chunk = (cap / frame_bytes).max(1) * frame_bytes;
+    let mut offset = 0usize;
+    while offset < data.len() {
+        let end = (offset + max_chunk).min(data.len());
+        let slice = &data[offset..end];
+        rust_pcm_trampoline(
+            slice.as_ptr(),
+            slice.len(),
+            sample_rate,
+            channels,
+            AudioFormat::S16,
+        );
+        offset = end;
+    }
+}
+
 /// JNI registration function — called from Java.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_musique_playback_AudioEngine_registerPcmCallback(

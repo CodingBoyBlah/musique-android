@@ -264,4 +264,75 @@ object Spirc {
      */
     @JvmStatic
     external fun nextTracks(): String
+
+    /**
+     * Pre-arms [uri] at [positionMs] into the native 4-second playout ring while paused,
+     * using `resume_cache` / offline downloads for instant (<15 ms) cold-start playback.
+     */
+    @JvmStatic
+    external fun warmResume(uri: String, positionMs: Long)
+
+    /**
+     * Restores the persisted native queue on cold startup without network calls.
+     */
+    @JvmStatic
+    external fun restoreQueue(
+        contextUri: String,
+        currentUri: String,
+        prevJson: String,
+        nextJson: String,
+        shuffle: Boolean,
+        repeatContext: Boolean,
+        repeatTrack: Boolean,
+    )
+
+    /**
+     * Plays an explicit ordered list of track/episode URIs directly inside the native queue.
+     */
+    @JvmStatic
+    external fun loadInOrder(
+        contextUri: String,
+        tracks: Array<String>,
+        startUri: String?,
+        shuffle: Boolean,
+        positionMs: Long,
+        startPaused: Boolean,
+    ): Boolean
+
+    /**
+     * Resets stale HTTP/AP/Connect connections immediately on Android network transitions.
+     */
+    @JvmStatic
+    external fun onNetworkChanged()
+
+    /**
+     * Toggles the optional Spotify Connect device registration without affecting local playback.
+     */
+    @JvmStatic
+    external fun setConnectEnabled(enabled: Boolean)
+
+    /**
+     * Applies playback settings live to the native engine without interrupting playback.
+     */
+    @JvmStatic
+    external fun updateSettings(
+        gapless: Boolean,
+        normalisation: Boolean,
+        bitrateSpeed: Int,
+        crossfadeMillis: Int,
+        deviceName: String,
+        connectEnabled: Boolean,
+    )
+
+    /**
+     * Exact heard position in milliseconds from the native output thread.
+     */
+    @JvmStatic
+    external fun heardPositionMs(): Long
+
+    /**
+     * True once audio is pre-armed or active in the native 4-second playout ring.
+     */
+    @JvmStatic
+    external fun isAudioPrepared(): Boolean
 }

@@ -398,11 +398,13 @@
     <string name="settings_autoplay">Autoplay</string>
     <string name="settings_autoplay_desc">Keep playing similar songs when your music ends. Applies after a restart</string>
     <string name="settings_crossfade_desc">Length of fading and overlap in between tracks</string>
-    <string name="settings_restart_spirc_desc">Required to apply playback related settings. Full app restart is advised</string>
+    <string name="settings_restart_spirc_desc">Settings apply live. Tap to refresh network connections if playback feels stuck</string>
     <string name="settings_resurrect_desc">Allow resurrection from notification</string>
     <string name="settings_romanize_desc">Show romanized text beneath original lyrics</string>
     <string name="settings_lyrics_fallback_desc">When Spotify has no lyrics, look for synced lyrics on lrclib.net. Sends the track title, artist, album and duration to LRCLIB.</string>
     <string name="settings_connect_desc">Make Musique the active device to stream from</string>
+    <string name="settings_connect_enabled">Show as Spotify Connect device</string>
+    <string name="settings_connect_enabled_desc">Appear in other Spotify apps so you can transfer or control playback remotely. Local playback works even when off.</string>
     <string name="settings_playback_login_desc">This login is mandatory to allow for playback. It uses fake Spotify credentials to stream audio.</string>
     <string name="settings_account_login_desc">This optional login enables personal top artists and tracks. Search, library, playlist, podcast and user-follow operations use your playback login.</string>
     <string name="settings_librespot_creds">librespot · anonymous streaming credentials</string>

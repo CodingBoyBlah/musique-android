@@ -66,6 +66,7 @@ class SpircController @Inject constructor(
 
     private var bufferCallbacksRegistered = false
     private var transferPreferencesJob: Job? = null
+    private var liveSettingsJob: Job? = null
     private var recoveryJob: Job? = null
 
     /**
@@ -104,10 +105,12 @@ class SpircController @Inject constructor(
                 private var lostDefault = false
 
                 override fun onAvailable(network: Network) {
+                    val switched = defaultNetwork != null && defaultNetwork != network
                     defaultNetwork = network
                     validated = false
-                    if (lostDefault) {
+                    if (lostDefault || switched) {
                         lostDefault = false
+                        runCatching { Spirc.onNetworkChanged() }
                         recoverIfFailed("default network available")
                     }
                 }
@@ -116,7 +119,10 @@ class SpircController @Inject constructor(
                     if (network != defaultNetwork) return
                     val wasValidated = validated
                     validated = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                    if (validated && !wasValidated) recoverIfFailed("default network validated")
+                    if (validated && !wasValidated) {
+                        runCatching { Spirc.onNetworkChanged() }
+                        recoverIfFailed("default network validated")
+                    }
                 }
 
                 override fun onLost(network: Network) {
@@ -150,6 +156,35 @@ class SpircController @Inject constructor(
                     .collect { (auto, smart) -> Spirc.setTransferPreferences(auto, smart) }
             }
         }
+        if (liveSettingsJob == null) {
+            liveSettingsJob = spirc.scope.launch {
+                settingsRepository.playbackSettings
+                    .map {
+                        listOf(
+                            it.gapless,
+                            it.normalizeAudio,
+                            it.bitrate,
+                            it.crossfadeMillis,
+                            it.deviceName,
+                            it.connectEnabled,
+                        )
+                    }
+                    .distinctUntilChanged()
+                    .collect {
+                        if (_state.value == SpircState.Ready) {
+                            val current = settingsRepository.playbackSettings.first()
+                            Spirc.updateSettings(
+                                gapless = current.gapless,
+                                normalisation = current.normalizeAudio,
+                                bitrateSpeed = current.bitrate.getSpeed(),
+                                crossfadeMillis = current.crossfadeMillis,
+                                deviceName = current.deviceName,
+                                connectEnabled = current.connectEnabled,
+                            )
+                        }
+                    }
+            }
+        }
         try {
             jam.initialize()
         } catch (error: JamException) {
@@ -163,12 +198,16 @@ class SpircController @Inject constructor(
             }
 
             override fun onShutdown() {
-                // The core session is gone; a rebuild is already under way.
-                updateState(SpircState.Rebuilding)
+                // Catalog session reconnects never interrupt the independent native playback engine.
+                if (_state.value != SpircState.Ready) {
+                    updateState(SpircState.Rebuilding)
+                }
             }
 
             override fun onRestarting() {
-                updateState(SpircState.Rebuilding)
+                if (_state.value != SpircState.Ready) {
+                    updateState(SpircState.Rebuilding)
+                }
             }
 
             override fun onRestarted() {
@@ -186,32 +225,44 @@ class SpircController @Inject constructor(
             override fun onFailed(reason: String) {
                 Log.e(TAG, "spirc failed: $reason")
                 _lastError.value = reason
-                updateState(SpircState.Failed)
+                if (_state.value != SpircState.Ready) {
+                    updateState(SpircState.Failed)
+                }
             }
         })
     }
 
     /**
-     * Rebuilds the Connect runtime, applying the current playback settings.
+     * Applies current playback settings to the native engine and refreshes network pools.
      */
     fun restart(reason: String = "requested") {
-        updateState(SpircState.Rebuilding)
+        if (_state.value != SpircState.Ready) {
+            updateState(SpircState.Rebuilding)
+        }
 
         spirc.scope.launch {
             _lastError.value = null
 
-            val gapless = settingsRepository.gaplessPlayback.first()
-            val normalise = settingsRepository.normalizePlayback.first()
-            val bitrate = settingsRepository.bitrate.first()
-            val crossfadeMillis = settingsRepository.crossfadeMillis.first()
-            val deviceName = settingsRepository.deviceName.first()
-            val autoTransfer = settingsRepository.autoTransfer.first()
-            val smartTransfer = settingsRepository.smartTransfer.first()
-            Spirc.setTransferPreferences(autoTransfer, smartTransfer)
+            val settings = settingsRepository.playbackSettings.first()
+            Spirc.setTransferPreferences(settings.autoTransfer, settings.smartTransfer)
+            Spirc.setConnectEnabled(settings.connectEnabled)
 
-            if (!Spirc.requestRestart(reason, gapless, normalise, bitrate.getSpeed(), crossfadeMillis, deviceName, autoTransfer)) {
+            if (!Spirc.requestRestart(
+                    reason,
+                    settings.gapless,
+                    settings.normalizeAudio,
+                    settings.bitrate.getSpeed(),
+                    settings.crossfadeMillis,
+                    settings.deviceName,
+                    settings.autoTransfer,
+                )
+            ) {
                 Log.e(TAG, "restart request was rejected")
-                updateState(SpircState.Failed)
+                if (_state.value != SpircState.Ready) {
+                    updateState(SpircState.Failed)
+                }
+            } else {
+                updateState(SpircState.Ready)
             }
         }
     }
@@ -233,13 +284,9 @@ class SpircController @Inject constructor(
     }
 
     private suspend fun initializeSpirc() {
-        val transferSettings = settingsRepository.playbackSettings.first()
-        Spirc.setTransferPreferences(transferSettings.autoTransfer, transferSettings.smartTransfer)
-        val gapless = settingsRepository.gaplessPlayback.first()
-        val normalise = settingsRepository.normalizePlayback.first()
-        val bitrate = settingsRepository.bitrate.first()
-        val crossfadeMillis = settingsRepository.crossfadeMillis.first()
-        val deviceName = settingsRepository.deviceName.first()
+        val settings = settingsRepository.playbackSettings.first()
+        Spirc.setTransferPreferences(settings.autoTransfer, settings.smartTransfer)
+        Spirc.setConnectEnabled(settings.connectEnabled)
 
         updateState(SpircState.Starting)
 
@@ -254,7 +301,7 @@ class SpircController @Inject constructor(
                 updateState(SpircState.Failed)
             }
 
-        }, gapless, normalise, bitrate.getSpeed(), crossfadeMillis, deviceName)
+        }, settings.gapless, settings.normalizeAudio, settings.bitrate.getSpeed(), settings.crossfadeMillis, settings.deviceName)
     }
 
     /**
@@ -277,9 +324,8 @@ class SpircController @Inject constructor(
 
         Spirc.deviceCallback(object : SpircDeviceCallback {
             override fun becameActive() {
-                // Reconcile through the generation-checked snapshot, not a delayed JNI event.
                 spirc.scope.launch {
-                    if (spirc.isUsable && spirc.connectPlayback.snapshot.value?.isLocal == true) {
+                    if (spirc.isUsable && spirc.connectPlayback.snapshot.value?.isRemote != true) {
                         playbackStateHolder.setActiveDevice(true)
                         spirc.startPlaybackService()
                     }
@@ -288,7 +334,6 @@ class SpircController @Inject constructor(
 
             override fun becameInactive() {
                 // A teardown or bounced Dealer can send this before the next roster arrives.
-                // The monitor clears ownership when it sees the new device or its grace expires.
             }
 
             override fun volumeChanged(volume: Int) {

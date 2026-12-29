@@ -71,6 +71,12 @@ class OutifyApplication : Application(), SingletonImageLoader.Factory {
     @Inject
     lateinit var exceptionCollector: ExceptionCollector
 
+    @Inject
+    lateinit var playbackPersistence: app.musique.playback.PlaybackPersistence
+
+    @Inject
+    lateinit var playbackStateHolder: app.musique.playback.PlaybackStateHolder
+
     /** Offline downloads; started after the native library is initialised. */
     @Inject
     lateinit var downloadManager: dagger.Lazy<app.musique.core.downloads.DownloadManager>
@@ -91,6 +97,9 @@ class OutifyApplication : Application(), SingletonImageLoader.Factory {
         Log.i("OutifyTMP", "TMPDIR=${System.getenv("TMPDIR")}")
         exceptionCollector.install()
 
+        // Hydrate the last played track and exact timestamp before the first Activity frame draws.
+        val restored = playbackPersistence.restoreOnStartup(playbackStateHolder, nativeReady = false)
+
         val libraryLoaded = try {
             System.loadLibrary("librespot_ffi")
             true
@@ -105,6 +114,10 @@ class OutifyApplication : Application(), SingletonImageLoader.Factory {
 
         appScope.launch {
             LibrespotFfi.libInit(applicationContext)
+            if (libraryLoaded && restored != null) {
+                playbackPersistence.warmNativeFromSaved(restored)
+            }
+            playbackPersistence.startObserving(playbackStateHolder)
             spircController.start()
             userProfileCache.start(appScope)
             if (libraryLoaded) {

@@ -24,7 +24,7 @@ pub extern "system" fn Java_app_musique_core_AuthManager_hasCachedCredentials(
         }
     };
 
-    dir.join("credentials.json").is_file() as jboolean
+    (dir.join("native_oauth.json").is_file() || dir.join("credentials.json").is_file()) as jboolean
 }
 
 // Returns the auth URL for OAuth flow
@@ -107,6 +107,19 @@ pub extern "system" fn Java_app_musique_core_AuthManager_handleOAuthCode(
         }
     };
 
+    // Persist the full OAuth PKCE grant (access_token + refresh_token) for the
+    // dedicated native Spotify engine's automatic token renewal.
+    let expires_in_secs = token
+        .expires_at
+        .saturating_duration_since(std::time::Instant::now())
+        .as_secs()
+        .max(60);
+    crate::native::token::save_oauth_grant(
+        &token.access_token,
+        &token.refresh_token,
+        expires_in_secs,
+    );
+
     if let Err(e) = rt.block_on(async {
         let guard = session_mutex.lock().await;
         if let Some(cache) = guard.session.cache() {
@@ -160,20 +173,25 @@ fn classify_oauth_error(err: &librespot_core::Error) -> &'static str {
 
 #[unsafe(export_name = "Java_app_musique_core_AuthManager_logout")]
 pub extern "system" fn logout(_env: JNIEnv, _class: JClass) -> jboolean {
-    let mut os_files_dir: PathBuf = crate::FILES_DIR
-        .get()
-        .expect("Failed to get Files Dir!")
-        .to_path_buf();
-    os_files_dir.push("credentials.json");
+    crate::native::clear_on_logout();
 
-    match std::fs::remove_file(os_files_dir) {
-        Ok(_) => {
-            info!("oauth credentials removed");
-            1
+    let Some(dir) = crate::FILES_DIR.get() else {
+        return 1;
+    };
+    let cred_path: PathBuf = dir.join("credentials.json");
+    if cred_path.exists() {
+        match std::fs::remove_file(&cred_path) {
+            Ok(_) => {
+                info!("oauth credentials removed");
+                1
+            }
+            Err(e) => {
+                error!("oauth credential file removal failed: {e}");
+                0
+            }
         }
-        Err(e) => {
-            error!("oauth credential file removal failed: {e}");
-            0
-        }
+    } else {
+        info!("native oauth credentials removed");
+        1
     }
 }

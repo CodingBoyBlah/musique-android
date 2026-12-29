@@ -162,6 +162,12 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var listeningTracker: app.musique.core.history.ListeningTracker
 
+    @Inject
+    lateinit var playbackPersistence: app.musique.playback.PlaybackPersistence
+
+    @Inject
+    lateinit var playbackStateHolder: app.musique.playback.PlaybackStateHolder
+
     private val deepLinkChannel = Channel<Uri>(Channel.BUFFERED)
 
     @Volatile
@@ -219,6 +225,11 @@ class MainActivity : ComponentActivity() {
 
             App(mainViewModel)
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        playbackPersistence.flushAsync(playbackStateHolder)
     }
 
     override fun onNewIntent(intent: Intent) {

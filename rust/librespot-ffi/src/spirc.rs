@@ -103,7 +103,7 @@ pub fn set_playback_paused(paused: bool) {
 }
 
 pub fn is_playing() -> bool {
-    IS_PLAYING.load(Ordering::Relaxed)
+    crate::native::player::is_playing()
 }
 
 static STATE: AtomicU8 = AtomicU8::new(STOPPED);
@@ -679,45 +679,16 @@ fn device_runtime(
 }
 
 pub async fn devices() -> Result<crate::types::responses::DevicesResponse, librespot_core::Error> {
-    let (spirc, generation, identity) = device_runtime(None)?;
-    let roster = tokio::time::timeout(Duration::from_secs(10), spirc.connect_devices()).await
-        .map_err(|_| librespot_core::Error::deadline_exceeded("Connect devices are not ready"))??;
-    crate::collection_session::ensure_current(&identity)?;
-    if !is_current_runtime(&spirc, generation)
-        || SpircState::from_u8(STATE.load(Ordering::Acquire)) != SpircState::Ready {
-        return Err(librespot_core::Error::unavailable("Connect runtime was replaced"));
-    }
-    Ok(crate::connect_devices::response(roster, spirc.session().device_id().to_owned(), identity))
+    crate::native::connect::devices_response().await
 }
 
-/// A read of the existing cache, never a second registration or HTTP request.
+/// A read of the existing native Connect/local state, never a second registration or HTTP request.
 pub fn playback_snapshot() -> Result<crate::remote_playback::Snapshot, librespot_core::Error> {
-    let (spirc, generation, identity) = device_runtime(None)?;
-    let roster = spirc.current_connect_devices()?;
-    crate::collection_session::ensure_current(&identity)?;
-    if !is_current_runtime(&spirc, generation) {
-        return Err(librespot_core::Error::unavailable("Connect runtime was replaced"));
-    }
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-        .map_err(librespot_core::Error::internal)?.as_millis() as i64;
-    Ok(crate::remote_playback::snapshot(&roster, spirc.session().device_id().to_owned(),
-        identity, generation, now, spirc.session().time_delta().saturating_mul(1000)))
+    crate::native::connect::playback_snapshot()
 }
 
 pub async fn remote_command(command: crate::remote_playback::Command) -> Result<(), librespot_core::Error> {
-    let (spirc, generation, identity) = device_runtime(Some(&command.target.session))?;
-    let guard = || {
-        if generation != command.target.runtime || !is_current_runtime(&spirc, generation)
-            || SpircState::from_u8(STATE.load(Ordering::Acquire)) != SpircState::Ready {
-            return Err(librespot_core::Error::unavailable("Connect runtime was replaced"));
-        }
-        crate::remote_playback::validate(&spirc.current_connect_devices()?, &command, spirc.session().device_id())
-    };
-    guard()?;
-    let (method, endpoint, body) = crate::remote_playback::wire(&command, spirc.session().device_id())?;
-    crate::native_request::request_guarded(spirc.session(), &identity, method, &endpoint,
-        "application/json", &body, true, guard).await?;
-    Ok(())
+    crate::native::connect::send_remote_command(command).await
 }
 
 /// Explicit selection is bound to the playback account the device picker displayed.
@@ -725,20 +696,7 @@ pub async fn transfer_device(
     device_id: String,
     expected: crate::collection_session::CollectionSession,
 ) -> Result<(), librespot_core::Error> {
-    let (spirc, generation, identity) = device_runtime(Some(&expected))?;
-    let checked = spirc.clone();
-    let expected_guard = identity.clone();
-    tokio::time::timeout(Duration::from_secs(30), spirc.transfer_to(device_id, move || {
-        is_current_runtime(&checked, generation)
-            && SpircState::from_u8(STATE.load(Ordering::Acquire)) == SpircState::Ready
-            && crate::collection_session::ensure_current(&expected_guard).is_ok()
-    })).await.map_err(|_| librespot_core::Error::deadline_exceeded("Connect transfer timed out; check the current device before retrying"))??;
-    crate::collection_session::ensure_current(&identity)?;
-    if !is_current_runtime(&spirc, generation)
-        || SpircState::from_u8(STATE.load(Ordering::Acquire)) != SpircState::Ready {
-        return Err(librespot_core::Error::unavailable("Connect runtime was replaced during transfer"));
-    }
-    Ok(())
+    crate::native::connect::transfer_to_device(device_id, expected).await
 }
 
 /// Records that a playback command was handed to the Connect task.
@@ -1020,59 +978,72 @@ pub fn store_settings(
     }
 }
 
-/// Builds the Connect runtime from the currently stored settings.
+fn bitrate_to_kbps(b: Bitrate) -> u32 {
+    match b {
+        Bitrate::Bitrate96 => 96,
+        Bitrate::Bitrate160 => 160,
+        Bitrate::Bitrate320 => 320,
+    }
+}
+
+/// Connects the non-playback catalog `librespot-core::Session` in the background
+/// for Home, Search, Library, Collection deltas, Jam, Downloads, and listening
+/// history — WITHOUT launching `librespot-connect::Spirc` or `librespot-playback::Player`.
+pub fn connect_catalog_session_background() {
+    let Some(rt) = crate::TOKIO_RUNTIME.get() else {
+        return;
+    };
+    let settings = current_settings();
+    rt.spawn(async move {
+        let Ok(session) = with_session(|s| s.clone()) else {
+            return;
+        };
+        let Some(credentials) = session.cache().and_then(|c| c.credentials()) else {
+            debug!("catalog session: no cached credentials yet");
+            return;
+        };
+        if let Err(e) = session.connect(credentials, true).await {
+            warn!("catalog session background connect failed (native playback unaffected): {e}");
+            return;
+        }
+        if let Some(tracker) = crate::listening::tracker() {
+            tracker.set_session(session.clone(), settings.bitrate);
+        }
+        if let Err(e) = crate::jam_runtime::initialize(&session) {
+            warn!("cannot start Jam listener: {e}");
+        }
+        // Start passive dealer ONLY for collection deltas & Jam updates (no Spirc!).
+        if let Err(e) = session.dealer().start().await {
+            warn!("catalog dealer start failed: {e}");
+        }
+        let username = session.username();
+        if !username.is_empty() && username != "UNKNOWN" {
+            crate::native::token::note_username(&username).await;
+            let _ = crate::downloads::set_account(Some(&username));
+        }
+        info!("catalog session connected in background");
+    });
+}
+
+/// Starts the dedicated native Spotify playback engine immediately and connects
+/// the catalog `Session` asynchronously in the background.
 pub async fn start_runtime() -> Result<(), SpircError> {
     let settings = current_settings();
+    let _ = RUNTIME_GENERATION.fetch_add(1, Ordering::Relaxed);
 
-    // A new build gets a fresh generation so a watchdog or pending command of
-    // a superseded runtime can never be mistaken for this one.
-    let generation = RUNTIME_GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
+    let connect_enabled = crate::native::connect::is_enabled();
+    crate::native::start(crate::native::player::PlaybackSettings {
+        bitrate: bitrate_to_kbps(settings.bitrate),
+        normalisation: settings.normalisation,
+        gapless: settings.gapless,
+        crossfade_ms: settings.crossfade.as_millis().min(u32::MAX as u128) as u32,
+        device_name: settings.device_name,
+        connect_enabled,
+    });
 
-    let lock = SPIRC_RUNTIME.get_or_init(|| RwLock::new(None));
-    if lock.read().map(|g| g.is_some()).unwrap_or(true) {
-        return Err(SpircError::Other(
-            "spirc runtime slot is occupied".to_string(),
-        ));
-    }
-
-    let session = with_session(|s| s.clone()).map_err(|e| {
-        error!("failed to clone session for spirc init: {e}");
-        SpircError::Other(format!("failed to clone session for spirc init: {e}"))
-    })?;
-
-    if session.cache().is_none() {
-        return Err(SpircError::Other(
-            "session cache missing for spirc init".to_string(),
-        ));
-    }
-
-    let credentials = session
-        .cache()
-        .and_then(|cache| cache.credentials())
-        .ok_or_else(|| {
-            SpircError::Other("cached credentials missing for spirc init".to_string())
-        })?;
-
-    let runtime = SpircRuntime::new(
-        &session,
-        credentials,
-        settings.device_name,
-        settings.gapless,
-        settings.normalisation,
-        settings.bitrate,
-        settings.crossfade,
-        generation,
-    )
-    .await
-    .map_err(|e| SpircError::Other(e.to_string()))?;
-
-    let mut guard = lock
-        .write()
-        .map_err(|_| SpircError::Other("spirc lock poisoned".into()))?;
-    *guard = Some(runtime);
-    drop(guard);
-
-    debug!("spirc runtime initialized");
+    connect_catalog_session_background();
+    set_state(SpircState::Ready);
+    info!("native Spotify playback engine initialized");
     Ok(())
 }
 
@@ -1096,96 +1067,61 @@ pub fn teardown_runtime(reason: &str) {
     }
 }
 
-/// Requests a rebuild of the session and the Connect runtime.
+/// Applies updated playback settings live to the native engine without
+/// interrupting local playback; refreshes network pools if requested.
 pub async fn request_restart(reason: &str) -> Result<(), String> {
     RESTART_REQUESTS.fetch_add(1, Ordering::Relaxed);
-    RESTART_PENDING.store(true, Ordering::Release);
-
-    let lock = RESTART_LOCK.get_or_init(|| tokio::sync::Mutex::new(()));
-    let _guard = lock.lock().await;
-
-    let mut runs = 0;
-    let mut last_error = None;
-
-    while RESTART_PENDING.swap(false, Ordering::AcqRel) {
-        runs += 1;
-        REBUILDS.fetch_add(1, Ordering::Relaxed);
-        let outcome = crate::session::rebuild_all(reason).await;
-        LAST_REBUILD_ATTEMPTS.store(crate::session::last_rebuild_attempts(), Ordering::Relaxed);
-        if let Err(e) = outcome {
-            last_error = Some(e);
-        }
+    let settings = current_settings();
+    let connect_enabled = crate::native::connect::is_enabled();
+    crate::native::player::update_settings(crate::native::player::PlaybackSettings {
+        bitrate: bitrate_to_kbps(settings.bitrate),
+        normalisation: settings.normalisation,
+        gapless: settings.gapless,
+        crossfade_ms: settings.crossfade.as_millis().min(u32::MAX as u128) as u32,
+        device_name: settings.device_name,
+        connect_enabled,
+    });
+    if reason.contains("network") || reason.contains("reconnect") || reason.contains("session") {
+        crate::native::on_network_changed();
     }
-
-    if runs > 1 {
-        info!("coalesced restart requests into {runs} rebuilds");
-    }
-
-    match last_error {
-        Some(e) => Err(e),
-        None => Ok(()),
-    }
+    set_state(SpircState::Ready);
+    Ok(())
 }
 
-/// Snapshot of the restart lifecycle, for the debug screen.
-///
-/// Read-only and lock-bite: every field is an atomic or a best-effort read, so
-/// this is safe to call at any time, including mid-rebuild.
+/// Snapshot of the native playback engine diagnostics, for the debug screen.
 pub fn diagnostics() -> Vec<(&'static str, String)> {
     let state = SpircState::from_u8(STATE.load(Ordering::Acquire));
-    let settings = current_settings();
-
     let requests = RESTART_REQUESTS.load(Ordering::Relaxed);
     let rebuilds = REBUILDS.load(Ordering::Relaxed);
+    let coalesced = requests.saturating_sub(rebuilds);
+    let cfg = crate::native::player::settings();
 
-    vec![
+    let mut rows = vec![
         ("state", format!("{state:?}")),
         ("session", presence(crate::session::session_present())),
         ("runtime", presence(runtime_present())),
         ("task alive", task_alive().to_string()),
-        ("command ack", command_ack_diagnostics().to_string()),
+        ("command ack", command_ack_diagnostics()),
         (
             "username",
-            match crate::session::get_username() {
-                Ok(u) => u,
-                Err(_) => "unavailable".to_string(),
-            },
+            crate::native::token::cached_username().unwrap_or_else(|| "unavailable".to_string()),
         ),
         (
             "restart pending",
-            RESTART_PENDING.load(Ordering::Acquire).to_string(),
+            RESTART_PENDING.load(Ordering::Relaxed).to_string(),
         ),
         ("restart requests", requests.to_string()),
         ("rebuilds", rebuilds.to_string()),
-        (
-            "coalesced requests",
-            requests.saturating_sub(rebuilds).to_string(),
-        ),
+        ("coalesced requests", coalesced.to_string()),
         (
             "last rebuild attempts",
             LAST_REBUILD_ATTEMPTS.load(Ordering::Relaxed).to_string(),
         ),
-        (
-            "auto transfer",
-            (TRANSFER_PREFERENCES.load(Ordering::Relaxed) & AUTO_TRANSFER != 0).to_string(),
-        ),
-        (
-            "smart transfer",
-            (TRANSFER_PREFERENCES.load(Ordering::Relaxed) & SMART_TRANSFER != 0).to_string(),
-        ),
-        (
-            "allow paused remote transfer",
-            ALLOW_TRANSFER_FROM_PAUSED_REMOTE.load(Ordering::Relaxed).to_string(),
-        ),
-        ("applied gapless", settings.gapless.to_string()),
-        ("applied normalise", settings.normalisation.to_string()),
-        ("applied bitrate", format!("{:?}", settings.bitrate)),
-        (
-            "applied crossfade",
-            format!("{}ms", settings.crossfade.as_millis()),
-        ),
-        ("applied device name", settings.device_name),
-    ]
+        ("applied gapless", cfg.gapless.to_string()),
+        ("applied bitrate", cfg.bitrate.to_string()),
+    ];
+    rows.extend(crate::native::diagnostics());
+    rows
 }
 
 fn presence(present: bool) -> String {
@@ -1424,8 +1360,10 @@ pub fn current_track() -> Option<String> {
 }
 
 pub fn shutdown() {
+    crate::native::player::stop();
+    crate::native::connect::stop();
     teardown_runtime("shutdown");
-    info!("spirc runtime shut down");
+    info!("native playback engine shut down");
 }
 
 pub fn with_spirc<F, R>(f: F) -> Result<R, SpircError>

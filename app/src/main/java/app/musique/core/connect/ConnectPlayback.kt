@@ -75,7 +75,7 @@ fun playbackRoute(
     value: Long? = null,
     uri: String? = null,
 ): PlaybackRoute {
-    if (localAllowed && snapshot?.isLocal == true) return PlaybackRoute.Local
+    if (localAllowed && snapshot?.isRemote != true) return PlaybackRoute.Local
     if (localAllowed) return PlaybackRoute.Unavailable
     return remoteCommand(snapshot, action, value, uri)?.let { PlaybackRoute.Remote(it) } ?: PlaybackRoute.Unavailable
 }
@@ -93,8 +93,7 @@ fun remoteCommand(snapshot: ConnectPlayback?, action: String, value: Long? = nul
 
 /** Track/context selection follows known ownership; it is never an implicit transfer. */
 fun playbackLoadRoute(snapshot: ConnectPlayback?, play: ConnectPlay): PlaybackRoute {
-    if (snapshot == null) return PlaybackRoute.Unavailable
-    if (snapshot.isLocal || snapshot.target.deviceId.isBlank()) return PlaybackRoute.Local
+    if (snapshot == null || snapshot.isLocal || snapshot.target.deviceId.isBlank()) return PlaybackRoute.Local
     if ("play" !in snapshot.allowed || play.contextUri.isBlank()) return PlaybackRoute.Unavailable
     return PlaybackRoute.Remote(ConnectCommand(snapshot.target, "play", play = play))
 }

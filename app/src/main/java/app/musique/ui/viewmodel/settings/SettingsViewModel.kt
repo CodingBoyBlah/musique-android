@@ -38,6 +38,8 @@ class SettingsViewModel @Inject constructor(
     private val serverManager: AuthCallbackServerManager,
     private val spircController: SpircController,
     private val collectionSync: CollectionSyncCoordinator,
+    private val playbackPersistence: app.musique.playback.PlaybackPersistence,
+    private val playbackStateHolder: app.musique.playback.PlaybackStateHolder,
 ) : ViewModel() {
     private val _isLoggedIn = MutableStateFlow(false)
     val isLoggedIn: StateFlow<Boolean> = _isLoggedIn.asStateFlow()
@@ -89,6 +91,8 @@ class SettingsViewModel @Inject constructor(
 
     fun logoutPlayback() {
         collectionSync.pause()
+        playbackPersistence.clear()
+        playbackStateHolder.connectUnavailable()
         authManager.logout()
         _isLoggedIn.value = false
         viewModelScope.launch {

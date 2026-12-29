@@ -1,5 +1,6 @@
 -keep class app.musique.core.SessionCallback { *; }
 -keepclassmembers class * implements app.musique.core.SessionCallback { *; }
+-keep class app.musique.core.spirc.Spirc { *; }
 -keep class app.musique.core.spirc.SpircInitializationCallback { *; }
 -keep class app.musique.core.spirc.SpircBufferCallback { *; }
 -keep class app.musique.core.spirc.SpircDeviceCallback { *; }

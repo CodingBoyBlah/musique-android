@@ -149,27 +149,14 @@ class ConnectPlaybackMonitor @Inject constructor(
     @Synchronized
     fun clear(keepLocalPlayback: Boolean = false) {
         invalidateSnapshot()
+        localOwnershipExpiry?.cancel()
+        localOwnershipExpiry = null
         val localGeneration = holder.captureLocalEvent()
         if (!keepLocalPlayback || localGeneration == null) {
-            localOwnershipExpiry?.cancel()
-            localOwnershipExpiry = null
             holder.connectUnavailable()
-        } else if (localOwnershipExpiry == null) {
-            localOwnershipExpiry = scope.launch {
-                do {
-                    delay(LOCAL_OWNERSHIP_GRACE_MS)
-                } while (holder.acceptsLocalEvent(localGeneration) && retainLocalPlayback())
-                val expiry = currentCoroutineContext()[Job]
-                synchronized(this@ConnectPlaybackMonitor) {
-                    if (localOwnershipExpiry != expiry) return@synchronized
-                    localOwnershipExpiry = null
-                    if (holder.acceptsLocalEvent(localGeneration)) {
-                        android.util.Log.i("PlaybackTrace", "reason=local_ownership_expired origin=connect")
-                        holder.connectUnavailable()
-                    }
-                }
-            }
         }
+        // Native playback owns local playback independently of Spotify Connect,
+        // so dropping Connect or going offline must never expire local playback.
     }
 
     fun capture(action: String, value: Long? = null): ConnectCommand? = remoteCommand(snapshot.value, action, value)

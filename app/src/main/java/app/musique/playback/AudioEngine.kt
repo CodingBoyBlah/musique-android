@@ -23,7 +23,7 @@ private const val TAG = "AudioEngine"
  * descheduled for a moment (UI work, GC, a slow read), which is the crackle and stutter people hear.
  * ExoPlayer keeps about 250 ms; this is enough headroom without making pause feel late.
  */
-private const val OUTPUT_BUFFER_MS = 150
+private const val OUTPUT_BUFFER_MS = 120
 
 /**
  * PCM that arrives while output is paused is kept, never dropped. librespot keeps decoding for a
@@ -259,9 +259,20 @@ class AudioEngine(
     }
 
     fun resume() {
-        // Start the track on the next PCM frame, never from a stale status alone.
-        if (wantsOutput() && outputPaused) {
-            outputPaused = false
+        if (!wantsOutput()) return
+        val wasPaused = outputPaused
+        outputPaused = false
+        val track = audioTrack
+        if (track != null && track.state == AudioTrack.STATE_INITIALIZED &&
+            track.playState == AudioTrack.PLAYSTATE_PAUSED
+        ) {
+            try {
+                track.play()
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "resume() track.play() failed", e)
+            }
+        }
+        if (wasPaused) {
             wakeWriter()
         }
     }

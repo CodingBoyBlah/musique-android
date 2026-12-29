@@ -25,3 +25,14 @@ unsafe_code = "forbid"
 all = "warn"
 pedantic = "allow"
 
+# Vendored symphonia-format-ogg 0.5.5 that defers probing the end of a stream
+# until the first seek instead of forcing an extra CDN round trip before the
+# first sample plays (ported from Musique desktop).
+[patch.crates-io]
+symphonia-format-ogg = { path = "vendor/symphonia-format-ogg" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

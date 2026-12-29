@@ -4,6 +4,7 @@ extern crate log;
 pub mod jni_impl;
 pub mod jni_utils;
 pub mod metadata;
+pub mod native;
 
 pub mod oauth;
 pub mod outifyuri;
@@ -125,4 +126,5 @@ pub extern "system" fn Java_app_musique_LibrespotFfi_libInit(
 
     session::init_session_container();
     spirc::init_spirc_container();
+    native::init();
 }

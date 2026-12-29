@@ -36,6 +36,8 @@ class MediaLibrarySessionCallback @Inject constructor(
     @ApplicationContext private val context: Context,
     private val spClient: SpClient,
     private val spircController: SpircController,
+    private val playbackPersistence: app.musique.playback.PlaybackPersistence,
+    private val playbackStateHolder: app.musique.playback.PlaybackStateHolder,
 ) : MediaLibraryService.MediaLibrarySession.Callback {
 
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
@@ -94,10 +96,50 @@ class MediaLibrarySessionCallback @Inject constructor(
         controller: MediaSession.ControllerInfo,
         isForPlayback: Boolean
     ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
-        scope.launch {
-            spircController.restart()
+        val current = playbackStateHolder.state.value.currentAudio
+        val restored = if (current == null) {
+            playbackPersistence.restoreOnStartup(playbackStateHolder, nativeReady = true)
+        } else {
+            playbackPersistence.lastRestored
         }
-        return super.onPlaybackResumption(mediaSession, controller, isForPlayback)
+        val audio = playbackStateHolder.state.value.currentAudio ?: restored?.audio
+            ?: return Futures.immediateFailedFuture(IllegalStateException("No recent playback to resume"))
+        val posMs = (restored?.positionMs ?: playbackStateHolder.estimatePosition().inWholeMilliseconds)
+            .coerceAtLeast(0L)
+
+        val subtitle = audio.artists?.joinToString { it.name }
+            ?: audio.showName
+            ?: context.getString(R.string.player_unknown_source)
+        val albumTitle = audio.sourceTrack?.album?.name ?: audio.showName
+        val coverUrl = (audio.getCover(CoverSize.LARGE) ?: audio.covers.firstOrNull())
+            ?.uri
+            ?.takeIf { it.isNotBlank() }
+            ?.let { app.musique.playback.resolveArtworkUrl(it) }
+
+        val item = MediaItem.Builder()
+            .setMediaId(audio.id)
+            .setUri(audio.uri)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(audio.name)
+                    .setDisplayTitle(audio.name)
+                    .setArtist(subtitle)
+                    .setSubtitle(subtitle)
+                    .setAlbumTitle(albumTitle)
+                    .setIsPlayable(true)
+                    .setIsBrowsable(false)
+                    .setMediaType(if (audio.isEpisode()) MediaMetadata.MEDIA_TYPE_PODCAST else MEDIA_TYPE_MUSIC)
+                    .apply {
+                        if (audio.duration > 0L) setDurationMs(audio.duration)
+                        if (coverUrl != null) setArtworkUri(coverUrl.toUri())
+                    }
+                    .build()
+            )
+            .build()
+
+        return Futures.immediateFuture(
+            MediaSession.MediaItemsWithStartPosition(listOf(item), 0, posMs)
+        )
     }
 
     override fun onCustomCommand(
@@ -285,7 +327,7 @@ private fun Track.toMediaItem(isPlayable: Boolean = true, isBrowsable: Boolean =
                 .setSubtitle(artists.joinToString { it.name })
                 .setArtist(artists.joinToString { it.name })
                 .setAlbumTitle(album?.name)
-                .setArtworkUri(album?.getCover(CoverSize.LARGE)?.let { ALBUM_COVER_URL + it.uri }
+                .setArtworkUri(album?.getCover(CoverSize.LARGE)?.let { app.musique.playback.resolveArtworkUrl(it.uri) }
                     ?.toUri())
                 .setIsPlayable(isPlayable)
                 .setIsBrowsable(isBrowsable)

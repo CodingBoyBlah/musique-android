@@ -4,7 +4,6 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -19,22 +18,16 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.C.AUDIO_CONTENT_TYPE_MUSIC
 import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player.REPEAT_MODE_ALL
 import androidx.media3.common.Player.REPEAT_MODE_OFF
-import androidx.media3.common.Player.REPEAT_MODE_ONE
 import androidx.media3.common.Player.STATE_IDLE
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
-import androidx.media3.session.MediaBrowser
-import androidx.media3.session.MediaController
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaStyleNotificationHelper
-import androidx.media3.session.SessionToken
 import app.musique.MainActivity
-import app.musique.MediaSessionConstants
 import app.musique.R
 import app.musique.core.SpClient
 import app.musique.core.model.SpotifyUri
@@ -47,9 +40,6 @@ import app.musique.playback.PlaybackStateHolder
 import app.musique.playback.Player
 import app.musique.playback.model.RepeatMode
 import app.musique.utils.CoilBitmapLoader
-import com.google.common.util.concurrent.ListenableFuture
-import com.google.common.util.concurrent.Futures
-import com.google.common.util.concurrent.MoreExecutors
 import dagger.hilt.android.AndroidEntryPoint
 import jakarta.inject.Inject
 import kotlinx.coroutines.CoroutineScope
@@ -57,7 +47,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -87,7 +76,6 @@ class PlaybackService : MediaLibraryService(),
         const val CHANNEL_ID = "outify_channel_01"
 
         const val EXTRA_REQUIRE_FOREGROUND = "app.musique.REQUIRE_FOREGROUND"
-        private const val FOREGROUND_START_GRACE_MS = 30_000L
 
         val TAG = PlaybackService::class.simpleName.toString()
 
@@ -105,6 +93,7 @@ class PlaybackService : MediaLibraryService(),
         ).apply {
             description = getString(R.string.media_playback_channel_desc)
             setShowBadge(false)
+            lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
         }
         val notificationManager = getSystemService(NotificationManager::class.java)
         notificationManager.createNotificationChannel(channel)
@@ -129,6 +118,9 @@ class PlaybackService : MediaLibraryService(),
     lateinit var playbackStateHolder: PlaybackStateHolder
 
     @Inject
+    lateinit var playbackPersistence: app.musique.playback.PlaybackPersistence
+
+    @Inject
     lateinit var spirc: SpircWrapper
 
     @Inject
@@ -144,12 +136,10 @@ class PlaybackService : MediaLibraryService(),
     lateinit var likedRepository: LikedRepository
 
     private var mediaLibrarySession: MediaLibrarySession? = null
-    private var selfBrowserFuture: ListenableFuture<MediaBrowser>? = null
     private val binder = MusicBinder()
     private val shuffleMutex = Mutex()
     private var shuffleEnabled = false
     private var notificationUpdateJob: Job? = null
-    private var foregroundStartJob: Job? = null
     private val playbackLocks by lazy { app.musique.playback.PlaybackLocks(this) }
 
     private val becomingNoisyListener = object : BroadcastReceiver() {
@@ -167,13 +157,22 @@ class PlaybackService : MediaLibraryService(),
         return result
     }
 
+    /**
+     * Immediately satisfies Android's 5-second startForegroundService() contract when started
+     * from background, then lets Media3's DefaultMediaNotificationProvider take over right away
+     * without ever suppressing onUpdateNotification().
+     */
     private fun satisfyForegroundStart() {
         if (isPlaybackOngoing) return
         try {
             val audio = playbackStateHolder.state.value.currentAudio
+            val subtitle = audio?.artists?.joinToString { it.name } ?: audio?.showName
             val notification = NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(audio?.name ?: getString(R.string.app_name))
+                .setContentText(subtitle)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
                 .setSilent(true)
                 .setOngoing(true)
                 .apply {
@@ -189,29 +188,10 @@ class PlaybackService : MediaLibraryService(),
                 notification,
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
             )
-            foregroundStartJob?.cancel()
-            foregroundStartJob = scope.launch {
-                delay(FOREGROUND_START_GRACE_MS)
-                foregroundStartJob = null
-                if (!isPlaybackOngoing) {
-                    Log.i("PlaybackTrace", "reason=foreground_start_timeout origin=service")
-                    ServiceCompat.stopForeground(this@PlaybackService, ServiceCompat.STOP_FOREGROUND_REMOVE)
-                    triggerNotificationUpdate()
-                }
-            }
+            triggerNotificationUpdate()
         } catch (e: Exception) {
             Log.w("PlaybackTrace", "reason=foreground_start_failed origin=service", e)
         }
-    }
-
-    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
-        // Keep the startup notification until Media3 can promote the session itself.
-        if (foregroundStartJob?.isActive == true && !startInForegroundRequired && !isPlaybackOngoing) return
-        if (startInForegroundRequired || isPlaybackOngoing) {
-            foregroundStartJob?.cancel()
-            foregroundStartJob = null
-        }
-        super.onUpdateNotification(session, startInForegroundRequired)
     }
 
     override fun onGetSession(controller: MediaSession.ControllerInfo): MediaLibrarySession? {
@@ -223,10 +203,12 @@ class PlaybackService : MediaLibraryService(),
         Log.i(TAG, "Starting PlaybackService")
         super.onCreate()
 
+        createNotificationChannel()
+
         setMediaNotificationProvider(
             DefaultMediaNotificationProvider.Builder(this)
                 .setChannelId(CHANNEL_ID)
-                .setChannelName(R.string.app_name)
+                .setChannelName(R.string.media_playback_channel)
                 .setNotificationId(NOTIFICATION_ID)
                 .build()
                 .apply {
@@ -234,10 +216,8 @@ class PlaybackService : MediaLibraryService(),
                 }
         )
 
-        player.setAudioAttributes(AUDIO_ATTRIBUTES, true)
         audioEffects.start()
-
-        createNotificationChannel()
+        player.addListener(this)
 
         mediaLibrarySessionCallback.apply {
             service = this@PlaybackService
@@ -247,29 +227,22 @@ class PlaybackService : MediaLibraryService(),
             toggleShuffle = ::toggleShuffle
         }
 
+        val launchIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+
         mediaLibrarySession = MediaLibrarySession.Builder(this, player, mediaLibrarySessionCallback)
             .setSessionActivity(
                 PendingIntent.getActivity(
                     this,
                     0,
-                    Intent(this, MainActivity::class.java),
-                    PendingIntent.FLAG_IMMUTABLE
+                    launchIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
             )
+            .setShowPlayButtonIfPlaybackIsSuppressed(true)
             .setBitmapLoader(CacheBitmapLoader(CoilBitmapLoader(scope, context = this)))
             .build()
-
-        val sessionToken = SessionToken(this, ComponentName(this, PlaybackService::class.java))
-        val browserFuture = MediaBrowser.Builder(this, sessionToken).buildAsync()
-        selfBrowserFuture = browserFuture
-        browserFuture.addListener({
-            if (!browserFuture.isCancelled) {
-                runCatching { browserFuture.get() }
-                    .onFailure { Log.w(TAG, "Media browser connection failed", it) }
-            }
-        }, MoreExecutors.directExecutor())
-
-        // Player acquires focus only for local output, never for a remote media session.
 
         scope.launch {
             playbackLocks.follow(playbackStateHolder, spirc.rebuildingPlayback)
@@ -290,6 +263,14 @@ class PlaybackService : MediaLibraryService(),
             becomingNoisyListener,
             IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
         )
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        playbackPersistence.flushBlocking(playbackStateHolder)
+        val p = mediaLibrarySession?.player
+        if (p == null || !p.playWhenReady || p.playbackState == STATE_IDLE) {
+            stopSelf()
+        }
     }
 
     private fun toggleLike() {
@@ -379,6 +360,7 @@ class PlaybackService : MediaLibraryService(),
 
         val repeatMode = state.repeatMode
         val shuffle = shuffleEnabled
+        val localReady = hasAudio && playbackStateHolder.localPlaybackAllowed
 
         notificationUpdateJob?.cancel()
         notificationUpdateJob = scope.launch {
@@ -387,55 +369,43 @@ class PlaybackService : MediaLibraryService(),
             } else {
                 likedDao.containsEpisode(audio.id)
             }
+            val repeatIcon = when (repeatMode) {
+                RepeatMode.NONE -> CommandButton.ICON_REPEAT_OFF
+                RepeatMode.ONE -> CommandButton.ICON_REPEAT_ONE
+                RepeatMode.ALL -> CommandButton.ICON_REPEAT_ALL
+            }
+            val repeatLabel = getString(
+                when (repeatMode) {
+                    RepeatMode.NONE -> R.string.repeat_mode_off
+                    RepeatMode.ONE -> R.string.repeat_mode_one
+                    RepeatMode.ALL -> R.string.repeat_mode_all
+                }
+            )
+            // Assign explicit Media3 slots so Android SystemUI & Xiaomi HyperIsland
+            // preserve standard [Prev] [Play/Pause] [Next] transport buttons cleanly.
             val buttons = listOf(
+                likeNotificationButton(
+                    isLiked = isLiked,
+                    enabled = localReady && audio.isTrack(),
+                    displayName = getString(R.string.like),
+                ),
                 shuffleNotificationButton(
                     enabled = shuffle,
-                    hasAudio = hasAudio && playbackStateHolder.localPlaybackAllowed,
+                    hasAudio = localReady,
                     displayName = getString(if (shuffle) R.string.shuffle_turn_off else R.string.shuffle_turn_on),
                 ),
-                CommandButton.Builder(
-                    when (isLiked) {
-                        true -> CommandButton.ICON_HEART_FILLED
-                        false -> CommandButton.ICON_HEART_UNFILLED
-                    }
-                )
-                    .setDisplayName(getString(R.string.like))
-                    .setSessionCommand(MediaSessionConstants.CommandToggleLike)
-                    .setEnabled(hasAudio && audio.isTrack())
-                    .build(),
-                CommandButton.Builder(CommandButton.ICON_RADIO)
-                    .setDisplayName(getString(R.string.start_radio))
-                    .setSessionCommand(MediaSessionConstants.CommandToggleStartRadio)
-                    .setEnabled(hasAudio && audio.isTrack())
-                    .build(),
-                CommandButton.Builder(
-                    when (repeatMode) {
-                        RepeatMode.NONE -> CommandButton.ICON_REPEAT_OFF
-                        RepeatMode.ONE -> CommandButton.ICON_REPEAT_ONE
-                        RepeatMode.ALL -> CommandButton.ICON_REPEAT_ALL
-                    }
-                )
-                    .setDisplayName(
-                        getString(
-                            when (player.repeatMode) {
-                                REPEAT_MODE_OFF -> R.string.repeat_mode_off
-                                REPEAT_MODE_ONE -> R.string.repeat_mode_one
-                                REPEAT_MODE_ALL -> R.string.repeat_mode_all
-                                else -> {
-                                    Log.w(
-                                        TAG,
-                                        "Unknown repeat mode for display name: ${player.repeatMode}"
-                                    )
-                                    R.string.repeat_mode_off
-                                }
-                            }
-                        )
-                    )
-                    .setSessionCommand(MediaSessionConstants.CommandToggleRepeatMode)
-                    .setEnabled(hasAudio && playbackStateHolder.localPlaybackAllowed)
-                    .build(),
+                repeatNotificationButton(
+                    icon = repeatIcon,
+                    enabled = localReady,
+                    displayName = repeatLabel,
+                ),
+                radioNotificationButton(
+                    enabled = localReady && audio.isTrack(),
+                    displayName = getString(R.string.start_radio),
+                ),
             )
             session.setMediaButtonPreferences(buttons)
+            triggerNotificationUpdate()
             Log.i(TAG, "Updated notification with ${buttons.size} buttons, isLiked=$isLiked")
         }
     }
@@ -454,6 +424,11 @@ class PlaybackService : MediaLibraryService(),
         if (playbackState == STATE_IDLE) {
             Log.i(TAG, "Playback idling")
         }
+        triggerNotificationUpdate()
+    }
+
+    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+        triggerNotificationUpdate()
     }
 
     override fun onRepeatModeChanged(repeatMode: Int) {
@@ -465,16 +440,14 @@ class PlaybackService : MediaLibraryService(),
     }
 
     override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
-        if (!playbackStateHolder.localPlaybackAllowed) return
-        player.shuffleModeEnabled = shuffleModeEnabled
+        shuffleEnabled = shuffleModeEnabled
+        updateNotification()
     }
 
     override fun onDestroy() {
         Log.i(TAG, "Terminating PlaybackService")
-
-        // Disconnect the self browser before the session it is bound to goes away.
-        selfBrowserFuture?.let { MediaController.releaseFuture(it) }
-        selfBrowserFuture = null
+        playbackPersistence.flushBlocking(playbackStateHolder)
+        player.removeListener(this)
 
         mediaLibrarySession?.run {
             if (playbackStateHolder.localPlaybackAllowed) player.stop()
