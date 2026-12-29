@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -32,7 +33,29 @@ import app.musique.ui.components.rememberSmartImageRequest
 import app.musique.ui.theme.MusiqueDimens
 import coil3.compose.rememberAsyncImagePainter
 
-/** One decoded cover shared by the sharp image and its soft continuation behind the title. */
+private data class BlurPass(val divisor: Int, val radius: Dp, val start: Float, val end: Float)
+
+private val coverBlurs = listOf(
+    BlurPass(8, 5.dp, 0.73f, 1f),
+    BlurPass(4, 2.dp, 0.68f, 0.965f),
+)
+
+// Sample a smoothstep curve so the fade starts and finishes with a flat slope.
+private fun Size.coverFade(end: Float, startFraction: Float, endFraction: Float): Brush {
+    val radius = end * 3f
+    val stops = Array(33) { index ->
+        val t = index / 32f
+        val y = lerp(startFraction, endFraction, t)
+        (2f + y) / 3f to Color.Black.copy(alpha = t * t * (3f - 2f * t))
+    }
+    return Brush.radialGradient(
+        *stops,
+        center = Offset(width / 2f, -2f * end),
+        radius = radius,
+    )
+}
+
+/** The sharp cover and its Gaussian blur levels share a single decoded image and crop. */
 @Composable
 internal fun NowPlayingArtwork(
     artworkUrl: String?,
@@ -68,41 +91,36 @@ internal fun NowPlayingArtwork(
             .wrapContentSize(Alignment.TopStart, unbounded = true)
             .requiredSize(fullSize),
     ) {
-        // Blur at quarter resolution. The colour outlasts the detail, so the cover never
-        // ends in a horizontal seam. Older devices use the curved mask alone.
+        // Crossfade through two GPU blur radii. Only the render resolution changes.
+        // Align both axes to the exact cover bounds, including fractional pixel rounding.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val washSize = minOf(titleTop + 66.dp, fullSize * 1.35f)
-            Image(
-                painter = painter,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                colorFilter = filter,
-                modifier = Modifier
-                    .requiredSize(washSize / 4)
-                    .graphicsLayer {
-                        transformOrigin = TransformOrigin(0f, 0f)
-                        scaleX = 4f
-                        scaleY = 4f
-                        translationX = (containerWidth - washSize).toPx() / 2f
-                        alpha = feather()
-                        compositingStrategy = CompositingStrategy.Offscreen
-                    }
-                    .drawWithCache {
-                        val wash = Brush.verticalGradient(
-                            0f to Color.Black,
-                            0.62f to Color.Black,
-                            0.75f to Color.Black.copy(alpha = 0.86f),
-                            0.84f to Color.Black.copy(alpha = 0.42f),
-                            0.94f to Color.Black.copy(alpha = 0.06f),
-                            1f to Color.Transparent,
-                        )
-                        onDrawWithContent {
-                            drawContent()
-                            drawRect(wash, blendMode = BlendMode.DstIn)
+            for (pass in coverBlurs) {
+                Image(
+                    painter = painter,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    colorFilter = filter,
+                    modifier = Modifier
+                        .requiredSize(fullSize / pass.divisor)
+                        .graphicsLayer {
+                            transformOrigin = TransformOrigin(0f, 0f)
+                            scaleX = fullSize.roundToPx() / size.width
+                            scaleY = scaleX
+                            translationX = (containerWidth - fullSize).toPx() / 2f
+                            alpha = feather()
+                            compositingStrategy = CompositingStrategy.Offscreen
                         }
-                    }
-                    .blur(5.dp),
-            )
+                        .drawWithCache {
+                            val end = size.height * (titleTop / fullSize).coerceIn(0.01f, 1f)
+                            val mask = size.coverFade(end, pass.start, pass.end)
+                            onDrawWithContent {
+                                drawContent()
+                                drawRect(mask, blendMode = BlendMode.DstOut)
+                            }
+                        }
+                        .blur(pass.radius),
+                )
+            }
         }
 
         Box(
@@ -129,18 +147,10 @@ internal fun NowPlayingArtwork(
                         listOf(Color.Black.copy(alpha = 0.44f), Color.Transparent),
                         endY = statusTop.toPx() + 42.dp.toPx(),
                     )
-                    // An off-centre arc keeps the middle sharp a little longer than the sides.
                     val end = titleTop.toPx().coerceIn(1f, size.height)
-                    val mask = Brush.radialGradient(
-                        0.80f to Color.Transparent,
-                        0.84f to Color.Black.copy(alpha = 0.06f),
-                        0.88f to Color.Black.copy(alpha = 0.29f),
-                        0.92f to Color.Black.copy(alpha = 0.69f),
-                        0.96f to Color.Black.copy(alpha = 0.95f),
-                        1f to Color.Black,
-                        center = Offset(size.width * 0.43f, -end * 0.48f),
-                        radius = end * 1.48f,
-                    )
+                    val mask = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        size.coverFade(end, 0.62f, 0.91f)
+                    } else size.coverFade(end, 0.66f, 1f)
                     onDrawWithContent {
                         drawContent()
                         val opacity = feather()

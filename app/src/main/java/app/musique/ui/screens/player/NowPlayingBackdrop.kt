@@ -1,5 +1,6 @@
 package app.musique.ui.screens.player
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -8,6 +9,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageShader
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.tooling.preview.Preview
 import app.musique.data.setting.LocalUiSettings
@@ -16,6 +21,21 @@ import app.musique.ui.theme.MeshBackdrop
 import app.musique.ui.theme.MeshColor
 import app.musique.ui.theme.shadeForWhiteText
 import kotlin.math.min
+import kotlin.random.Random
+
+// Dither at screen resolution, after scaling and shading the mesh. A fixed pattern
+// breaks up 8-bit colour bands without flickering when the backdrop moves.
+private val backdropDither by lazy {
+    val side = 128
+    val random = Random(42)
+    val pixels = IntArray(side * side) {
+        val alpha = random.nextInt(4)
+        val rgb = if (random.nextBoolean()) 0xffffff else 0
+        (alpha shl 24) or rgb
+    }
+    val tile = Bitmap.createBitmap(pixels, side, side, Bitmap.Config.ARGB_8888)
+    ShaderBrush(ImageShader(tile.asImageBitmap(), TileMode.Repeated, TileMode.Repeated))
+}
 
 /**
  * The room the record plays in, as on the desktop app: a moving mesh of the cover's colours
@@ -61,6 +81,7 @@ fun NowPlayingBackdrop(
                             1f to Color.Black.copy(alpha = min(0.9f, shade + 0.1f)),
                         ),
                     )
+                    drawRect(backdropDither)
                 },
         )
     }
