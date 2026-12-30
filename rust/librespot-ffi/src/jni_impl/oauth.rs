@@ -5,10 +5,7 @@ use jni::{
     objects::{JClass, JObject, JString},
     sys::{jboolean, jstring},
 };
-use librespot_core::authentication::Credentials;
-use oauth2::url::Url;
-
-use crate::session::with_session;
+use librespot_core::{authentication::Credentials, cache::Cache};
 
 // Checks for cached credentials. Does NOT use Session
 #[unsafe(no_mangle)]
@@ -27,7 +24,7 @@ pub extern "system" fn Java_app_musique_core_AuthManager_hasCachedCredentials(
     (dir.join("native_oauth.json").is_file() || dir.join("credentials.json").is_file()) as jboolean
 }
 
-// Returns the auth URL for OAuth flow
+// Returns a fresh Spotify OAuth PKCE authorization URL (never depends on Session)
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_musique_core_AuthManager_getAuthorizationURL(
     env: JNIEnv,
@@ -35,29 +32,14 @@ pub extern "system" fn Java_app_musique_core_AuthManager_getAuthorizationURL(
 ) -> jstring {
     let rt = crate::network_rt();
 
-    let auth_url_opt: Option<Url> = match with_session(|session| {
-        rt.block_on(async move {
-            match crate::oauth::setup_oauth_session(&session) {
-                Some(mutex) => {
-                    let guard = mutex.lock().await;
-                    Some(guard.auth_url().clone())
-                }
-                None => None,
-            }
-        })
-    }) {
-        Ok(val) => val,
+    let auth_url = match rt.block_on(crate::oauth::create_authorization_url()) {
+        Ok(u) => u,
         Err(e) => {
-            error!("with_session failed for get_authorization_url: {e}");
-            None
-        }
-    };
-
-    let auth_url = match auth_url_opt {
-        Some(u) => u,
-        None => {
-            warn!("oauth session setup failed");
-            return std::ptr::null_mut();
+            error!("oauth authorization url creation failed: {e}");
+            return env
+                .new_string("")
+                .map(JString::into_raw)
+                .unwrap_or(std::ptr::null_mut());
         }
     };
 
@@ -87,18 +69,7 @@ pub extern "system" fn Java_app_musique_core_AuthManager_handleOAuthCode(
 
     let rt = crate::network_rt();
 
-    let session_mutex = match crate::oauth::OAUTH_SESSION.get() {
-        Some(m) => m,
-        None => {
-            error!("oauth session not initialized for handle_oauth_code");
-            return make_error_json(&env, "authentication", "OAuth session not initialized");
-        }
-    };
-
-    let token = match rt.block_on(async {
-        let mut guard = session_mutex.lock().await;
-        guard.get_access_token(code).await
-    }) {
+    let token = match rt.block_on(crate::oauth::exchange_code(code)) {
         Ok(tok) => tok,
         Err(e) => {
             error!("get_access_token failed: {e}");
@@ -120,27 +91,36 @@ pub extern "system" fn Java_app_musique_core_AuthManager_handleOAuthCode(
         expires_in_secs,
     );
 
-    if let Err(e) = rt.block_on(async {
-        let guard = session_mutex.lock().await;
-        if let Some(cache) = guard.session.cache() {
-            let cred = Credentials::with_access_token(&token.access_token);
-            cache.save_credentials(&cred);
-        } else {
-            warn!("session has no cache for credential persistence");
+    // Also persist credentials.json directly into FILES_DIR so catalog Session
+    // authentication does not depend on any pre-existing Session instance.
+    if let Some(files_dir) = crate::FILES_DIR.get() {
+        match Cache::new(Some(files_dir), None, None, None) {
+            Ok(cache) => {
+                let cred = Credentials::with_access_token(&token.access_token);
+                cache.save_credentials(&cred);
+            }
+            Err(e) => {
+                warn!("direct credential cache open failed: {e}");
+            }
         }
-        Ok::<(), ()>(())
-    }) {
-        warn!("credential save to cache failed: {e:?}");
+    } else {
+        warn!("FILES_DIR unset while persisting OAuth credentials");
     }
+
+    crate::session::clear_cached_username();
+    crate::spirc::on_oauth_login_succeeded();
 
     make_success_json(&env)
 }
 
 fn make_error_json(env: &JNIEnv, error_type: &str, message: &str) -> jstring {
-    let json = format!(
-        r#"{{"error":{{"type":"{}","message":"{}"}}}}"#,
-        error_type, message
-    );
+    let json = serde_json::json!({
+        "error": {
+            "type": error_type,
+            "message": message,
+        }
+    })
+    .to_string();
     match env.new_string(json) {
         Ok(s) => s.into_raw(),
         Err(_) => std::ptr::null_mut(),
@@ -174,6 +154,7 @@ fn classify_oauth_error(err: &librespot_core::Error) -> &'static str {
 #[unsafe(export_name = "Java_app_musique_core_AuthManager_logout")]
 pub extern "system" fn logout(_env: JNIEnv, _class: JClass) -> jboolean {
     crate::native::clear_on_logout();
+    crate::session::clear_on_logout();
 
     let Some(dir) = crate::FILES_DIR.get() else {
         return 1;

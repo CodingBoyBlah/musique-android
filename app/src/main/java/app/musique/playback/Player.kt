@@ -54,7 +54,7 @@ class Player @Inject constructor(
             application.applicationContext,
             object : PlayerEventCallback {
                 override fun onTrackChange(spotify_uri: String, json_str: String) {
-                    val generation = stateHolder.captureLocalEvent() ?: return
+                    val generation = stateHolder.ensureLocalEvent() ?: return
                     val audio = decodeAudio(spotify_uri, json_str) ?: return
                     scope.launch {
                         if (stateHolder.acceptsLocalEvent(generation)) stateHolder.setAudio(audio)
@@ -66,7 +66,7 @@ class Player @Inject constructor(
                     position_ms: Long,
                     json_raw: String
                 ) {
-                    val generation = stateHolder.captureLocalEvent() ?: return
+                    val generation = stateHolder.ensureLocalEvent() ?: return
                     val heardMs = engine.anchorPosition(position_ms)
                     val sampledAt = System.currentTimeMillis()
                     // The native dispatcher is ordered. Decode off the UI thread and only
@@ -82,8 +82,7 @@ class Player @Inject constructor(
 
                 override fun onPlayingStatus(playing: Boolean) {
                     Log.i("PlaybackTrace", "librespot playing=$playing (intent canPlay=${stateHolder.playbackIntent.canPlay} local=${stateHolder.localPlaybackAllowed})")
-                    val generation = stateHolder.captureLocalEvent()
-                    if (!stateHolder.localPlaybackAllowed) { engine.pause(); return }
+                    val generation = stateHolder.ensureLocalEvent() ?: run { engine.pause(); return }
                     if (!playing && isForeignPauseAfterPlay()) {
                         // Keep the output running from its buffer; librespot resumes a moment later.
                         Log.i("Player", "ignoring a pause from another device right after Play")
@@ -113,7 +112,7 @@ class Player @Inject constructor(
                 }
 
                 override fun onShuffleChanged(shuffle: Boolean) {
-                    val generation = stateHolder.captureLocalEvent()
+                    val generation = stateHolder.ensureLocalEvent() ?: return
                     scope.launch {
                         if (!stateHolder.acceptsLocalEvent(generation)) return@launch
                         stateHolder.setShuffleEnabled(shuffle)
@@ -124,7 +123,7 @@ class Player @Inject constructor(
                 }
 
                 override fun onRepeatChanged(context: Boolean, track: Boolean) {
-                    val generation = stateHolder.captureLocalEvent()
+                    val generation = stateHolder.ensureLocalEvent() ?: return
                     scope.launch {
                         if (!stateHolder.acceptsLocalEvent(generation)) return@launch
                         stateHolder.setRepeatMode(RepeatMode.fromSettings(context, track))

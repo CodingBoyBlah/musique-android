@@ -354,14 +354,8 @@ fn local_fallback_roster() -> ConnectDevices {
 }
 
 fn current_collection_session() -> CollectionSession {
-    if let Ok(session) = crate::session::with_session(Clone::clone) {
-        let account = session.username();
-        if !account.is_empty() && account != "UNKNOWN" {
-            return CollectionSession {
-                account_id: account,
-                session_id: session.session_id(),
-            };
-        }
+    if let Ok(Ok(identity)) = crate::session::with_session(crate::collection_session::identity) {
+        return identity;
     }
     CollectionSession {
         account_id: token::cached_username().unwrap_or_else(|| "native".to_string()),
@@ -1452,5 +1446,30 @@ mod tests {
         assert_eq!(p.varint(11), Some(180_000));
         assert_eq!(p.varint(13), Some(0)); // not paused
         assert_eq!(p.all_bytes(20).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn current_collection_session_uses_immutable_instance_id() {
+        crate::session::init_session_container();
+        let session = librespot_core::Session::with_handle(
+            Default::default(),
+            None,
+            tokio::runtime::Handle::current(),
+        );
+        session.set_username("listener");
+        session.set_session_id("transient-playback-id");
+        {
+            let mut guard = crate::session::SESSION.get().unwrap().write().unwrap();
+            *guard = Some(session.clone());
+        }
+
+        let got = current_collection_session();
+        let expected = crate::collection_session::identity(&session).unwrap();
+        assert_eq!(got, expected);
+        assert_ne!(got.session_id, "transient-playback-id");
+
+        // Clean up global session slot for other unit tests.
+        let mut guard = crate::session::SESSION.get().unwrap().write().unwrap();
+        *guard = None;
     }
 }

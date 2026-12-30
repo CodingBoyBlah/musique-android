@@ -119,7 +119,7 @@ static METADATA_CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new(
 
 static WANT_PLAYING: AtomicBool = AtomicBool::new(false);
 static BUFFERING: AtomicBool = AtomicBool::new(false);
-static LOCAL_ACTIVE: AtomicBool = AtomicBool::new(true);
+static LOCAL_ACTIVE: AtomicBool = AtomicBool::new(false);
 static VOLUME: AtomicU32 = AtomicU32::new(65535);
 static POSITION_LOOP_STARTED: AtomicBool = AtomicBool::new(false);
 static LAST_RESUME_HIT: AtomicBool = AtomicBool::new(false);
@@ -242,6 +242,15 @@ pub fn set_local_active(active: bool) {
                 vec![],
             );
         }
+    }
+}
+
+/// Marks this device locally active and unconditionally emits `METHOD_DEVICE_ACTIVE`
+/// so late-registered Kotlin listeners or explicit `Spirc.activate()` calls never miss it.
+pub fn force_local_active() {
+    LOCAL_ACTIVE.store(true, Ordering::SeqCst);
+    if let Some(cb) = device_cb() {
+        dispatch(cb, METHOD_DEVICE_ACTIVE, vec![]);
     }
 }
 

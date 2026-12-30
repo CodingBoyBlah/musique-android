@@ -153,6 +153,8 @@ class PlaybackService : MediaLibraryService(),
         val result = super.onStartCommand(intent, flags, startId)
         if (intent?.getBooleanExtra(EXTRA_REQUIRE_FOREGROUND, false) == true) {
             satisfyForegroundStart()
+        } else if (mediaLibrarySession != null && playbackStateHolder.state.value.currentAudio != null) {
+            triggerNotificationUpdate()
         }
         return result
     }
@@ -231,7 +233,7 @@ class PlaybackService : MediaLibraryService(),
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
 
-        mediaLibrarySession = MediaLibrarySession.Builder(this, player, mediaLibrarySessionCallback)
+        val session = MediaLibrarySession.Builder(this, player, mediaLibrarySessionCallback)
             .setSessionActivity(
                 PendingIntent.getActivity(
                     this,
@@ -243,6 +245,11 @@ class PlaybackService : MediaLibraryService(),
             .setShowPlayButtonIfPlaybackIsSuppressed(true)
             .setBitmapLoader(CacheBitmapLoader(CoilBitmapLoader(scope, context = this)))
             .build()
+        mediaLibrarySession = session
+        // CRITICAL: MediaLibrarySession.Builder.build() does NOT register the session with
+        // MediaSessionService; addSession() is required so DefaultMediaNotificationProvider
+        // publishes the standard MediaStyle notification and Xiaomi HyperIsland picks it up.
+        addSession(session)
 
         scope.launch {
             playbackLocks.follow(playbackStateHolder, spirc.rebuildingPlayback)
@@ -250,11 +257,21 @@ class PlaybackService : MediaLibraryService(),
 
         scope.launch {
             combine(
-                playbackStateHolder.state.map { Triple(it.currentAudio, it.repeatMode, it.shuffleEnabled) }.distinctUntilChanged(),
+                playbackStateHolder.state.map {
+                    listOf(
+                        it.owner,
+                        it.currentAudio?.uri,
+                        it.currentAudio?.name,
+                        it.isPlaying,
+                        it.repeatMode,
+                        it.shuffleEnabled,
+                    )
+                }.distinctUntilChanged(),
                 settings.shuffleEnabled.distinctUntilChanged(),
-            ) { playback, shuffle -> playback to shuffle }
-                .collect { (playback, shuffle) ->
-                    shuffleEnabled = if (playbackStateHolder.localPlaybackAllowed) shuffle else playback.third
+            ) { _, shuffle -> shuffle }
+                .collect { shuffle ->
+                    val playback = playbackStateHolder.state.value
+                    shuffleEnabled = if (playbackStateHolder.localPlaybackAllowed) shuffle else playback.shuffleEnabled
                     updateNotification()
                 }
         }
@@ -450,6 +467,7 @@ class PlaybackService : MediaLibraryService(),
         player.removeListener(this)
 
         mediaLibrarySession?.run {
+            removeSession(this)
             if (playbackStateHolder.localPlaybackAllowed) player.stop()
             // Hilt shares the player with offline playback for the lifetime of the process.
             // Releasing it here permanently cancels its collectors and JNI callbacks.

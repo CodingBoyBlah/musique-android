@@ -440,9 +440,9 @@ fn resolve_known_username(existing: &str) -> String {
     crate::session::get_username().unwrap_or_default()
 }
 
-/// Update cached username once discovered (e.g. from AP WELCOME packet).
+/// Update cached username once discovered (e.g. from AP WELCOME packet or catalog Session).
 pub async fn note_username(username: &str) {
-    if username.is_empty() {
+    if username.is_empty() || username == "UNKNOWN" {
         return;
     }
     let mut cached = CACHED.lock().await;
@@ -450,6 +450,20 @@ pub async fn note_username(username: &str) {
         if c.username.is_empty() {
             c.username = username.to_string();
         }
+    }
+    drop(cached);
+    if let Some(dir) = crate::FILES_DIR.get().cloned() {
+        let uname = username.to_string();
+        let _ = tokio::task::spawn_blocking(move || {
+            let path = oauth_file(&dir);
+            if let Some(mut grant) = read_oauth_file(&path) {
+                if grant.username.is_empty() {
+                    grant.username = uname;
+                    write_oauth_file(&path, &grant);
+                }
+            }
+        })
+        .await;
     }
 }
 

@@ -986,6 +986,158 @@ fn bitrate_to_kbps(b: Bitrate) -> u32 {
     }
 }
 
+static CATALOG_CONNECT_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+
+/// Connects and authenticates the background catalog `librespot-core::Session`
+/// (Home, Search, Library, Collection deltas, Jam, Downloads, listening history)
+/// with bounded retries and automatic fallback to `native::token::bearer()` so
+/// an expired `auth_type = 3` `credentials.json` or cold mobile wake-up never
+/// strands the catalog in an unauthenticated state.
+pub async fn connect_catalog_session_with_retries(notify_on_connect: bool) -> Result<(), String> {
+    let _guard = CATALOG_CONNECT_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+
+    if crate::session::is_authenticated() {
+        return Ok(());
+    }
+
+    let settings = current_settings();
+    let delays_ms = [0u64, 500, 1_000, 2_000, 4_000, 6_000];
+    let mut last_err = "no Spotify credentials available".to_string();
+
+    for (attempt, delay_ms) in delays_ms.iter().enumerate() {
+        if *delay_ms > 0 {
+            tokio::time::sleep(Duration::from_millis(*delay_ms)).await;
+        }
+
+        if crate::session::is_authenticated() {
+            return Ok(());
+        }
+
+        if !crate::native::token::has_credentials() {
+            return Err("no cached credentials".to_string());
+        }
+
+        // Ensure we have a valid, non-invalidated Session instance before connecting.
+        let need_init = match with_session(|s| s.is_invalid()) {
+            Ok(invalid) => invalid,
+            Err(_) => true,
+        };
+        if need_init {
+            if let Err(e) = crate::session::initialize_session().await {
+                last_err = format!("session init failed: {e}");
+                warn!("catalog session init attempt {} failed: {e}", attempt + 1);
+                continue;
+            }
+        }
+
+        let Ok(session) = with_session(|s| s.clone()) else {
+            last_err = "session unavailable".to_string();
+            continue;
+        };
+
+        // On the first attempt try cached credentials.json; if absent or refused
+        // (e.g. expired auth_type=3 token), fall back immediately to our native
+        // OAuth PKCE bearer (which auto-refreshes via refresh_token!) and cache=true
+        // so librespot upgrades credentials.json to reusable auth_type=1.
+        let mut connected = false;
+        if attempt == 0 {
+            if let Some(cred) = session.cache().and_then(|c| c.credentials()) {
+                match session.connect(cred, true).await {
+                    Ok(()) => connected = true,
+                    Err(e) => {
+                        warn!("catalog session cached credentials connect failed: {e}");
+                        last_err = e.to_string();
+                    }
+                }
+            }
+        }
+
+        if !connected {
+            let bearer_res = if attempt == 0 {
+                crate::native::token::bearer().await
+            } else {
+                match crate::native::token::refresh_bearer().await {
+                    Ok(b) => Ok(b),
+                    Err(_) => crate::native::token::bearer().await,
+                }
+            };
+            let bearer = match bearer_res {
+                Ok(b) => b,
+                Err(e) => {
+                    last_err = format!("native bearer unavailable: {e}");
+                    warn!("catalog session bearer fetch attempt {} failed: {e}", attempt + 1);
+                    continue;
+                }
+            };
+
+            // If the earlier cached-credential connect invalidated `session`, mint a fresh one.
+            let fresh_session = if session.is_invalid() {
+                if let Err(e) = crate::session::initialize_session().await {
+                    last_err = format!("session re-init failed: {e}");
+                    continue;
+                }
+                match with_session(|s| s.clone()) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        last_err = e.to_string();
+                        continue;
+                    }
+                }
+            } else {
+                session
+            };
+
+            let cred = Credentials::with_access_token(&bearer.token);
+            match fresh_session.connect(cred, true).await {
+                Ok(()) => {
+                    finalize_catalog_session(&fresh_session, settings.bitrate, notify_on_connect).await;
+                    return Ok(());
+                }
+                Err(e) => {
+                    last_err = e.to_string();
+                    warn!(
+                        "catalog session bearer connect attempt {} failed: {e}",
+                        attempt + 1
+                    );
+                    continue;
+                }
+            }
+        } else {
+            finalize_catalog_session(&session, settings.bitrate, notify_on_connect).await;
+            return Ok(());
+        }
+    }
+
+    error!("catalog session connect exhausted retries: {last_err}");
+    Err(last_err)
+}
+
+async fn finalize_catalog_session(session: &Session, bitrate: Bitrate, notify_on_connect: bool) {
+    if let Some(tracker) = crate::listening::tracker() {
+        tracker.set_session(session.clone(), bitrate);
+    }
+    if let Err(e) = crate::jam_runtime::initialize(session) {
+        warn!("cannot start Jam listener: {e}");
+    }
+    // Start passive dealer ONLY for collection deltas & Jam updates (no Spirc!).
+    if let Err(e) = session.dealer().start().await {
+        warn!("catalog dealer start failed: {e}");
+    }
+    let username = session.username();
+    if !username.is_empty() && username != "UNKNOWN" {
+        crate::native::token::note_username(&username).await;
+        let _ = crate::downloads::set_account(Some(&username));
+    }
+    info!("catalog session connected and authenticated (user={username})");
+    if notify_on_connect {
+        // Wake CollectionSyncCoordinator, UserProfileCache, and ConnectPlaybackMonitor immediately!
+        crate::session::notify_restarted();
+    }
+}
+
 /// Connects the non-playback catalog `librespot-core::Session` in the background
 /// for Home, Search, Library, Collection deltas, Jam, Downloads, and listening
 /// history — WITHOUT launching `librespot-connect::Spirc` or `librespot-playback::Player`.
@@ -993,35 +1145,29 @@ pub fn connect_catalog_session_background() {
     let Some(rt) = crate::TOKIO_RUNTIME.get() else {
         return;
     };
-    let settings = current_settings();
-    rt.spawn(async move {
-        let Ok(session) = with_session(|s| s.clone()) else {
-            return;
-        };
-        let Some(credentials) = session.cache().and_then(|c| c.credentials()) else {
+    rt.spawn(async {
+        if !crate::native::token::has_credentials() {
             debug!("catalog session: no cached credentials yet");
             return;
-        };
-        if let Err(e) = session.connect(credentials, true).await {
-            warn!("catalog session background connect failed (native playback unaffected): {e}");
-            return;
         }
-        if let Some(tracker) = crate::listening::tracker() {
-            tracker.set_session(session.clone(), settings.bitrate);
+        if let Err(e) = connect_catalog_session_with_retries(true).await {
+            warn!("catalog session background connect deferred (native playback unaffected): {e}");
         }
-        if let Err(e) = crate::jam_runtime::initialize(&session) {
-            warn!("cannot start Jam listener: {e}");
-        }
-        // Start passive dealer ONLY for collection deltas & Jam updates (no Spirc!).
-        if let Err(e) = session.dealer().start().await {
-            warn!("catalog dealer start failed: {e}");
-        }
-        let username = session.username();
-        if !username.is_empty() && username != "UNKNOWN" {
-            crate::native::token::note_username(&username).await;
-            let _ = crate::downloads::set_account(Some(&username));
-        }
-        info!("catalog session connected in background");
+    });
+}
+
+/// Called immediately after OAuth PKCE code exchange succeeds so the catalog
+/// session, native AP, and Spotify Connect dealer come online right away.
+pub fn on_oauth_login_succeeded() {
+    let Some(rt) = crate::TOKIO_RUNTIME.get() else {
+        return;
+    };
+    rt.spawn(async {
+        crate::native::ap::reset().await;
+        crate::native::connect::apply_enabled(crate::native::connect::is_enabled());
+        crate::native::connect::reconnect_on_network_change();
+        let _ = crate::session::rebuild_all("login").await;
+        crate::native::player::warmup().await;
     });
 }
 
@@ -1068,7 +1214,8 @@ pub fn teardown_runtime(reason: &str) {
 }
 
 /// Applies updated playback settings live to the native engine without
-/// interrupting local playback; refreshes network pools if requested.
+/// interrupting local playback; refreshes network pools and reconnects the
+/// catalog `Session` on login/retry/recovery or whenever unauthenticated.
 pub async fn request_restart(reason: &str) -> Result<(), String> {
     RESTART_REQUESTS.fetch_add(1, Ordering::Relaxed);
     let settings = current_settings();
@@ -1081,9 +1228,33 @@ pub async fn request_restart(reason: &str) -> Result<(), String> {
         device_name: settings.device_name,
         connect_enabled,
     });
-    if reason.contains("network") || reason.contains("reconnect") || reason.contains("session") {
+
+    let is_login_or_manual = reason.contains("login")
+        || reason.contains("requested")
+        || reason.contains("retry")
+        || reason.contains("recovery");
+    let is_network_or_session =
+        reason.contains("network") || reason.contains("reconnect") || reason.contains("session");
+
+    if is_network_or_session {
         crate::native::on_network_changed();
+    } else if is_login_or_manual {
+        crate::native::ap::reset().await;
+        crate::native::connect::apply_enabled(connect_enabled);
+        crate::native::connect::reconnect_on_network_change();
     }
+
+    if crate::native::token::has_credentials()
+        && (!crate::session::is_authenticated() || reason.contains("login") || is_network_or_session)
+    {
+        REBUILDS.fetch_add(1, Ordering::Relaxed);
+        let _ = crate::session::rebuild_all(reason).await;
+    }
+
+    if is_login_or_manual {
+        crate::native::player::warmup().await;
+    }
+
     set_state(SpircState::Ready);
     Ok(())
 }

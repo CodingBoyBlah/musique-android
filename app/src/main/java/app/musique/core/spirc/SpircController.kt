@@ -211,6 +211,10 @@ class SpircController @Inject constructor(
             }
 
             override fun onRestarted() {
+                // Cancel any sleeping pre-login recovery backoff in CollectionSyncCoordinator so
+                // the freshly authenticated catalog session activates UserProfileCache, Library,
+                // and ConnectPlaybackMonitor immediately.
+                collectionSync.pause()
                 finishRuntimeInitialization()
             }
 

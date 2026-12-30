@@ -77,11 +77,14 @@ class OutifyApplication : Application(), SingletonImageLoader.Factory {
     @Inject
     lateinit var playbackStateHolder: app.musique.playback.PlaybackStateHolder
 
-    /** Offline downloads; started after the native library is initialised. */
+    /** Offline downloads & eager audio engine; started after the native library is initialised. */
     @Inject
     lateinit var downloadManager: dagger.Lazy<app.musique.core.downloads.DownloadManager>
     @Inject
     lateinit var offlinePlayback: dagger.Lazy<app.musique.core.downloads.OfflinePlayback>
+    @UnstableApi
+    @Inject
+    lateinit var player: dagger.Lazy<app.musique.playback.Player>
 
     // context.imageLoader must resolve to the Hilt loader so there is one memory and disk cache.
     // An entry point works even if Coil asks before field injection has run.
@@ -114,6 +117,14 @@ class OutifyApplication : Application(), SingletonImageLoader.Factory {
 
         appScope.launch {
             LibrespotFfi.libInit(applicationContext)
+            if (libraryLoaded) {
+                // Materialize Player + AudioEngine on the main thread (SimpleBasePlayer requires
+                // mainLooper) BEFORE warmNativeFromSaved or any track load runs, so Rust's
+                // PCM ByteBuffer and PlayerEventCallback are registered from frame 1.
+                withContext(Dispatchers.Main.immediate) {
+                    player.get()
+                }
+            }
             if (libraryLoaded && restored != null) {
                 playbackPersistence.warmNativeFromSaved(restored)
             }

@@ -77,6 +77,35 @@ class PlaybackStateHolder @Inject constructor() {
     }
 
     fun captureLocalEvent(): Long? = state.value.takeIf { it.owner == PlaybackOwner.LOCAL }?.localGeneration
+
+    /**
+     * Captures the local playback generation for an incoming native engine event.
+     * Promotes `UNKNOWN -> LOCAL` so early native playback events on startup or
+     * right after login are never silently dropped, while still rejecting events
+     * whenever a REMOTE Connect device owns playback.
+     */
+    fun ensureLocalEvent(): Long? {
+        val current = _state.value
+        if (current.owner == PlaybackOwner.LOCAL) return current.localGeneration
+        if (current.owner == PlaybackOwner.REMOTE) return null
+        var gen = 0L
+        _state.update { old ->
+            if (old.owner == PlaybackOwner.REMOTE) return@update old
+            if (old.owner == PlaybackOwner.LOCAL) {
+                gen = old.localGeneration
+                old
+            } else {
+                gen = localGeneration.incrementAndGet()
+                old.copy(
+                    owner = PlaybackOwner.LOCAL,
+                    isActiveDevice = true,
+                    localGeneration = gen,
+                )
+            }
+        }
+        return if (gen != 0L) gen else null
+    }
+
     fun acceptsLocalEvent(generation: Long?): Boolean = generation != null && captureLocalEvent() == generation
 
     /** Native decoder setters must never mutate another device's presentation. */

@@ -397,7 +397,7 @@ pub extern "system" fn Java_app_musique_core_spirc_Spirc_activate(
     _this: JClass,
 ) -> jboolean {
     guard("Spirc.activate", 0, || {
-        native::player::set_local_active(true);
+        native::player::force_local_active();
         native::connect::poke();
         1
     })
@@ -410,7 +410,7 @@ pub extern "system" fn Java_app_musique_core_spirc_Spirc_automaticTransfer(
     _force_smart: jboolean,
 ) -> jboolean {
     guard("Spirc.automaticTransfer", 0, || {
-        native::player::set_local_active(true);
+        native::player::force_local_active();
         native::connect::poke();
         1
     })

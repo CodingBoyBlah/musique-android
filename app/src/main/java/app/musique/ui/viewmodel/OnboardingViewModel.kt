@@ -68,22 +68,49 @@ class OnboardingViewModel @Inject constructor(
     }
 
     fun startPlaybackAuth(context: Context) {
-        OAuthService.start(context)
-
-        serverManager.start(onCodeReceived = { code, state ->
-            OAuthService.stop(context)
-            val result = authManager.handleOAuthCode(code, state)
-            val isSuccess = result.contains("\"success\":true")
-            if (isSuccess) {
-                refreshState()
-                viewModelScope.launch { AuthStateEventBus.emitPlaybackLoggedIn() }
-                spircController.restart()
-                fetchProfile()
+        viewModelScope.launch {
+            val url = withContext(Dispatchers.IO) {
+                runCatching { authManager.getAuthorizationURL() }.getOrNull()
             }
-        })
+            if (url.isNullOrBlank()) {
+                app.musique.ui.GlobalPopupController.show(
+                    app.musique.ui.PopupSpec.AuthResult(
+                        isSuccess = false,
+                        errorDetails = "Could not initialize Spotify login. Please try again.",
+                    )
+                )
+                return@launch
+            }
 
-        val url = authManager.getAuthorizationURL()
-        context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+            OAuthService.start(context)
+
+            serverManager.start(onCodeReceived = { code, state ->
+                OAuthService.stop(context)
+                val result = authManager.handleOAuthCode(code, state)
+                val isSuccess = result.contains("\"success\":true")
+                if (isSuccess) {
+                    refreshState()
+                    viewModelScope.launch { AuthStateEventBus.emitPlaybackLoggedIn() }
+                    spircController.restart("login")
+                    fetchProfile()
+                } else {
+                    app.musique.data.metadata.NativeErrorHandler.handleErrorJson(result, "onboarding oauth")
+                    val errorDetails = try {
+                        org.json.JSONObject(result)
+                            .optJSONObject("error")
+                            ?.optString("message")
+                            ?.takeIf { it.isNotBlank() }
+                    } catch (_: Exception) {
+                        null
+                    }
+                    app.musique.ui.GlobalPopupController.show(
+                        app.musique.ui.PopupSpec.AuthResult(false, errorDetails = errorDetails)
+                    )
+                }
+            })
+
+            context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
+        }
     }
 
     private fun fetchProfile() {

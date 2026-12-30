@@ -63,30 +63,43 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun startSpircAuth(context: Context) {
-        OAuthService.start(context)
-
-        serverManager.start(onCodeReceived = { code, state ->
-            OAuthService.stop(context)
-            val result = authManager.handleOAuthCode(code, state)
-            val isSuccess = result.contains("\"success\":true")
-            val errorDetails = if (!isSuccess) parseErrorMessage(result) else null
-            if (!isSuccess) {
-                NativeErrorHandler.handleErrorJson(result, "spirc oauth")
+        viewModelScope.launch {
+            val url = withContext(Dispatchers.IO) {
+                runCatching { authManager.getAuthorizationURL() }.getOrNull()
             }
-            GlobalPopupController.show(PopupSpec.AuthResult(isSuccess, errorDetails = errorDetails))
-            if (isSuccess) {
-                _isLoggedIn.value = authManager.hasCachedCredentials()
-                checkAuthState()
-                viewModelScope.launch { AuthStateEventBus.emitPlaybackLoggedIn() }
-                spircController.restart()
+            if (url.isNullOrBlank()) {
+                GlobalPopupController.show(
+                    PopupSpec.AuthResult(
+                        isSuccess = false,
+                        errorDetails = "Could not initialize Spotify login. Please try again.",
+                    )
+                )
+                return@launch
             }
-        })
 
-        val url = authManager.getAuthorizationURL()
+            OAuthService.start(context)
 
-        context.startActivity(
-            Intent(Intent.ACTION_VIEW, url.toUri())
-        )
+            serverManager.start(onCodeReceived = { code, state ->
+                OAuthService.stop(context)
+                val result = authManager.handleOAuthCode(code, state)
+                val isSuccess = result.contains("\"success\":true")
+                val errorDetails = if (!isSuccess) parseErrorMessage(result) else null
+                if (!isSuccess) {
+                    NativeErrorHandler.handleErrorJson(result, "spirc oauth")
+                }
+                GlobalPopupController.show(PopupSpec.AuthResult(isSuccess, errorDetails = errorDetails))
+                if (isSuccess) {
+                    _isLoggedIn.value = authManager.hasCachedCredentials()
+                    checkAuthState()
+                    viewModelScope.launch { AuthStateEventBus.emitPlaybackLoggedIn() }
+                    spircController.restart("login")
+                }
+            })
+
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, url.toUri())
+            )
+        }
     }
 
     fun logoutPlayback() {

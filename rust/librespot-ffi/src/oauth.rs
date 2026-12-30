@@ -1,4 +1,4 @@
-use librespot_core::{Error, Session};
+use librespot_core::{Error, config::KEYMASTER_CLIENT_ID};
 use librespot_oauth::{OAuthClient, OAuthClientBuilder, OAuthToken};
 use oauth2::{AuthorizationCode, PkceCodeVerifier, url::Url};
 use once_cell::sync::OnceCell;
@@ -34,20 +34,22 @@ static OAUTH_SCOPES: &[&str] = &[
     "user-top-read",
 ];
 
-pub static OAUTH_SESSION: OnceCell<Mutex<OAuthSession>> = OnceCell::new();
+static OAUTH_SESSION: OnceCell<Mutex<Option<OAuthSession>>> = OnceCell::new();
+
+fn oauth_slot() -> &'static Mutex<Option<OAuthSession>> {
+    OAUTH_SESSION.get_or_init(|| Mutex::new(None))
+}
 
 pub struct OAuthSession {
     client: OAuthClient,
-    pub(crate) session: Session,
     pub pkce_verifier: Option<PkceCodeVerifier>,
     pub auth_url: Url,
 }
 
 impl OAuthSession {
-    pub fn new(session: &Session, redirect_uri: &str, scopes: &[&str]) -> Result<Self, Error> {
-        let client_id = session.client_id();
+    pub fn new(client_id: &str, redirect_uri: &str, scopes: &[&str]) -> Result<Self, Error> {
         debug!("creating oauth session with client_id: {client_id}, redirect_uri: {redirect_uri}");
-        let client = OAuthClientBuilder::new(client_id.as_str(), redirect_uri, scopes.to_vec())
+        let client = OAuthClientBuilder::new(client_id, redirect_uri, scopes.to_vec())
             .build()
             .map_err(|e| Error::internal(format!("Unable to build OAuth client: {e}")))?;
         let (auth_url, pkce_verifier) = client.set_auth_url();
@@ -55,7 +57,6 @@ impl OAuthSession {
 
         Ok(Self {
             client,
-            session: session.clone(),
             pkce_verifier: Some(pkce_verifier),
             auth_url,
         })
@@ -89,27 +90,28 @@ impl OAuthSession {
     }
 }
 
-pub fn setup_oauth_session(session: &Session) -> Option<&'static Mutex<OAuthSession>> {
-    debug!("setting up oauth session");
-    if let Some(existing) = OAUTH_SESSION.get() {
-        debug!("oauth session already initialized");
-        return Some(existing);
-    }
+/// Always creates a fresh PKCE `OAuthSession` using Spotify's first-party
+/// desktop/keymaster client ID (independent of `librespot-core::Session`),
+/// so repeated logins, cancellations, and post-logout sign-ins never fail with
+/// `Missing Pkce Verifier`.
+pub async fn create_authorization_url() -> Result<Url, Error> {
+    let fresh = OAuthSession::new(KEYMASTER_CLIENT_ID, SPOTIFY_CALLBACK_URI, OAUTH_SCOPES)?;
+    let url = fresh.auth_url().clone();
+    let mut guard = oauth_slot().lock().await;
+    *guard = Some(fresh);
+    Ok(url)
+}
 
-    let osession = match OAuthSession::new(&session, &SPOTIFY_CALLBACK_URI, OAUTH_SCOPES) {
-        Ok(s) => s,
-        Err(e) => {
-            error!("oauth session setup failed: {e}");
-            return None;
-        }
+/// Exchanges the OAuth callback `code` against the active PKCE session.
+pub async fn exchange_code(code: String) -> Result<OAuthToken, Error> {
+    let mut guard = oauth_slot().lock().await;
+    let Some(mut session) = guard.take() else {
+        return Err(Error::unauthenticated(
+            "OAuth session not initialized; start login again",
+        ));
     };
-
-    match OAUTH_SESSION.set(Mutex::new(osession)) {
-        Ok(_) => debug!("oauth session stored in global"),
-        Err(_) => warn!("oauth session already set by another thread"),
-    }
-
-    OAUTH_SESSION.get()
+    drop(guard);
+    session.get_access_token(code).await
 }
 
 #[cfg(test)]
@@ -140,5 +142,20 @@ mod tests {
     #[test]
     fn test_oauth_scopes_count() {
         assert_eq!(OAUTH_SCOPES.len(), 26);
+    }
+
+    #[tokio::test]
+    async fn repeated_authorization_urls_refresh_pkce_verifier() {
+        let first = create_authorization_url().await.expect("first auth url");
+        let second = create_authorization_url().await.expect("second auth url");
+        assert_ne!(first.as_str(), second.as_str());
+        let guard = oauth_slot().lock().await;
+        assert!(
+            guard
+                .as_ref()
+                .and_then(|s| s.pkce_verifier.as_ref())
+                .is_some(),
+            "fresh oauth session must always hold an unconsumed PKCE verifier"
+        );
     }
 }

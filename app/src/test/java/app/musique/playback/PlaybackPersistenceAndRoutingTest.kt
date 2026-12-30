@@ -197,4 +197,35 @@ class PlaybackPersistenceAndRoutingTest {
             resolveArtworkUrl("  http://cdn.example.com/art.jpg  "),
         )
     }
+
+    @Test
+    fun `ensureLocalEvent promotes UNKNOWN to LOCAL and rejects REMOTE playback`() {
+        val holder = PlaybackStateHolder()
+        assertEquals(PlaybackOwner.UNKNOWN, holder.state.value.owner)
+
+        val gen = holder.ensureLocalEvent()
+        assertTrue(gen != null && gen > 0L)
+        assertEquals(PlaybackOwner.LOCAL, holder.state.value.owner)
+        assertTrue(holder.acceptsLocalEvent(gen))
+        assertEquals(gen, holder.ensureLocalEvent())
+
+        val remote = ConnectPlayback(
+            target = ConnectTarget(CollectionSession("acct", "sess"), 1, 1, 1, "desktop-1", "k"),
+            localDeviceId = "phone-1",
+            deviceName = "Desktop",
+            uri = "spotify:track:abc",
+            durationMs = 180_000L,
+            positionMs = 10_000L,
+            sampledAtMs = 1_000L,
+            speed = 1.0,
+            playing = true,
+            buffering = false,
+            shuffle = false,
+            repeatContext = false,
+            repeatTrack = false,
+        )
+        holder.applyConnectPlayback(remote)
+        assertEquals(PlaybackOwner.REMOTE, holder.state.value.owner)
+        assertEquals(null, holder.ensureLocalEvent())
+    }
 }

@@ -196,7 +196,13 @@ fn start_shutdown_listener(session: &Session) {
 
 /// Rebuilds the background catalog `librespot-core::Session` (Home, Search,
 /// Library, Collection, Jam, Downloads) without interrupting native playback.
+static REBUILD_LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+
 pub async fn rebuild_all(reason: &str) -> Result<(), String> {
+    let _guard = REBUILD_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
     info!("rebuilding catalog session ({reason}) — native playback continues uninterrupted");
 
     notify_callback("onRestarting");
@@ -212,7 +218,15 @@ pub async fn rebuild_all(reason: &str) -> Result<(), String> {
             warn!("catalog session init attempt {attempt} failed: {e}");
             last_error = e.to_string();
         } else {
-            crate::spirc::connect_catalog_session_background();
+            // Connect and authenticate the catalog session synchronously here so
+            // CollectionSync, UserProfileCache, Home, Search, and Connect receive
+            // an already-authenticated session as soon as `onRestarted` fires.
+            if crate::native::token::has_credentials() {
+                if let Err(e) = crate::spirc::connect_catalog_session_with_retries(false).await {
+                    warn!("catalog session connect during rebuild ({reason}) failed: {e}");
+                    // Keep native playback Ready so offline/local playback stays usable.
+                }
+            }
             crate::spirc::set_state(crate::spirc::SpircState::Ready);
             notify_callback("onRestarted");
             info!("catalog session rebuild finished after {attempt} attempt(s)");
@@ -242,6 +256,49 @@ pub fn session_present() -> bool {
         .and_then(|container| container.read().ok())
         .map(|guard| guard.is_some())
         .unwrap_or(false)
+}
+
+/// Whether the published catalog session exists, is valid, and is authenticated.
+pub fn is_authenticated() -> bool {
+    SESSION
+        .get()
+        .and_then(|container| container.read().ok())
+        .and_then(|guard| {
+            guard.as_ref().map(|session| {
+                let u = session.username();
+                !session.is_invalid() && !u.is_empty() && u != "UNKNOWN"
+            })
+        })
+        .unwrap_or(false)
+}
+
+/// Publishes `onRestarted` to Kotlin so `CollectionSyncCoordinator` and
+/// `UserProfileCache` activate immediately once the catalog session authenticates.
+pub fn notify_restarted() {
+    notify_callback("onRestarted");
+}
+
+/// Clears cached canonical username (called on login/logout).
+pub fn clear_cached_username() {
+    if let Some(cache) = USERNAME.get() {
+        if let Ok(mut guard) = cache.lock() {
+            *guard = None;
+        }
+    }
+}
+
+/// Tears down the catalog session and cached username when the user signs out.
+pub fn clear_on_logout() {
+    clear_cached_username();
+    crate::collection::stop();
+    crate::jam_runtime::stop();
+    if let Some(lock) = SESSION.get() {
+        if let Ok(mut guard) = lock.write() {
+            if let Some(old) = guard.take() {
+                old.shutdown();
+            }
+        }
+    }
 }
 
 /// Whether this immutable instance is still published, independent of playback/Jam IDs.
@@ -291,7 +348,9 @@ async fn cleanup() {
     crate::collection::stop();
     if let Some(lock) = SESSION.get() {
         let mut guard = lock.write().unwrap();
-        guard.take();
+        if let Some(old) = guard.take() {
+            old.shutdown();
+        }
     }
 
     crate::spirc::teardown_runtime("session cleanup");
