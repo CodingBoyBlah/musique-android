@@ -48,9 +48,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -66,6 +69,7 @@ import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -95,6 +99,9 @@ import app.musique.ui.theme.MusiqueType
 import app.musique.ui.theme.pressScale
 import app.musique.ui.viewmodel.player.MiniPlayerViewModel
 import app.musique.ui.viewmodel.player.PlayerViewModel
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
@@ -106,6 +113,7 @@ private enum class MiniDragAxis { None, Horizontal, VerticalUp, VerticalDown }
 
 private const val HorizontalRubberBandFactor = 0.35f
 private const val VerticalDismissFollowFactor = 0.75f
+private const val MiniWaveFrameIntervalNs = 33_000_000L // ~30fps
 private val SkipSwipeThreshold = 72.dp
 private val DismissSwipeThreshold = 40.dp
 private val FlingVelocityThreshold = 450.dp
@@ -122,15 +130,13 @@ fun MiniPlayer(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
-    val currentAudio by viewModel.currentAudio.collectAsState()
+    val currentAudio by viewModel.currentAudio.collectAsStateWithLifecycle()
     val isLiked by playerViewModel.isLiked.collectAsStateWithLifecycle()
-    val isPlaying by viewModel.isPlaying.collectAsState(initial = false)
-    val isBuffering by viewModel.isBuffering().collectAsState(initial = false)
-    val currentTime by viewModel.positionMs.collectAsStateWithLifecycle()
+    val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
+    val isBuffering by viewModel.isBuffering.collectAsStateWithLifecycle()
     val spirc = viewModel.spirc
 
     val totalTime = currentAudio?.duration ?: 0L
-    val progress = if (totalTime > 0L) (currentTime.toFloat() / totalTime).coerceIn(0f, 1f) else 0f
     val artworkUrl = currentAudio?.getCover(CoverSize.SMALL)?.uri?.let { if (it.startsWith("https://")) it else ALBUM_COVER_URL + it }
 
     val title = currentAudio?.name ?: stringResource(R.string.player_nothing_playing)
@@ -337,7 +343,8 @@ fun MiniPlayer(
             title = title,
             subtitle = subtitle,
             trackKey = currentAudio?.uri,
-            progress = progress,
+            positionMsFlow = viewModel.positionMs,
+            durationMs = totalTime,
             isPlaying = isPlaying,
             isBuffering = isBuffering,
             monochromeArtwork = LocalUiSettings.current.monochromePlayer,
@@ -382,7 +389,6 @@ private fun MiniPlayerCard(
     title: String,
     subtitle: String,
     trackKey: String?,
-    progress: Float,
     isPlaying: Boolean,
     isBuffering: Boolean,
     monochromeArtwork: Boolean,
@@ -392,6 +398,9 @@ private fun MiniPlayerCard(
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     modifier: Modifier = Modifier,
+    positionMsFlow: StateFlow<Long>? = null,
+    durationMs: Long = 0L,
+    staticProgress: Float = 0f,
     onCardLongClick: (() -> Unit)? = null,
     isLiked: Boolean = false,
     onFavorite: (() -> Unit)? = null,
@@ -458,7 +467,7 @@ private fun MiniPlayerCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.then(
-                        if (isPlaying) {
+                        if (isPlaying && interactive) {
                             Modifier.basicMarquee(
                                 iterations = Int.MAX_VALUE,
                                 initialDelayMillis = 2_000,
@@ -480,8 +489,11 @@ private fun MiniPlayerCard(
                 Spacer(modifier = Modifier.height(3.dp))
 
                 MiniInlineProgressBar(
-                    progress = progress,
+                    positionMsFlow = positionMsFlow,
+                    durationMs = durationMs,
+                    staticProgress = staticProgress,
                     isPlaying = isPlaying,
+                    visible = interactive,
                     trackKey = trackKey,
                     activeColor = palette.accent,
                     inactiveColor = MusiqueColors.trackInactive,
@@ -559,49 +571,75 @@ private fun MiniPlayerCard(
 /**
  * Non-draggable inline progress indicator under the MiniPlayer text. Shows an animated sine wave
  * while playing and flattens smoothly into a straight line when paused.
+ *
+ * Updates progress and wave phase strictly in the draw phase so the MiniPlayer never recomposes
+ * during playback, and pauses all work whenever the mini player is hidden behind Now Playing.
  */
 @Composable
 private fun MiniInlineProgressBar(
-    progress: Float,
+    positionMsFlow: StateFlow<Long>?,
+    durationMs: Long,
+    staticProgress: Float,
     isPlaying: Boolean,
+    visible: Boolean,
     trackKey: String?,
     activeColor: Color,
     inactiveColor: Color,
     modifier: Modifier = Modifier,
 ) {
-    val clampedProgress = progress.coerceIn(0f, 1f)
-    val animatedProgress = remember(trackKey) { Animatable(clampedProgress) }
-    LaunchedEffect(trackKey, clampedProgress) {
-        if (abs(clampedProgress - animatedProgress.value) > 0.2f) {
-            animatedProgress.snapTo(clampedProgress)
-        } else {
-            animatedProgress.animateTo(
-                targetValue = clampedProgress,
-                animationSpec = tween(durationMillis = 240, easing = LinearEasing),
-            )
+    val initialProgress = if (positionMsFlow != null && durationMs > 0L) {
+        (positionMsFlow.value.toFloat() / durationMs).coerceIn(0f, 1f)
+    } else {
+        staticProgress.coerceIn(0f, 1f)
+    }
+    var progressState by remember(trackKey) { mutableFloatStateOf(initialProgress) }
+
+    LaunchedEffect(positionMsFlow, durationMs, trackKey, visible) {
+        if (!visible) return@LaunchedEffect
+        if (positionMsFlow == null) {
+            progressState = staticProgress.coerceIn(0f, 1f)
+            return@LaunchedEffect
+        }
+        positionMsFlow.collectLatest { ms ->
+            progressState = if (durationMs > 0L) (ms.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
         }
     }
 
+    val animateWave = isPlaying && visible
     val waveAmplitude by animateDpAsState(
-        targetValue = if (isPlaying) 1.5.dp else 0.dp,
+        targetValue = if (animateWave) 1.5.dp else 0.dp,
         animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
         label = "miniWaveAmplitude",
     )
 
-    val phaseShift = remember { Animatable(0f) }
-    LaunchedEffect(isPlaying) {
-        if (!isPlaying) return@LaunchedEffect
+    var phaseShift by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(animateWave) {
+        if (!animateWave) return@LaunchedEffect
         val fullCycle = (2.0 * PI).toFloat()
-        while (true) {
-            val start = (phaseShift.value % fullCycle).let { if (it < 0f) it + fullCycle else it }
-            phaseShift.snapTo(start)
-            phaseShift.animateTo(
-                targetValue = start + fullCycle,
-                animationSpec = tween(durationMillis = 1_600, easing = LinearEasing),
-            )
+        val radiansPerNs = fullCycle / 1_600_000_000f
+        var lastDrawNs = 0L
+        while (isActive) {
+            withFrameNanos { now ->
+                if (lastDrawNs == 0L) {
+                    lastDrawNs = now
+                } else if (now - lastDrawNs >= MiniWaveFrameIntervalNs) {
+                    val deltaNs = now - lastDrawNs
+                    lastDrawNs = now
+                    phaseShift = (phaseShift + deltaNs * radiansPerNs) % fullCycle
+                }
+            }
         }
     }
 
+    val density = LocalDensity.current
+    val strokePx = with(density) { 2.dp.toPx() }
+    val waveStroke = remember(strokePx) {
+        Stroke(
+            width = strokePx,
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round,
+        )
+    }
     val wavePath = remember { Path() }
     val progressLabel = stringResource(R.string.cd_mini_player_progress)
 
@@ -611,13 +649,12 @@ private fun MiniInlineProgressBar(
             .height(8.dp)
             .semantics { contentDescription = progressLabel },
     ) {
-        val strokePx = 2.dp.toPx()
         val endCapRadius = 1.5.dp.toPx()
         val startX = strokePx / 2f
         val endX = (size.width - endCapRadius).coerceAtLeast(startX)
         val usableWidth = (endX - startX).coerceAtLeast(0f)
         val centerY = size.height / 2f
-        val progressX = startX + usableWidth * animatedProgress.value.coerceIn(0f, 1f)
+        val progressX = startX + usableWidth * progressState.coerceIn(0f, 1f)
 
         if (progressX < endX) {
             drawLine(
@@ -639,8 +676,8 @@ private fun MiniInlineProgressBar(
             val waveLengthPx = 20.dp.toPx()
             if (amplitudePx > 0.1f && waveLengthPx > 0f) {
                 val freq = ((2.0 * PI) / waveLengthPx).toFloat()
-                val step = 1.5.dp.toPx().coerceAtLeast(1.5f)
-                val phase = phaseShift.value
+                val step = 4.dp.toPx().coerceAtLeast(4f)
+                val phase = phaseShift
 
                 wavePath.reset()
                 var prevX = startX
@@ -661,11 +698,7 @@ private fun MiniInlineProgressBar(
                 drawPath(
                     path = wavePath,
                     color = activeColor,
-                    style = Stroke(
-                        width = strokePx,
-                        cap = StrokeCap.Round,
-                        join = StrokeJoin.Round,
-                    ),
+                    style = waveStroke,
                 )
             } else {
                 drawLine(
@@ -700,7 +733,7 @@ private fun MiniPlayerPreview() {
                 title = "blue eyes",
                 subtitle = "Nohidea",
                 trackKey = "preview",
-                progress = 0.62f,
+                staticProgress = 0.62f,
                 isPlaying = true,
                 isBuffering = false,
                 monochromeArtwork = false,

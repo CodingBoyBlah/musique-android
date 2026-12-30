@@ -1529,9 +1529,10 @@ fn maybe_refill_context_and_autoplay() {
     }
 }
 
-/// Emits accurate `heard_ms` position ticks every second while playing.
+/// Emits accurate `heard_ms` position sync ticks every 5 seconds while playing.
+/// UI scrubbers and Media3 extrapolate smoothly from AudioTrack's clock in between.
 async fn position_reporter_loop() {
-    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    let mut tick = tokio::time::interval(Duration::from_secs(5));
     loop {
         tick.tick().await;
         if !WANT_PLAYING.load(Ordering::Relaxed) {
@@ -1543,8 +1544,7 @@ async fn position_reporter_loop() {
         if uri.is_empty() {
             continue;
         }
-        let json = get_cached_meta(&uri).unwrap_or_default();
-        emit_position(&uri, pos as i64, &json);
+        emit_position(&uri, pos as i64, "");
     }
 }
 

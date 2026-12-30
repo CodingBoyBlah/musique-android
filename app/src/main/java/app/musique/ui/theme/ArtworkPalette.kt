@@ -10,7 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.graphics.ColorUtils
@@ -59,7 +59,7 @@ data class ArtworkPalette(
 }
 
 /** Palette of whatever is playing right now; provided at the app root. */
-val LocalNowPlayingPalette = staticCompositionLocalOf { ArtworkPalette.Default }
+val LocalNowPlayingPalette = compositionLocalOf { ArtworkPalette.Default }
 
 private const val SampleSize = 24
 private const val Clusters = 5

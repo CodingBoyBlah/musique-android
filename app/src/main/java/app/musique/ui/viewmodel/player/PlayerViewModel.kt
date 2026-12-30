@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
@@ -73,8 +74,25 @@ class PlayerViewModel @Inject constructor(
             playbackStateHolder.estimatePosition().inWholeMilliseconds
         )
 
-    val isShuffling = playbackStateHolder.state.map { it.shuffleEnabled }
+    val isShuffling: StateFlow<Boolean> = playbackStateHolder.state
+        .map { it.shuffleEnabled }
+        .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    val isBuffering: StateFlow<Boolean> = playbackStateHolder.state
+        .map { it.isBuffering }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    val playbackSpeed: StateFlow<Float> = playbackStateHolder.state
+        .map { it.playbackSpeed }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 1.0f)
+
+    val remoteContextUri: StateFlow<String?> = playbackStateHolder.state
+        .map { it.remoteContextUri }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private val canvasCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
@@ -98,14 +116,18 @@ class PlayerViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val romanizeLyrics: StateFlow<Boolean> = settingsRepository.romanizeLyrics
+        .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
-    val repeatMode: Flow<RepeatMode> = playbackStateHolder.state.map { it.repeatMode }
+    val repeatMode: Flow<RepeatMode> = playbackStateHolder.state
+        .map { it.repeatMode }
+        .distinctUntilChanged()
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val isLiked: StateFlow<Boolean> =
         playbackStateHolder.state
             .map { it.currentAudio }
+            .distinctUntilChangedBy { it?.id }
             .flatMapLatest { audio ->
                 if (audio == null || audio.isEpisode()) {
                     flowOf(false)
@@ -113,6 +135,7 @@ class PlayerViewModel @Inject constructor(
                     likedDao.observeIsTrackLiked(audio.id)
                 }
             }
+            .distinctUntilChanged()
             .stateIn(
                 viewModelScope,
                 SharingStarted.WhileSubscribed(5000),
@@ -122,6 +145,7 @@ class PlayerViewModel @Inject constructor(
     val forwardMilliseconds: Flow<Long> =
         settingsRepository.playbackSettings
             .map { it.forwardMilliseconds }
+            .distinctUntilChanged()
 
     init {
         viewModelScope.launch {

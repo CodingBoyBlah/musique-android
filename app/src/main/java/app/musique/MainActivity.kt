@@ -451,12 +451,15 @@ class MainActivity : ComponentActivity() {
 
                                         val pageBackdrop = rememberPageBackdrop()
                                         if (!isLandscapeLayout) {
+                                            val chromeVisible by remember(playerSheetState) {
+                                                derivedStateOf { playerSheetState.progress < 0.99f }
+                                            }
                                             NavigationRoot(
                                                 backStack,
                                                 entryViewModelStoreProvider = entryViewModelStoreProvider,
                                                 modifier = Modifier
                                                     .matchParentSize()
-                                                    .pageBackdropSource(pageBackdrop)
+                                                    .pageBackdropSource(pageBackdrop, active = chromeVisible)
                                                     .behindPlayerSheet(
                                                         playerSheetState,
                                                         enabled = currentAudio != null
@@ -470,9 +473,6 @@ class MainActivity : ComponentActivity() {
                                                 animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                                                 label = "chromeBlurHeight"
                                             )
-                                            val chromeVisible by remember(playerSheetState) {
-                                                derivedStateOf { playerSheetState.progress < 0.99f }
-                                            }
                                             BottomChromeBlur(
                                                 backdrop = pageBackdrop,
                                                 height = chromeBlurHeight,

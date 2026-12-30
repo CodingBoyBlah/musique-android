@@ -6,7 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageShader
@@ -72,16 +72,17 @@ fun NowPlayingBackdrop(
         Box(
             Modifier
                 .fillMaxSize()
-                .drawBehind {
-                    drawRect(
-                        Brush.verticalGradient(
-                            0f to Color.Black.copy(alpha = shade * 0.45f),
-                            0.45f to Color.Black.copy(alpha = shade * 0.8f),
-                            0.62f to Color.Black.copy(alpha = shade),
-                            1f to Color.Black.copy(alpha = min(0.9f, shade + 0.1f)),
-                        ),
+                .drawWithCache {
+                    val gradient = Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = shade * 0.45f),
+                        0.45f to Color.Black.copy(alpha = shade * 0.8f),
+                        0.62f to Color.Black.copy(alpha = shade),
+                        1f to Color.Black.copy(alpha = min(0.9f, shade + 0.1f)),
                     )
-                    drawRect(backdropDither)
+                    onDrawBehind {
+                        drawRect(gradient)
+                        drawRect(backdropDither)
+                    }
                 },
         )
     }

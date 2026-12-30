@@ -76,6 +76,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.musique.R
 import app.musique.core.model.Artist
 import app.musique.core.model.Episode
@@ -90,6 +91,7 @@ import app.musique.ui.theme.MusiqueMotion
 import app.musique.ui.theme.MusiqueShapes
 import app.musique.ui.theme.MusiqueType
 import app.musique.ui.theme.pressScale
+import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
 import kotlin.math.abs
 
@@ -297,7 +299,7 @@ internal fun formatPlayerTime(ms: Long): String {
  */
 @Composable
 internal fun NowPlayingScrubber(
-    elapsedMs: Long,
+    positionMsFlow: StateFlow<Long>,
     durationMs: Long,
     isPlaying: Boolean,
     qualityLabel: String?,
@@ -306,19 +308,23 @@ internal fun NowPlayingScrubber(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
+    val elapsedMs by positionMsFlow.collectAsStateWithLifecycle()
 
     var isDragging by remember { mutableStateOf(false) }
     var dragValue by remember { mutableFloatStateOf(0f) }
     var lastTickValue by remember { mutableFloatStateOf(0f) }
 
     val progressTarget = if (durationMs > 0) (elapsedMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
-    val animatedProgress by animateFloatAsState(
-        targetValue = progressTarget,
-        animationSpec = tween(durationMillis = 300),
-        label = "scrubberProgress",
-    )
-    val value = if (isDragging) dragValue else animatedProgress
-    val shownMs = (value * durationMs).toLong().coerceIn(0L, durationMs.coerceAtLeast(0L))
+    val value = if (isDragging) dragValue else progressTarget
+    val shownMs = if (isDragging) {
+        (dragValue * durationMs).toLong().coerceIn(0L, durationMs.coerceAtLeast(0L))
+    } else {
+        elapsedMs.coerceIn(0L, durationMs.coerceAtLeast(0L))
+    }
+    val elapsedSec = shownMs / 1000L
+    val remainingSec = (durationMs - shownMs).coerceAtLeast(0L) / 1000L
+    val elapsedText = remember(elapsedSec) { formatPlayerTime(elapsedSec * 1000L) }
+    val remainingText = remember(remainingSec) { "-" + formatPlayerTime(remainingSec * 1000L) }
 
     Column(modifier = modifier.fillMaxWidth()) {
         WavyMusicSlider(
@@ -350,7 +356,7 @@ internal fun NowPlayingScrubber(
                 .padding(top = 2.dp),
         ) {
             Text(
-                text = formatPlayerTime(shownMs),
+                text = elapsedText,
                 style = MusiqueType.timestamp,
                 color = Color.White.copy(alpha = 0.70f),
                 modifier = Modifier.weight(1f),
@@ -364,7 +370,7 @@ internal fun NowPlayingScrubber(
                 modifier = Modifier.weight(1f),
             )
             Text(
-                text = "-" + formatPlayerTime((durationMs - shownMs).coerceAtLeast(0L)),
+                text = remainingText,
                 style = MusiqueType.timestamp,
                 color = Color.White.copy(alpha = 0.70f),
                 textAlign = TextAlign.End,

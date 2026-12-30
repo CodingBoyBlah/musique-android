@@ -28,6 +28,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 private const val LOCAL_OWNERSHIP_GRACE_MS = 60_000L
+private const val LOCAL_POLL_INTERVAL_MS = 2_000L
+private const val REMOTE_POLL_INTERVAL_MS = 750L
 
 /** Samples native Dealer cache only. Metadata never stalls ownership/transport updates. */
 @Singleton
@@ -87,7 +89,7 @@ class ConnectPlaybackMonitor @Inject constructor(
                             currentCoroutineContext().ensureActive()
                             if (!ready.value || readEpoch != epoch.get() || sessions.current.value != lease
                                 || next.target.session != lease.session) {
-                                delay(500)
+                                delay(LOCAL_POLL_INTERVAL_MS)
                                 continue
                             } else if (!next.isLocal && !next.isRemote && holder.localPlaybackAllowed) {
                                 clear(keepLocalPlayback = true)
@@ -106,7 +108,7 @@ class ConnectPlaybackMonitor @Inject constructor(
                                 clear(keepLocalPlayback = true)
                             }
                         }
-                        delay(500)
+                        delay(if (_snapshot.value?.isRemote == true) REMOTE_POLL_INTERVAL_MS else LOCAL_POLL_INTERVAL_MS)
                     }
                 }
         }
@@ -135,6 +137,18 @@ class ConnectPlaybackMonitor @Inject constructor(
         if (epoch.get() != readEpoch) return
         localOwnershipExpiry?.cancel()
         localOwnershipExpiry = null
+        val prev = _snapshot.value
+        val unchangedLocal = prev != null &&
+            next.isLocal && prev.isLocal &&
+            prev.target == next.target &&
+            prev.uri == next.uri &&
+            prev.playing == next.playing &&
+            prev.buffering == next.buffering &&
+            prev.shuffle == next.shuffle &&
+            prev.repeatContext == next.repeatContext &&
+            prev.repeatTrack == next.repeatTrack &&
+            prev.contextUri == next.contextUri
+        if (unchangedLocal) return
         holder.applyConnectPlayback(next)
         _snapshot.value = next
     }

@@ -89,7 +89,14 @@ class AudioEngine(
     private var anchorHead = 0L
     @Volatile
     private var anchorValid = false
+    private val timestampLock = Any()
     private val audioTimestamp = android.media.AudioTimestamp()
+    @Volatile
+    private var cachedLatencyTrack: AudioTrack? = null
+    @Volatile
+    private var cachedLatencyFrames = 0L
+    @Volatile
+    private var cachedLatencyAtNs = 0L
 
     /** Frames handed to the current AudioTrack since it was created or last flushed. */
     @Volatile
@@ -577,17 +584,33 @@ class AudioEngine(
 
     /**
      * Frames the mixer has consumed but the listener has not heard yet (the HAL / Bluetooth path),
-     * from AudioTrack's presentation timestamp. 0 when the device does not report one.
+     * from AudioTrack's presentation timestamp. Cached for 500ms so UI position ticks do not spam
+     * Binder IPC. Returns 0 when the device does not report one.
      */
     private fun outputLatencyFrames(track: AudioTrack, head: Long, rate: Int): Long {
         if (track.playState != AudioTrack.PLAYSTATE_PLAYING) return 0L
-        return try {
-            if (!track.getTimestamp(audioTimestamp)) return 0L
-            val elapsedNs = System.nanoTime() - audioTimestamp.nanoTime
-            val presented = audioTimestamp.framePosition + elapsedNs * rate / 1_000_000_000L
-            (head - presented).takeIf { it in 0..(rate / 2) } ?: 0L
-        } catch (e: Exception) {
-            0L
+        val nowNs = System.nanoTime()
+        if (cachedLatencyTrack === track && (nowNs - cachedLatencyAtNs) < 500_000_000L) {
+            return cachedLatencyFrames
+        }
+        return synchronized(timestampLock) {
+            val checkNs = System.nanoTime()
+            if (cachedLatencyTrack === track && (checkNs - cachedLatencyAtNs) < 500_000_000L) {
+                return@synchronized cachedLatencyFrames
+            }
+            val latency = try {
+                if (!track.getTimestamp(audioTimestamp)) 0L else {
+                    val elapsedNs = checkNs - audioTimestamp.nanoTime
+                    val presented = audioTimestamp.framePosition + elapsedNs * rate / 1_000_000_000L
+                    (head - presented).takeIf { it in 0..(rate / 2) } ?: 0L
+                }
+            } catch (e: Exception) {
+                0L
+            }
+            cachedLatencyTrack = track
+            cachedLatencyFrames = latency
+            cachedLatencyAtNs = checkNs
+            latency
         }
     }
 

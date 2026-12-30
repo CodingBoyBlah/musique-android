@@ -24,7 +24,7 @@ import javax.inject.Singleton
 
 private const val TAG = "PlaybackPersistence"
 private const val FILE_NAME = "last_playback_state.json"
-private const val PERIODIC_SAVE_MS = 3_000L
+private const val PERIODIC_SAVE_MS = 15_000L
 
 @Serializable
 data class PersistedPlaybackState(
@@ -171,13 +171,13 @@ class PlaybackPersistence @Inject constructor(
                 }
         }
 
-        // Save exact timestamp every 3 seconds while playing.
+        // Save exact timestamp periodically while playing without re-serializing the full queue.
         ioScope.launch {
             while (isActive) {
                 delay(PERIODIC_SAVE_MS)
                 val st = stateHolder.state.value
                 if (st.owner == PlaybackOwner.LOCAL && st.currentAudio != null && st.isPlaying) {
-                    saveSnapshotBlocking(stateHolder)
+                    saveSnapshotBlocking(stateHolder, refreshQueue = false)
                 }
             }
         }
@@ -186,16 +186,16 @@ class PlaybackPersistence @Inject constructor(
     /** Non-blocking flush for normal UI/lifecycle transitions. */
     fun flushAsync(stateHolder: PlaybackStateHolder) {
         ioScope.launch {
-            saveSnapshotBlocking(stateHolder)
+            saveSnapshotBlocking(stateHolder, refreshQueue = true)
         }
     }
 
     /** Synchronous atomic flush safe for `onStop`, `onTaskRemoved`, and `onDestroy`. */
     fun flushBlocking(stateHolder: PlaybackStateHolder) {
-        saveSnapshotBlocking(stateHolder)
+        saveSnapshotBlocking(stateHolder, refreshQueue = true)
     }
 
-    private fun saveSnapshotBlocking(stateHolder: PlaybackStateHolder) {
+    private fun saveSnapshotBlocking(stateHolder: PlaybackStateHolder, refreshQueue: Boolean = true) {
         val st = stateHolder.state.value
         if (st.owner != PlaybackOwner.LOCAL) return
         val audio = st.currentAudio ?: return
@@ -208,13 +208,14 @@ class PlaybackPersistence @Inject constructor(
         val durationMs = audio.duration.coerceAtLeast(0L)
         val clampedPos = if (durationMs > 0L) rawPos.coerceIn(0L, durationMs) else rawPos.coerceAtLeast(0L)
 
-        val prevTracks = runCatching {
+        val cached = lastRestored?.takeIf { !refreshQueue && it.audio.uri == audio.uri }
+        val prevTracks = cached?.prevTracks ?: runCatching {
             val raw = Spirc.previousTracks()
             if (raw.isNullOrBlank() || raw == "[]") emptyList()
             else json.decodeFromString<List<QueueTrackDto>>(raw)
         }.getOrElse { lastRestored?.prevTracks ?: emptyList() }
 
-        val nextTracks = runCatching {
+        val nextTracks = cached?.nextTracks ?: runCatching {
             val raw = Spirc.nextTracks()
             if (raw.isNullOrBlank() || raw == "[]") emptyList()
             else json.decodeFromString<List<QueueTrackDto>>(raw)

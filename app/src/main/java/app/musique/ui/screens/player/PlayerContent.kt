@@ -94,17 +94,17 @@ fun PlayerContent(
     onCollapse: (() -> Unit)? = null,
     queuePlayback: NowPlayingQueueViewModel,
 ) {
-    val audio by viewModel.currentAudio.collectAsState()
-    val isPlaying by viewModel.isPlaying.collectAsState()
-    val isLiked by viewModel.isLiked.collectAsState()
-    val uiState by viewModel.uiState.collectAsState()
-    val elapsedMs by viewModel.positionMs.collectAsStateWithLifecycle()
-    val forwardMilliseconds by viewModel.forwardMilliseconds.collectAsState(15_000)
+    val audio by viewModel.currentAudio.collectAsStateWithLifecycle()
+    val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
+    val isLiked by viewModel.isLiked.collectAsStateWithLifecycle()
+    val isBuffering by viewModel.isBuffering.collectAsStateWithLifecycle()
+    val playbackSpeed by viewModel.playbackSpeed.collectAsStateWithLifecycle()
+    val remoteContextUri by viewModel.remoteContextUri.collectAsStateWithLifecycle()
+    val forwardMilliseconds by viewModel.forwardMilliseconds.collectAsStateWithLifecycle(15_000)
     val contextLabel by viewModel.playbackContextLabel.collectAsStateWithLifecycle()
     val bitrateKbps by viewModel.audioBitrateKbps.collectAsStateWithLifecycle()
     val isRemote by viewModel.isRemotePlayback.collectAsStateWithLifecycle()
     val canvasUrl by viewModel.canvasUrl.collectAsStateWithLifecycle()
-    val playback by viewModel.state.collectAsStateWithLifecycle()
     val isShuffling by viewModel.isShuffling.collectAsStateWithLifecycle()
     val repeatMode by viewModel.repeatMode.collectAsStateWithLifecycle(RepeatMode.NONE)
     val smartContext by queuePlayback.smartContext.collectAsStateWithLifecycle()
@@ -128,7 +128,7 @@ fun PlayerContent(
     LaunchedEffect(canShowLyrics) { if (!canShowLyrics) lyricsMode = false }
     BackHandler(enabled = lyricsMode) { lyricsMode = false }
     val artworkUrl = audio?.getCover(CoverSize.LARGE)?.uri?.let { if (it.startsWith("https://")) it else ALBUM_COVER_URL + it }
-    val source = nowPlayingSource(if (isRemote) playback.remoteContextUri else localContextUri, audio)
+    val source = nowPlayingSource(if (isRemote) remoteContextUri else localContextUri, audio)
     val contextName = when (val label = contextLabel) {
         PlaybackContextLabel.LikedSongs -> stringResource(R.string.common_liked_songs)
         is PlaybackContextLabel.Named -> label.title
@@ -176,14 +176,14 @@ fun PlayerContent(
         speedControl = {
             if (isEpisode) {
                 PlaybackSpeedControl(
-                    currentSpeed = uiState.playbackSpeed,
+                    currentSpeed = playbackSpeed,
                     onSpeedChange = viewModel::setPlaybackSpeed,
                 )
             }
         },
         scrubber = {
             NowPlayingScrubber(
-                elapsedMs = elapsedMs,
+                positionMsFlow = viewModel.positionMs,
                 durationMs = audio?.duration ?: 0L,
                 isPlaying = isPlaying,
                 qualityLabel = qualityLabel,
@@ -192,22 +192,23 @@ fun PlayerContent(
         },
         transport = { height ->
             val canSeek = isEpisode && forwardMilliseconds > 0
+            val totalLengthMs = audio?.duration ?: 0L
             NowPlayingTransport(
                 isAudioSet = audio != null,
-                isBuffering = uiState.isBuffering,
+                isBuffering = isBuffering,
                 isPlaying = isPlaying,
                 onPrevious = { viewModel.onAction(PlayerAction.Previous) },
                 onNext = { viewModel.onAction(PlayerAction.Next) },
                 onPlayPause = { viewModel.onAction(PlayerAction.PlayPause) },
                 onRewind = if (canSeek) {
                     {
-                        val position = (elapsedMs - forwardMilliseconds).coerceAtLeast(0)
+                        val position = (viewModel.positionMs.value - forwardMilliseconds).coerceAtLeast(0)
                         viewModel.onAction(PlayerAction.SeekTo(position))
                     }
                 } else null,
                 onForward = if (canSeek) {
                     {
-                        val position = (elapsedMs + forwardMilliseconds).coerceAtMost(uiState.totalLengthMs)
+                        val position = (viewModel.positionMs.value + forwardMilliseconds).coerceAtMost(totalLengthMs)
                         viewModel.onAction(PlayerAction.SeekTo(position))
                     }
                 } else null,

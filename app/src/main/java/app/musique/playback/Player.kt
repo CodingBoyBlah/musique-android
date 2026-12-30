@@ -220,6 +220,9 @@ class Player @Inject constructor(
         }
         scope.launch {
             var outputPlaying = false
+            var lastNotifiedSignature: Any? = null
+            var lastNotifiedPosMs = Long.MIN_VALUE
+            var lastNotifiedPosAtMs = 0L
             combine(stateHolder.state, spirc.rebuildingPlayback) { state, restoring ->
                 state to restoring
             }.collect { (state, restoring) ->
@@ -239,7 +242,37 @@ class Player @Inject constructor(
                     else engine.resume()
                 }
                 outputPlaying = shouldPlay
-                invalidateState()
+
+                val signature = listOf(
+                    state.owner,
+                    state.currentAudio?.uri,
+                    state.currentAudio?.name,
+                    state.currentAudio?.duration,
+                    state.isPlaying,
+                    state.isBuffering,
+                    state.shuffleEnabled,
+                    state.repeatMode,
+                    state.playbackSpeed,
+                    restoring?.currentAudio?.uri,
+                    restoring?.isPlaying,
+                )
+                val posMs = state.position.active.inWholeMilliseconds
+                val posAtMs = state.position.lastSync
+                val positionChanged = if (lastNotifiedPosMs == Long.MIN_VALUE) {
+                    true
+                } else if (state.isPlaying && !state.isBuffering) {
+                    val elapsedMs = (posAtMs - lastNotifiedPosAtMs).coerceAtLeast(0L)
+                    val expectedMs = lastNotifiedPosMs + (elapsedMs * state.playbackSpeed).toLong()
+                    kotlin.math.abs(posMs - expectedMs) > 800L
+                } else {
+                    posMs != lastNotifiedPosMs
+                }
+                if (signature != lastNotifiedSignature || positionChanged) {
+                    lastNotifiedSignature = signature
+                    lastNotifiedPosMs = posMs
+                    lastNotifiedPosAtMs = posAtMs
+                    invalidateState()
+                }
             }
         }
     }

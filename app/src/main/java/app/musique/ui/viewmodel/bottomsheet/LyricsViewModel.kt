@@ -65,6 +65,7 @@ class LyricsViewModel @Inject constructor(
 
     val hasSyncedContent: StateFlow<Boolean> = _lyrics
         .map { lines -> lines.any { it.synced } }
+        .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     val shouldRomanize = settingsRepository.romanizeLyrics
@@ -79,14 +80,17 @@ class LyricsViewModel @Inject constructor(
 
     val currentAudio: StateFlow<PlayableAudio?> = playbackStateHolder.state
         .map { it.currentAudio }
+        .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val isPlaying: StateFlow<Boolean> = playbackStateHolder.state
         .map { it.isPlaying }
+        .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     val durationMs: StateFlow<Long> = playbackStateHolder.state
         .map { it.currentAudio?.duration ?: 0L }
+        .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
 
     /** Everything the lyrics view needs to decide between loading, missing, static and synced. */

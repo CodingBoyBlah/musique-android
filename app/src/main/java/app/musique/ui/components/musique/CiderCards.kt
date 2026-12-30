@@ -138,34 +138,12 @@ fun PortraitCard(
         border = BorderStroke(1.dp, CiderCardOutline),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // Keep square covers intact and extend their colours through the caption.
             if (!imageUrl.isNullOrBlank()) {
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                    CardArtwork(
-                        imageUrl = imageUrl,
-                        shape = RectangleShape,
-                        monochrome = monochrome,
-                        modifier = Modifier.blur(24.dp, BlurredEdgeTreatment.Rectangle),
-                    )
-                }
                 SmartImage(
                     url = imageUrl,
                     monochrome = monochrome,
                     shape = RectangleShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(1f)
-                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                        .drawWithContent {
-                            drawContent()
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    0.68f to Color.Black,
-                                    1f to Color.Transparent,
-                                ),
-                                blendMode = BlendMode.DstIn,
-                            )
-                        },
+                    modifier = Modifier.fillMaxSize(),
                 )
             } else {
                 CardArtwork(null, CiderCardShape, monochrome, fallbackContent)
@@ -174,15 +152,7 @@ fun PortraitCard(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.45f to Color.Transparent,
-                                0.75f to Color.Black.copy(alpha = 0.48f),
-                                1.0f to Color.Black.copy(alpha = 0.80f),
-                            )
-                        )
-                    )
+                    .background(PortraitCardScrim)
             )
 
             if (onPlayClick != null) {
@@ -534,6 +504,13 @@ fun HeroCard(
 /** Cider cards: rounded corners and a faint outline that separates them from the black canvas. */
 private val CiderCardShape = MusiqueShapes.card
 private val CiderCardOutline = Color.White.copy(alpha = 0.12f)
+private val PortraitCardScrim = Brush.verticalGradient(
+    colorStops = arrayOf(
+        0.38f to Color.Transparent,
+        0.72f to Color.Black.copy(alpha = 0.56f),
+        1.0f to Color.Black.copy(alpha = 0.86f),
+    )
+)
 
 /**
  * 2-column browse category tile matching Apple Music / Cider Search browse tiles:

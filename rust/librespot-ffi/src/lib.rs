@@ -102,8 +102,12 @@ pub extern "system" fn Java_app_musique_LibrespotFfi_libInit(
             .expect("Failed to create network runtime!")
     });
 
-    // Initialize logger
-    crate::jni_utils::logger::AndroidLogger::init(jvm, log::LevelFilter::Debug).unwrap();
+    // Initialize logger (Info in release builds to avoid high-frequency JNI logcat overhead)
+    #[cfg(debug_assertions)]
+    let log_level = log::LevelFilter::Debug;
+    #[cfg(not(debug_assertions))]
+    let log_level = log::LevelFilter::Info;
+    crate::jni_utils::logger::AndroidLogger::init(jvm, log_level).unwrap();
 
     // Start the single JNI callback dispatcher thread
     crate::jni_utils::jni_bridge::start_dispatcher();

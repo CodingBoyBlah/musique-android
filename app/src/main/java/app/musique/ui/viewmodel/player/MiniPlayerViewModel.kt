@@ -70,19 +70,23 @@ class MiniPlayerViewModel @Inject constructor(
         GlobalPopupController.show(PopupSpec.PlaybackDevices())
     }
 
-    fun isBuffering(): Flow<Boolean> =
-        playbackStateHolder.state
-            .map { it.isBuffering }
-            .distinctUntilChanged()
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5_000),
-                initialValue = false
-            )
+    val isBuffering: StateFlow<Boolean> = playbackStateHolder.state
+        .map { it.isBuffering }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = false
+        )
 
-    fun isActiveDevice(): Flow<Boolean> =
-        playbackStateHolder.state
-            .map { it.isActiveDevice }
+    val isActiveDevice: StateFlow<Boolean> = playbackStateHolder.state
+        .map { it.isActiveDevice }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = false
+        )
 
     fun setAudio(audio: PlayableAudio?) {
         if (audio == null) {

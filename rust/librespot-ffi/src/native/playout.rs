@@ -326,11 +326,13 @@ impl Ring {
     }
 
     pub fn set_heard(&self, tag: u64, uri: &str, ms: u64) {
-        self.heard_tag.store(tag, Ordering::Relaxed);
+        let prev_tag = self.heard_tag.swap(tag, Ordering::Relaxed);
         self.heard_ms.store(ms, Ordering::Relaxed);
-        let mut guard = self.heard_uri.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.as_ref() != uri {
-            *guard = Arc::from(uri);
+        if prev_tag != tag {
+            let mut guard = self.heard_uri.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.as_ref() != uri {
+                *guard = Arc::from(uri);
+            }
         }
     }
 
@@ -404,7 +406,9 @@ fn spawn_output_thread(ring: Arc<Ring>, sink: PcmSink, events: EventCallback) {
     let _ = thread::Builder::new()
         .name("musique-output".into())
         .spawn(move || {
-            boost_thread_priority(-19);
+            // Match Android THREAD_PRIORITY_AUDIO (-16) so output stays glitch-free
+            // without starving Android RenderThread or SurfaceFlinger.
+            boost_thread_priority(-16);
             run_output_loop(ring, sink, events);
         });
 }
@@ -753,7 +757,9 @@ impl PlayoutEngine {
         let _ = thread::Builder::new()
             .name("musique-decode".into())
             .spawn(move || {
-                boost_thread_priority(-16);
+                // Keep decoder bursts below Android UI (-4) and RenderThread (-10)
+                // so track loads and seeks never stutter scrolling or animations.
+                boost_thread_priority(-2);
                 run_decoder_loop(dec_ring, dec_box, events);
             });
 

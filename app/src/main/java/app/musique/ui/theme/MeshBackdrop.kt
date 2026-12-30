@@ -148,11 +148,13 @@ fun shadeForWhiteText(mesh: List<MeshColor>, targetLuminance: Float): Float {
 // The moving room (desktop src/components/layout/MeshRoom.tsx)
 
 /** Small canvas, stretched to fill: the bilinear upscale turns pools into a seamless wash. */
-private const val MW = 72
-private const val MH = 144
+private const val MW = 48
+private const val MH = 96
 private const val POOLS = 5
 private const val SPEED = 1.3f
 private const val EASE_TAU = 0.35f
+private const val MESH_DRIFT_INTERVAL_NS = 48_000_000L // ~21fps ambient drift
+private const val MESH_SETTLE_INTERVAL_NS = 33_000_000L // ~30fps color transition
 
 /** Anchor, reach and two periods (s) of each pool's Lissajous loop; periods never line up. */
 private val Paths = arrayOf(
@@ -178,6 +180,9 @@ private class Room {
     val image = bitmap.asImageBitmap()
     private val canvas = android.graphics.Canvas(bitmap)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
+    private val gradColors = IntArray(4)
+    private val gradStops = floatArrayOf(0f, 0.35f, 0.68f, 1f)
+    private val span = hypot(MW.toFloat(), MH.toFloat())
     var current: List<Pool>? = null
     var clock = (Math.random() * 60).toFloat()
 
@@ -205,7 +210,6 @@ private class Room {
         val pools = current ?: return
         val t = clock
         canvas.drawColor(argb(pools[0], 1f))
-        val span = hypot(MW.toFloat(), MH.toFloat())
         pools.forEachIndexed { i, p ->
             val path = Paths[i]
             val cx = (path[0] + path[2] * sin(t * 2f * PI.toFloat() / path[4] + path[6])) * MW
@@ -215,10 +219,14 @@ private class Room {
             // size and strength follow the colour's share of the sleeve
             val radius = ((0.2f + 0.5f * sqrt(p.share)) * span * breathe).coerceAtLeast(1f)
             val peak = 0.6f + 0.35f * min(1f, p.share / 0.2f)
+            gradColors[0] = argb(p, peak)
+            gradColors[1] = argb(p, peak * 0.82f)
+            gradColors[2] = argb(p, peak * 0.32f)
+            gradColors[3] = argb(p, 0f)
             paint.shader = RadialGradient(
                 cx, cy, radius,
-                intArrayOf(argb(p, peak), argb(p, peak * 0.82f), argb(p, peak * 0.32f), argb(p, 0f)),
-                floatArrayOf(0f, 0.35f, 0.68f, 1f),
+                gradColors,
+                gradStops,
                 Shader.TileMode.CLAMP,
             )
             canvas.drawRect(0f, 0f, MW.toFloat(), MH.toFloat(), paint)
@@ -255,13 +263,18 @@ fun MeshBackdrop(
     var frame by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(moving, target) {
-        var last = 0L
+        var lastDrawNs = 0L
+        var settling = true
         while (isActive) {
             val now = withFrameNanos { it }
-            val dt = if (last == 0L) 0f else min(0.1f, (now - last) / 1e9f)
-            last = now
+            val minInterval = if (settling) MESH_SETTLE_INTERVAL_NS else MESH_DRIFT_INTERVAL_NS
+            if (lastDrawNs != 0L && (now - lastDrawNs) < minInterval) {
+                continue
+            }
+            val dt = if (lastDrawNs == 0L) 0f else min(0.15f, (now - lastDrawNs) / 1e9f)
+            lastDrawNs = now
             if (moving) room.clock += dt * SPEED
-            val settling = room.ease(currentTarget, dt)
+            settling = room.ease(currentTarget, dt)
             room.draw()
             frame++
             if (!moving && !settling && dt > 0f) break

@@ -114,9 +114,11 @@ import kotlinx.coroutines.isActive
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** Lyric tone blur is tuned in desktop text-shadow pixels; this maps it onto a Compose blur radius. */
 private const val BLUR_TO_DP = 0.6f
+private const val LYRIC_CLOCK_FRAME_INTERVAL_NS = 16_000_000L // cap at ~60fps on 120Hz+ displays
 
 /** Long lines leave breathing room on the far side. */
 private const val TEXT_WIDTH_SHARE = 0.9f
@@ -229,8 +231,14 @@ private fun LyricsColumn(
     }
     LaunchedEffect(playing) {
         if (!playing) return@LaunchedEffect
+        var lastNs = 0L
         while (isActive) {
-            withFrameNanos { clockMs = tracker.currentMs(it) }
+            withFrameNanos { now ->
+                if (lastNs == 0L || (now - lastNs) >= LYRIC_CLOCK_FRAME_INTERVAL_NS) {
+                    lastNs = now
+                    clockMs = tracker.currentMs(now)
+                }
+            }
         }
     }
     val readClock = remember { { clockMs } }
@@ -553,6 +561,7 @@ private fun LyricRowItem(
                     Modifier.fillMaxWidth(),
                     contentAlignment = if (right) Alignment.TopEnd else Alignment.TopStart,
                 ) {
+                    val quantizedBlur = (blur * 2f).roundToInt() / 2f
                     Column(
                         Modifier
                             .widthIn(max = textMaxWidth)
@@ -560,7 +569,7 @@ private fun LyricRowItem(
                             // Cider never scales a lyric: distance is carried by light alone.
                             .graphicsLayer { this.alpha = alpha }
                             .then(
-                                if (blur > 0.05f) Modifier.blur(blur.dp, BlurredEdgeTreatment.Unbounded)
+                                if (quantizedBlur > 0f) Modifier.blur(quantizedBlur.dp, BlurredEdgeTreatment.Unbounded)
                                 else Modifier,
                             )
                             .pressPlate { pressFill }

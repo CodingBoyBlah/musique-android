@@ -21,8 +21,11 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -49,10 +52,13 @@ import androidx.compose.ui.unit.max
 import androidx.compose.ui.util.lerp
 import app.musique.ui.theme.MusiqueColors
 import app.musique.ui.theme.MusiqueMotion
+import kotlinx.coroutines.isActive
 import kotlin.math.PI
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+
+private const val WaveFrameIntervalNs = 33_000_000L // ~30fps
 
 /**
  * Cider-styled playback scrubber: animated sine wave on elapsed progress while playing,
@@ -108,22 +114,23 @@ fun WavyMusicSlider(
         label = "WaveAmplitudeAnim",
     )
 
-    val phaseShiftAnim = remember { Animatable(0f) }
+    var phaseShiftState by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(shouldShowWave, waveAnimationDuration) {
         if (shouldShowWave && waveAnimationDuration > 0) {
             val fullRotation = (2 * PI).toFloat()
-            while (shouldShowWave) {
-                val start =
-                    (phaseShiftAnim.value % fullRotation).let { if (it < 0f) it + fullRotation else it }
-                phaseShiftAnim.snapTo(start)
-                phaseShiftAnim.animateTo(
-                    targetValue = start + fullRotation,
-                    animationSpec = tween(
-                        durationMillis = waveAnimationDuration,
-                        easing = LinearEasing,
-                    ),
-                )
+            val radiansPerNs = fullRotation / (waveAnimationDuration * 1_000_000f)
+            var lastDrawNs = 0L
+            while (isActive) {
+                withFrameNanos { now ->
+                    if (lastDrawNs == 0L) {
+                        lastDrawNs = now
+                    } else if (now - lastDrawNs >= WaveFrameIntervalNs) {
+                        val deltaNs = now - lastDrawNs
+                        lastDrawNs = now
+                        phaseShiftState = (phaseShiftState + deltaNs * radiansPerNs) % fullRotation
+                    }
+                }
             }
         }
     }
@@ -140,8 +147,17 @@ fun WavyMusicSlider(
     val endDotRadiusPx = with(density) { endDotRadius.toPx() }
     val thumbGapBasePx = with(density) { 3.dp.toPx() }
     val maxTaperPx = with(density) { 8.dp.toPx() }
+    val minWaveStepPx = with(density) { 4.dp.toPx() }
 
     val wavePath = remember { Path() }
+    val waveStroke = remember(trackHeightPx) {
+        Stroke(
+            width = trackHeightPx,
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round,
+            miter = 1f,
+        )
+    }
 
     val sliderVisualHeight = remember(trackHeight, thumbHeight, thumbLineHeightWhenInteracting) {
         max(32.dp, max(thumbHeight, thumbLineHeightWhenInteracting) + 4.dp)
@@ -227,7 +243,7 @@ fun WavyMusicSlider(
                     val localTrackEnd = (canvasWidth - edgeInset).coerceAtLeast(localTrackStart)
                     val localTrackWidth = (localTrackEnd - localTrackStart).coerceAtLeast(0f)
 
-                    val phaseShift = phaseShiftAnim.value
+                    val phaseShift = phaseShiftState
                     val currentThumbCenterX = localTrackStart + localTrackWidth * normalizedValue
                     val thumbCurrentWidthPx = lerp(thumbWidthPx, thumbWidthPx * 1.25f, thumbInteractionFraction)
                     val thumbCurrentHeightPx = lerp(thumbHeightPx, thumbLineHeightPxInternal, thumbInteractionFraction)
@@ -268,9 +284,7 @@ fun WavyMusicSlider(
                             val span = waveEndDrawX - waveStartDrawX
                             val taperPx = min(maxTaperPx, span * 0.25f)
                             val periodPx = ((2 * PI) / waveFrequency).toFloat()
-                            val waveStep = (periodPx / 20f)
-                                .coerceAtLeast(1.2f)
-                                .coerceAtMost(trackHeightPx.coerceAtLeast(2f))
+                            val waveStep = (periodPx / 8f).coerceAtLeast(minWaveStepPx)
 
                             fun yAt(x: Float): Float {
                                 val edgeEnvelope = if (taperPx > 0.5f) {
@@ -305,12 +319,7 @@ fun WavyMusicSlider(
                             drawPath(
                                 path = wavePath,
                                 color = activeTrackColor,
-                                style = Stroke(
-                                    width = trackHeightPx,
-                                    cap = StrokeCap.Round,
-                                    join = StrokeJoin.Round,
-                                    miter = 1f,
-                                ),
+                                style = waveStroke,
                             )
                         } else {
                             drawLine(

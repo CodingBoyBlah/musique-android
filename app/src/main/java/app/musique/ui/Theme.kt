@@ -3,11 +3,10 @@ package app.musique.ui
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.os.Build
+import android.util.LruCache
 import androidx.annotation.OptIn
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.AnimationSpec
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -20,6 +19,7 @@ import app.musique.ui.theme.PressHighlight
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.SaverScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -39,13 +39,20 @@ import app.musique.ui.theme.musiqueTypography
 import coil3.imageLoader
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
+import coil3.size.Size
 import coil3.toBitmap
 import com.google.android.material.color.utilities.DynamicScheme
 import com.google.android.material.color.utilities.Hct
 import com.google.android.material.color.utilities.SchemeTonalSpot
 import com.google.android.material.color.utilities.Score
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 val DefaultThemeColor = Color(0xFF465D69)
+
+private object AlbumThemeColorCache {
+    val cache = LruCache<String, Color>(64)
+}
 
 @OptIn(UnstableApi::class)
 @SuppressLint("RestrictedApi")
@@ -67,27 +74,39 @@ fun MusiqueTheme(
 
     val contrastLevel = if (highContrastCompat) 1.0 else 0.0
 
-    LaunchedEffect(audio?.id, themeMode) {
-        if (themeMode != ThemeMode.DYNAMIC_ALBUM) return@LaunchedEffect
+    val coverUrl = audio?.getCover(CoverSize.SMALL)?.uri?.let {
+        if (it.startsWith("https://")) it else ALBUM_COVER_URL + it
+    }
 
-        val coverUrl = audio?.getCover(CoverSize.SMALL)?.let {
-            ALBUM_COVER_URL + it.uri
-        } ?: return@LaunchedEffect
+    LaunchedEffect(coverUrl, themeMode) {
+        if (themeMode != ThemeMode.DYNAMIC_ALBUM) return@LaunchedEffect
+        val url = coverUrl ?: return@LaunchedEffect
+
+        AlbumThemeColorCache.cache.get(url)?.let { cached ->
+            albumColor = cached
+            return@LaunchedEffect
+        }
 
         val result = context.imageLoader.execute(
             ImageRequest.Builder(context)
-                .data(coverUrl)
+                .data(url)
+                .size(Size(64, 64))
                 .allowHardware(false)
                 .build()
         )
 
-        val extracted = result.image?.toBitmap()?.extractThemeColor()
+        val bitmap = result.image?.toBitmap()
+        val extracted = if (bitmap != null) {
+            withContext(Dispatchers.Default) { bitmap.extractThemeColor() }
+        } else null
 
-        albumColor = extracted ?: DefaultThemeColor
+        val resolved = extracted ?: DefaultThemeColor
+        AlbumThemeColorCache.cache.put(url, resolved)
+        albumColor = resolved
     }
 
-    val colorScheme =
-        when (themeMode) {
+    val colorScheme = remember(themeMode, albumColor, staticAccentColor, darkTheme, pureBlack, highContrastCompat) {
+        val base = when (themeMode) {
             ThemeMode.STATIC -> {
                 // Tonal spot washes the accent out; keep the exact color for filled controls, as the
                 // desktop app does, and let the scheme supply the rest of the roles around it.
@@ -134,16 +153,14 @@ fun MusiqueTheme(
                 ).toColorScheme().pureBlack(pureBlack)
             }
         }
+        if (darkTheme) base.musiqueDark() else base
+    }
 
-    val animatedScheme = animateColorScheme(
-        target = if (darkTheme) colorScheme.musiqueDark() else colorScheme,
-        animationSpec = tween(
-            durationMillis = 600,
-            easing = FastOutSlowInEasing
-        )
-    )
+    // MaterialTheme provides LocalColorScheme via staticCompositionLocalOf, so animating it per-frame
+    // forces a full-tree recomposition on every VSync. Apply the resolved scheme directly here;
+    // Now Playing and MiniPlayer accents still animate smoothly via LocalNowPlayingPalette.
     MaterialTheme(
-        colorScheme = animatedScheme,
+        colorScheme = colorScheme,
         typography = musiqueTypography(),
     ) {
         // MaterialTheme installs the ripple; swap in the Apple style press highlight under it
