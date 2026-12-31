@@ -203,7 +203,7 @@ class PlaybackService : MediaLibraryService(),
     override fun onCreate() {
         androidx.media3.common.util.Log.setLogLevel(
             if (app.musique.BuildConfig.DEBUG) androidx.media3.common.util.Log.LOG_LEVEL_ALL
-            else androidx.media3.common.util.Log.LOG_LEVEL_WARN
+            else androidx.media3.common.util.Log.LOG_LEVEL_WARNING
         )
         Log.i(TAG, "Starting PlaybackService")
         super.onCreate()
